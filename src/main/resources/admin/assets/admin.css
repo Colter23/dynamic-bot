@@ -2128,6 +2128,83 @@
       gap: 10px;
       padding: 12px;
     }
+    .short-url-host-field .config-composite-head {
+      align-items: center;
+    }
+    .short-url-host-field .config-composite-head .config-field-meta {
+      flex: 1 1 auto;
+    }
+    .short-url-host-field .config-composite-actions {
+      flex: 0 0 auto;
+    }
+    .short-url-host-field .config-composite-body {
+      gap: 6px;
+    }
+    .short-url-host-list {
+      min-width: 0;
+      display: grid;
+      gap: 6px;
+    }
+    .short-url-host-row {
+      min-width: 0;
+      display: grid;
+      grid-template-columns: 26px minmax(0, 1fr) 34px;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 6px;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      background: var(--panel);
+    }
+    .short-url-host-index {
+      color: var(--muted);
+      font-size: 12px;
+      text-align: center;
+    }
+    .short-url-host-row input {
+      width: 100%;
+      min-width: 0;
+      min-height: 34px;
+      padding: 6px 8px;
+      border: 0;
+      background: transparent;
+      box-shadow: none;
+    }
+    .short-url-host-row input:focus {
+      outline: 2px solid var(--focus);
+      outline-offset: -2px;
+    }
+    .short-url-host-row .icon-button {
+      width: 30px;
+      min-width: 30px;
+      min-height: 30px;
+      padding: 0;
+      font-size: 18px;
+      line-height: 1;
+    }
+    .short-url-host-empty {
+      padding: 10px 12px;
+      border: 1px dashed var(--line-strong);
+      border-radius: 7px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .short-url-host-empty[hidden] {
+      display: none;
+    }
+    @container (max-width: 420px) {
+      .short-url-host-field .config-composite-head {
+        flex-direction: row;
+        align-items: center;
+      }
+      .short-url-host-field .config-composite-actions {
+        justify-content: flex-end;
+      }
+      .short-url-host-field .config-composite-actions button {
+        padding-inline: 8px;
+        font-size: 12px;
+      }
+    }
     .config-composite-body .table-wrap {
       border-radius: 8px;
       border-color: #d8e4ef;

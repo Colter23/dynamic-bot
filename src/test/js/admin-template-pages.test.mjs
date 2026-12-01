@@ -59,6 +59,147 @@ test("Template platform options deduplicate catalog and configured IDs", async (
   assert.match(page.select.innerHTML, /value="custom"/);
 });
 
+test("Short-link host list parses legacy multiline settings and serializes edited rows", async () => {
+  const page = await loadPage("configs", "");
+  assert.equal(vm.runInContext('JSON.stringify(parseShortUrlHostList(" b23.tv  \\n\\nbili2233.cn\\n"))', page), '["b23.tv","bili2233.cn"]');
+  assert.equal(
+    vm.runInContext('serializeShortUrlHostList([" example.cn ", "", "short.example"])', page),
+    "example.cn\nshort.example",
+  );
+});
+
+test("Short-link host list renders escaped rows and supports add and delete actions", async () => {
+  const page = await loadPage("configs", `
+    globalThis.Event = class Event { constructor(type, options) { this.type = type; this.bubbles = options?.bubbles; } };
+    globalThis.document = {};
+    globalThis.createMessageTemplateEditor = () => ({});
+    globalThis.testEscape = value => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+    globalThis.hidden = {
+      value: "safe.example\\n<unsafe>",
+      dataset: { configPath: "additionalShortUrlHosts" },
+      dispatchEvent(event) {
+        this.lastEvent = event;
+        this.dispatchedRows = inputs.map(input => input.value);
+        updateConfigDirtyState(state.currentConfigDetail);
+      },
+    };
+    globalThis.inputs = [];
+    globalThis.list = {
+      html: "",
+      querySelectorAll() { return inputs; },
+      set innerHTML(value) {
+        this.html = value;
+        inputs = [...value.matchAll(/<input type="text" value="([^"]*)" data-short-url-host-input data-index="(\\d+)"/g)].map(match => ({
+          value: match[1].replaceAll("&lt;", "<").replaceAll("&gt;", ">"),
+          dataset: { index: match[2] },
+          handlers: {},
+          addEventListener(name, handler) { this.handlers[name] = handler; },
+          focus() { this.focused = true; },
+        }));
+      },
+      get innerHTML() { return this.html; },
+    };
+    globalThis.empty = { hidden: true };
+    globalThis.wrapper = { dataset: { shortUrlHostReadonly: "false" } };
+    globalThis.root = {
+      querySelector(selector) {
+        return selector === "#cfg-hidden-additionalShortUrlHosts" ? hidden :
+          selector === "#shortUrlHostList" ? list :
+          selector === "#shortUrlHostListEmpty" ? empty :
+          selector === "[data-config-field-path='additionalShortUrlHosts']" ? wrapper :
+          selector.startsWith("[data-short-url-host-input]") ? inputs[Number(selector.match(/data-index=\\\"(\\d+)\\\"/)?.[1])] : null;
+      },
+      querySelectorAll(selector) {
+        return selector === "[data-config-path]" ? [hidden] :
+          selector === "[data-short-url-host-input]" ? inputs : [];
+      },
+    };
+    globalThis.testContext = {
+      root: globalThis.root,
+      api() {},
+      state: {},
+      invalidate() {},
+      handleError() {},
+      ui: {
+        esc: testEscape, attr: testEscape, label() {}, pill() {}, cell() {}, platformTag() {}, renderTable() {}, notify() {},
+        openModal() {}, closeModal() {}, confirmDanger() {}, withButtonLoading() {}, loadingRow() {},
+        loadSubscriberTargetPlatforms() {}, cachedSubscriberTargetCandidates() {}, loadSubscriberTargetCandidates() {},
+        messageTargetChoiceHtml() {}, messageTargetSearchHtml() {}, messageTargetToolbarHtml() {},
+        messageTargetFetchPromptHtml() {}, messageTargetManualPanelHtml() {}, applyTargetChoiceSearch() {},
+        bindTargetSourceToggles() {}, selectedTargetPriorityAccount() {},
+      },
+    };
+    globalThis.dirtyRefreshes = [];
+    updateConfigDirtyState = () => dirtyRefreshes.push({
+      value: hidden.value,
+      html: list.innerHTML,
+    });
+    bindContext(testContext);
+  `);
+
+  vm.runInContext('renderShortUrlHostList("safe.example\\n<unsafe>")', page);
+  assert.match(page.list.innerHTML, /value="safe\.example"/);
+  assert.match(page.list.innerHTML, /&lt;unsafe&gt;/);
+  assert.equal(page.empty.hidden, true);
+
+  await vm.runInContext('handleAction(testContext, { action: "add-short-url-host" })', page);
+  assert.equal(page.hidden.value, "safe.example\n<unsafe>\n");
+  assert.equal(page.hidden.lastEvent.type, "input");
+  assert.match(page.list.innerHTML, /data-index="2"/);
+  assert.equal(page.inputs.length, 3);
+  page.inputs[0].value = "edited.example";
+  page.inputs[0].handlers.input();
+  assert.equal(page.hidden.value, "edited.example\n<unsafe>\n");
+  let prevented = false;
+  page.inputs[0].handlers.keydown({ key: "Enter", preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(page.hidden.value, "edited.example\n\n<unsafe>\n");
+  assert.equal(page.inputs.length, 4);
+
+  await vm.runInContext('handleAction(testContext, { action: "delete-short-url-host", button: { dataset: { index: "0" } } })', page);
+  assert.equal(page.hidden.value, "<unsafe>");
+  assert.match(page.list.innerHTML, /&lt;unsafe&gt;/);
+  assert.equal(page.inputs.length, 1);
+  assert.ok(page.dirtyRefreshes.length > 0, "deleting a host should refresh the config dirty state");
+  assert.deepEqual(JSON.parse(JSON.stringify(page.dirtyRefreshes.at(-1))), {
+    value: "<unsafe>",
+    html: page.list.innerHTML,
+  });
+});
+
+test("Short-link host list renders a compact empty state", async () => {
+  const page = await loadPage("configs", `
+    globalThis.testEscape = String;
+    globalThis.createMessageTemplateEditor = () => ({});
+    globalThis.document = {};
+    globalThis.root = {
+      querySelector(selector) {
+        return selector === "#shortUrlHostList" ? list :
+          selector === "#shortUrlHostListEmpty" ? empty :
+          selector === "[data-config-field-path='additionalShortUrlHosts']" ? { dataset: {} } : null;
+      },
+    };
+    globalThis.list = { innerHTML: "", querySelectorAll() { return []; } };
+    globalThis.empty = { hidden: true };
+    globalThis.testContext = {
+      root: globalThis.root,
+      api() {}, state: {}, invalidate() {}, handleError() {},
+      ui: {
+        esc: testEscape, attr: testEscape, label() {}, pill() {}, cell() {}, platformTag() {}, renderTable() {}, notify() {},
+        openModal() {}, closeModal() {}, confirmDanger() {}, withButtonLoading() {}, loadingRow() {},
+        loadSubscriberTargetPlatforms() {}, cachedSubscriberTargetCandidates() {}, loadSubscriberTargetCandidates() {},
+        messageTargetChoiceHtml() {}, messageTargetSearchHtml() {}, messageTargetToolbarHtml() {},
+        messageTargetFetchPromptHtml() {}, messageTargetManualPanelHtml() {}, applyTargetChoiceSearch() {},
+        bindTargetSourceToggles() {}, selectedTargetPriorityAccount() {},
+      },
+    };
+    bindContext(testContext);
+  `);
+  vm.runInContext('renderShortUrlHostList("")', page);
+  assert.equal(page.empty.hidden, false);
+  assert.equal(page.list.innerHTML, "");
+});
+
 test("Template editor follows the returned event instead of the selected preset or source label", async () => {
   const page = await loadPage("testing", `
     ctx = { state: { adminTesting: {

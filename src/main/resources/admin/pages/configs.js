@@ -242,6 +242,18 @@ export async function handleAction(nextCtx, { action, button, id }) {
     setNotificationTargets(targets);
     return true;
   }
+  if (action === "add-short-url-host") {
+    const hosts = [...shortUrlHostRows(), ""];
+    updateShortUrlHosts(hosts);
+    root.querySelector(`[data-short-url-host-input][data-index="${hosts.length - 1}"]`)?.focus();
+    return true;
+  }
+  if (action === "delete-short-url-host") {
+    const hosts = shortUrlHostRows();
+    hosts.splice(Number(button.dataset.index), 1);
+    updateShortUrlHosts(hosts.filter(host => host.trim()));
+    return true;
+  }
   if (action === "clear-notification-targets") {
     if (!(await confirmDanger("清空通知目标", "确定清空所有通知目标吗？保存配置后才会正式生效。", { confirmText: "清空" }))) return true;
     setNotificationTargets([]);
@@ -542,6 +554,7 @@ async function renderConfigDetail(id, request = beginPageRequest("configs"), con
     </div>`;
   wireConfigChanges(detail);
   wireConfigFieldSearch(detail);
+  renderShortUrlHostList();
   wireMediaDeliveryField(detail);
   bindTemplateSet();
   updateConfigDirtyState(detail);
@@ -729,6 +742,7 @@ function configComparableValue(detail, field) {
   if (field.type === "BOOLEAN") return raw === true;
   if (field.type === "NUMBER") return Number(raw || 0);
   if (field.type === "SECRET") return configSecretOriginalValue(detail, field);
+  if (field.component === "SHORT_URL_HOST_LIST") return serializeShortUrlHostList(parseShortUrlHostList(raw));
   if (field.component === "MESSAGE_ROUTING_POLICY_TABLE") return normalizeMessageRoutingPlatformPolicies(normalizeConfigJsonValue(raw));
   if (field.component === "ONEBOT_CONNECTION_TABLE") return normalizeOneBotConnections(normalizeConfigJsonValue(raw));
   if (field.component === "COMMAND_PERMISSION_TABLE") return normalizeCommandPermissionRules(normalizeConfigJsonValue(raw));
@@ -751,6 +765,7 @@ function currentConfigComparableValue(field) {
   if (!node) return null;
   if (field.type === "BOOLEAN") return node.checked;
   if (field.type === "NUMBER") return Number(node.value || 0);
+  if (field.component === "SHORT_URL_HOST_LIST") return serializeShortUrlHostList(shortUrlHosts());
   if (field.component === "MESSAGE_ROUTING_POLICY_TABLE") return normalizeMessageRoutingPlatformPolicies(normalizeConfigJsonValue(node.value));
   if (field.component === "ONEBOT_CONNECTION_TABLE") return normalizeOneBotConnections(normalizeConfigJsonValue(node.value));
   if (field.component === "COMMAND_PERMISSION_TABLE") return normalizeCommandPermissionRules(normalizeConfigJsonValue(node.value));
@@ -1074,6 +1089,7 @@ async function toggleConfigSecret(button) {
 function configFieldHtml(detail, field) {
   if (field.component === "MESSAGE_TEMPLATES") return templateSetHtml(detail, field);
   if (field.component === "HIDDEN") return hiddenConfigFieldHtml(detail, field);
+  if (field.component === "SHORT_URL_HOST_LIST") return shortUrlHostListHtml(detail, field);
   if (field.component === "MESSAGE_TEMPLATE_EDITOR") return messageTemplateFieldHtml(detail, field);
   if (field.component === "MESSAGE_ROUTING_POLICY_TABLE") return messageRoutingPlatformPoliciesFieldHtml(detail, field);
   if (field.component === "ONEBOT_CONNECTION_TABLE") return oneBotConnectionsFieldHtml(detail, field);
@@ -1279,6 +1295,86 @@ function configCompositeFieldHtml(field, titleId, toolbarHtml, bodyHtml, extra =
     ${configFieldDescriptionHtml(field)}
     <div class="config-composite-body">${bodyHtml}</div>
   </div>`;
+}
+
+function parseShortUrlHostList(raw) {
+  const seen = new Set();
+  return String(raw || "").split(/\r?\n/).map(host => host.trim()).filter(host => {
+    const normalized = host.toLocaleLowerCase();
+    if (!normalized || seen.has(normalized)) return false;
+    seen.add(normalized);
+    return true;
+  });
+}
+
+function serializeShortUrlHostList(hosts) {
+  return hosts.map(host => String(host || "").trim()).filter(Boolean).join("\n");
+}
+
+function shortUrlHosts() {
+  const input = configInputFor({ path: "additionalShortUrlHosts" });
+  return parseShortUrlHostList(input?.value || "");
+}
+
+function shortUrlHostRows() {
+  const inputs = root.querySelectorAll("[data-short-url-host-input]");
+  return inputs.length ? Array.from(inputs, input => input.value.trim()) : shortUrlHosts();
+}
+
+function shortUrlHostListHtml(detail, field) {
+  const hosts = parseShortUrlHostList(detail.values[field.path]);
+  const readOnly = readOnlyDisabledAttrs(field);
+  return configCompositeFieldHtml(
+    field,
+    null,
+    readOnly ? "" : `<button type="button" class="secondary compact" data-action="add-short-url-host">添加域名</button>`,
+    `<input id="${attr(configHiddenDomId(field.path))}" data-config-path="${attr(field.path)}" data-config-type="${field.type}" type="hidden" value="${attr(serializeShortUrlHostList(hosts))}">
+      <div class="short-url-host-list" id="shortUrlHostList"></div>
+      <div class="short-url-host-empty" id="shortUrlHostListEmpty"${hosts.length ? " hidden" : ""}>尚未添加额外短链域名</div>`,
+    "short-url-host-field",
+    `data-short-url-host-readonly="${field.readOnly ? "true" : "false"}"`,
+  );
+}
+
+function renderShortUrlHostList(value = configInputFor({ path: "additionalShortUrlHosts" })?.value || "") {
+  renderShortUrlHostRows(parseShortUrlHostList(value));
+}
+
+function renderShortUrlHostRows(hosts) {
+  const container = root.querySelector("#shortUrlHostList");
+  const empty = root.querySelector("#shortUrlHostListEmpty");
+  if (!container || !empty) return;
+  const readOnly = root.querySelector("[data-config-field-path='additionalShortUrlHosts']")?.dataset.shortUrlHostReadonly === "true";
+  container.innerHTML = hosts.map((host, index) => `<div class="short-url-host-row">
+    <span class="short-url-host-index">${index + 1}</span>
+    <input type="text" value="${attr(host)}" data-short-url-host-input data-index="${index}" aria-label="短链域名 ${index + 1}" placeholder="例如 short.example"${readOnly ? " readonly" : ""}>
+    ${readOnly ? "" : `<button type="button" class="danger compact icon-button" data-action="delete-short-url-host" data-index="${index}" aria-label="删除域名 ${index + 1}" title="删除域名">×</button>`}
+  </div>`).join("");
+  empty.hidden = hosts.length > 0;
+  container.querySelectorAll("[data-short-url-host-input]").forEach(input => {
+    input.addEventListener("input", () => {
+      const next = shortUrlHostRows();
+      next[Number(input.dataset.index)] = input.value;
+      updateShortUrlHosts(next, false);
+    });
+    input.addEventListener("keydown", event => {
+      if (event.key !== "Enter") return;
+      event.preventDefault();
+      const index = Number(input.dataset.index);
+      const next = shortUrlHostRows();
+      next.splice(index + 1, 0, "");
+      updateShortUrlHosts(next);
+      root.querySelector(`[data-short-url-host-input][data-index="${index + 1}"]`)?.focus();
+    });
+  });
+}
+
+function updateShortUrlHosts(hosts, rerender = true) {
+  const input = configInputFor({ path: "additionalShortUrlHosts" });
+  if (!input) return;
+  input.value = hosts.map(host => String(host || "").trim()).join("\n");
+  if (rerender) renderShortUrlHostRows(hosts.map(host => String(host || "").trim()));
+  input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
 function configFieldLabelHtml(field, options = {}) {
