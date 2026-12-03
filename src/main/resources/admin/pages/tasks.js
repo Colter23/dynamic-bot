@@ -1,3 +1,5 @@
+import { animateFilterResults } from "../assets/atelier-layout.js";
+
 const AUTO_REFRESH_MS = 5000;
 
 let ctx;
@@ -78,23 +80,29 @@ export async function unmount(nextCtx) {
   bindContext(nextCtx);
   stopAutoRefresh();
   invalidatePageRequests("tasks");
+  state.tasksLoading = false;
   document.getElementById("content")?.classList.remove("content-tasks");
 }
 
 export async function handleAction(nextCtx, { action, button, id }) {
   bindContext(nextCtx);
   if (action === "apply-task-filter") {
-    readTaskFilterControls();
-    renderTasks();
+    applyTaskFilters();
+    return true;
+  }
+  if (action === "task-quick-status") {
+    const select = pageQuery("#taskFilterStatus");
+    select.value = select.value === id ? "" : id;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
     return true;
   }
   if (action === "reset-task-filter") {
     resetTaskFilterControls();
-    renderTasks();
+    applyTaskFilters();
     return true;
   }
   if (action === "refresh-tasks") {
-    await refreshTasks(button, true);
+    await refreshTasks(button);
     notify("任务状态已刷新", false);
     return true;
   }
@@ -110,25 +118,26 @@ export async function handleAction(nextCtx, { action, button, id }) {
 }
 
 async function loadTasksPage(force) {
+  const host = pageRoot();
   document.getElementById("content")?.classList.add("content-tasks");
   renderLayout();
   bindTaskControls();
   if (force || !state.cache.tasks) {
-    await refreshTasks(null, true);
+    await refreshTasks();
   } else {
     state.taskRows = state.cache.tasks.tasks || [];
     state.taskResponse = state.cache.tasks;
     renderTasks();
     renderTaskStatus();
   }
-  startAutoRefresh();
+  if (state.page === "tasks" && pageRoot() === host && host.isConnected) startAutoRefresh();
 }
 
 function renderLayout() {
   const filters = taskFilters();
   pageRoot().innerHTML = `
     <section class="page tasks-page">
-      <section class="panel full task-hero-panel">
+      <section class="panel full task-hero-panel classic-only">
         <div class="panel-head task-panel-head">
           <div>
             <h2>任务查看</h2>
@@ -138,28 +147,50 @@ function renderLayout() {
         </div>
         <div id="taskSummary" class="task-summary-grid"></div>
       </section>
+      <section class="atelier-only panel full at-island task-island tone-ok" data-island-key="tasks" data-island-mode="${attr(ctx.ui.getIslandMode("tasks"))}">
+        <div class="at-island-main">
+          <div class="at-island-id">
+            <span class="at-island-icon" aria-hidden="true"><svg class="ui-svg-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
+            <div class="at-island-head">
+              <div class="at-island-title-row"><h2>任务调度</h2><span id="taskIslandStat" class="at-island-stat"></span></div>
+              <span class="at-island-progress" aria-hidden="true"><i id="taskIslandBar"></i></span>
+            </div>
+          </div>
+          <div class="at-island-seg"><div class="task-quick-status" role="group" aria-label="按任务状态筛选">
+            ${[["", "全部"], ["RUNNING", "运行中"], ["CANCELLED", "已停止"], ["FAILED", "失败"]].map(([value, text]) => `
+              <button type="button" data-action="task-quick-status" data-id="${value}" aria-pressed="false">${text} <b>0</b></button>`).join("")}
+          </div></div>
+          <div class="at-island-actions">
+            <button type="button" class="at-island-icon-btn is-spin" data-action="refresh-tasks" title="刷新任务状态" aria-label="刷新任务状态"><svg class="ui-svg-icon sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button>
+            ${ctx.ui.islandControlHtml("tasks")}
+          </div>
+        </div>
+      </section>
 
       <section class="panel full task-table-panel">
-        <div class="entity-filter-bar task-filter-bar">
+        <div class="entity-filter-bar task-filter-bar at-af-bar">
           <div class="entity-filter-main">
-            <span class="entity-filter-title">筛选</span>
-            <div class="entity-filter-controls">
-              <select id="taskFilterOwner" data-task-filter="ownerType">
+            <span class="entity-filter-title classic-only">筛选</span>
+            <div class="entity-filter-controls at-af-strip">
+              <div class="at-af-group is-selects task-filter-selects">
+              <span class="at-af-group-tag atelier-only">下拉筛选</span>
+              <select id="taskFilterOwner" aria-label="任务来源" data-af-label="来源" data-task-filter="ownerType">
                 ${ownerOptions(filters.ownerType)}
               </select>
-              <select id="taskFilterStatus" data-task-filter="status">
+              <select id="taskFilterStatus" aria-label="任务状态" data-af-label="状态" data-task-filter="status">
                 ${statusOptions(filters.status)}
               </select>
-              <select id="taskFilterSchedule" data-task-filter="scheduleType">
+              <select id="taskFilterSchedule" aria-label="任务调度方式" data-af-label="调度" data-task-filter="scheduleType">
                 ${scheduleOptions(filters.scheduleType)}
               </select>
-              <input id="taskFilterKeyword" data-task-filter="q" value="${attr(filters.q)}" placeholder="名称 / 描述 / 插件 / 错误">
+              </div>
+              <div class="at-af-group is-focal task-filter-keyword"><input id="taskFilterKeyword" data-af-focal="true" data-af-label="搜索" aria-label="搜索任务" data-task-filter="q" value="${attr(filters.q)}" placeholder="名称 / 描述 / 插件 / 错误"></div>
               <button type="button" class="filter-apply-button compact" data-action="apply-task-filter">筛选</button>
               <button type="button" class="filter-clear-button compact task-clear-filter-button" data-action="reset-task-filter">清除筛选</button>
             </div>
             <span id="taskFilterSummary" class="entity-filter-summary"></span>
           </div>
-          <div class="entity-filter-tools">
+          <div class="entity-filter-tools classic-only">
             <button type="button" class="filter-refresh-button compact" data-action="refresh-tasks">刷新</button>
           </div>
         </div>
@@ -168,6 +199,7 @@ function renderLayout() {
     </section>`;
   renderTaskStatus();
   updateTaskFilterButtons();
+  ctx.ui.enhanceAdaptiveFilters(pageRoot());
 }
 
 function ownerOptions(selected) {
@@ -202,53 +234,39 @@ function bindTaskControls() {
     control.onkeydown = event => {
       if (event.key === "Enter") {
         event.preventDefault();
-        readTaskFilterControls();
-        renderTasks();
+        applyTaskFilters();
       }
     };
     control.oninput = updateTaskFilterButtons;
     if (control.tagName === "SELECT") {
-      control.onchange = () => {
-        readTaskFilterControls();
-        renderTasks();
-      };
+      control.onchange = applyTaskFilters;
     }
   });
 }
 
-function readTaskFilterControls() {
+function applyTaskFilters() {
   const filters = taskFilters();
-  filters.ownerType = pageQuery("#taskFilterOwner")?.value.trim() || "";
-  filters.status = pageQuery("#taskFilterStatus")?.value.trim() || "";
-  filters.scheduleType = pageQuery("#taskFilterSchedule")?.value.trim() || "";
-  filters.q = pageQuery("#taskFilterKeyword")?.value.trim() || "";
+  let changed = false;
+  for (const control of pageRoot().querySelectorAll("[data-task-filter]")) {
+    const key = control.dataset.taskFilter;
+    const value = control.value.trim();
+    if (filters[key] !== value) changed = true;
+    filters[key] = value;
+  }
+  renderTasks(changed);
 }
 
 function taskFilterActiveFromControls() {
-  const filters = taskFilters();
-  const ownerType = pageQuery("#taskFilterOwner")?.value.trim() || "";
-  const status = pageQuery("#taskFilterStatus")?.value.trim() || "";
-  const scheduleType = pageQuery("#taskFilterSchedule")?.value.trim() || "";
-  const q = pageQuery("#taskFilterKeyword")?.value.trim() || "";
-  return Boolean(
-    ownerType || status || scheduleType || q ||
-    filters.ownerType || filters.status || filters.scheduleType || filters.q
-  );
+  return Object.values(taskFilters()).some(Boolean) ||
+    Array.from(pageRoot().querySelectorAll("[data-task-filter]")).some(control => control.value.trim());
 }
 
 function resetTaskFilterControls() {
-  const filters = taskFilters();
-  filters.ownerType = "";
-  filters.status = "";
-  filters.scheduleType = "";
-  filters.q = "";
-  if (pageQuery("#taskFilterOwner")) pageQuery("#taskFilterOwner").value = "";
-  if (pageQuery("#taskFilterStatus")) pageQuery("#taskFilterStatus").value = "";
-  if (pageQuery("#taskFilterSchedule")) pageQuery("#taskFilterSchedule").value = "";
-  if (pageQuery("#taskFilterKeyword")) pageQuery("#taskFilterKeyword").value = "";
+  pageRoot().querySelectorAll("[data-task-filter]").forEach(control => { control.value = ""; });
+  ctx.ui.syncAdaptiveFilters(pageRoot());
 }
 
-async function refreshTasks(button, force) {
+async function refreshTasks(button) {
   const request = beginPageRequest("tasks");
   state.tasksLoading = true;
   renderTaskStatus();
@@ -256,21 +274,24 @@ async function refreshTasks(button, force) {
     await withButtonLoading(button, "加载中...", async () => {
       const response = await api("/tasks");
       if (!isCurrentPageRequest(request)) return;
+      const rows = response.tasks || [];
+      const table = pageQuery("#tasksTable");
+      const needsRender = !table?.firstElementChild || JSON.stringify(rows) !== JSON.stringify(state.taskRows);
       state.cache.tasks = response;
       state.taskResponse = response;
-      state.taskRows = response.tasks || [];
-      renderTasks();
+      state.taskRows = rows;
+      if (needsRender) renderTasks();
     });
   } finally {
     if (isCurrentPageRequest(request)) {
       state.tasksLoading = false;
       renderTaskStatus();
+      updateTaskFilterButtons();
     }
-    updateTaskFilterButtons();
   }
 }
 
-function renderTasks() {
+function renderTasks(filterChanged = false) {
   const target = pageQuery("#tasksTable");
   if (!target) return;
   const rows = filteredTasks();
@@ -294,6 +315,7 @@ function renderTasks() {
   ])
     .replace('class="table-wrap"', 'class="table-wrap tasks-table-wrap"')
     .replace("<table>", '<table class="tasks-table">');
+  if (filterChanged) animateFilterResults(target.firstElementChild);
 }
 
 function filteredTasks() {
@@ -390,7 +412,7 @@ async function operateTask(action, key, button) {
       taskId: row.id,
     }), { method: "POST" });
     notify(result.message, false);
-    await refreshTasks(null, true);
+    await refreshTasks();
   });
 }
 
@@ -402,6 +424,23 @@ function renderTaskSummary() {
     acc[row.status] = (acc[row.status] || 0) + 1;
     return acc;
   }, {});
+  const running = counts.RUNNING || 0;
+  const failed = counts.FAILED || 0;
+  const island = pageQuery(".task-island");
+  if (island) {
+    island.classList.toggle("tone-ok", failed === 0);
+    island.classList.toggle("tone-warn", failed > 0);
+    const stat = pageQuery("#taskIslandStat");
+    if (stat) stat.textContent = `${running}/${rows.length} · 运行中${failed ? ` · ${failed} 失败` : ""}`;
+    const bar = pageQuery("#taskIslandBar");
+    if (bar) bar.style.width = `${rows.length ? running * 100 / rows.length : 0}%`;
+    island.querySelectorAll("[data-action='task-quick-status']").forEach(button => {
+      const status = button.dataset.id;
+      const count = button.querySelector("b");
+      if (count) count.textContent = String(status ? counts[status] || 0 : rows.length);
+      button.setAttribute("aria-pressed", String(status === taskFilters().status));
+    });
+  }
   target.innerHTML = `
     ${summaryCard("任务总数", rows.length, "主项目与插件任务", "info")}
     ${summaryCard("运行中", counts.RUNNING || 0, "正在调度或执行", "ok")}
@@ -498,7 +537,8 @@ function trimNumber(value) {
 function startAutoRefresh() {
   stopAutoRefresh();
   refreshTimer = window.setInterval(() => {
-    refreshTasks(null, true).catch(handleError);
+    if (document.hidden || state.page !== "tasks" || state.tasksLoading) return;
+    refreshTasks().catch(handleError);
   }, AUTO_REFRESH_MS);
 }
 

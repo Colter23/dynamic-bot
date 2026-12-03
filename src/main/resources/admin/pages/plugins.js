@@ -6,7 +6,6 @@ let api;
 let state;
 let ui;
 let invalidate;
-let setPage;
 let esc;
 let attr;
 let fmtTime;
@@ -44,7 +43,6 @@ function bindContext(nextCtx) {
   state = ctx.state;
   ui = ctx.ui;
   invalidate = ctx.invalidate;
-  setPage = ctx.setPage;
   ({
     esc,
     attr,
@@ -70,10 +68,12 @@ function pageRoot() {
 
 export async function mount(nextCtx) {
   bindContext(nextCtx);
+  window.addEventListener("atelier-style-change", syncPluginLayout);
   await loadPlugins(ctx.force);
 }
 
 export function unmount() {
+  window.removeEventListener("atelier-style-change", syncPluginLayout);
   pageSeq += 1;
   catalogModalSeq += 1;
 }
@@ -89,7 +89,7 @@ export async function handleAction(nextCtx, { action, button, id }) {
     return true;
   }
   if (action === "plugin-config") {
-    setPage("configs");
+    await ctx.setPage("configs", { configPluginId: id });
     return true;
   }
   if (action === "plugin-detail") {
@@ -114,6 +114,13 @@ export async function handleAction(nextCtx, { action, button, id }) {
   }
   if (action === "catalog-install" || action === "catalog-update") {
     await openCatalogOperation(id, action === "catalog-update" ? "update" : "install");
+    return true;
+  }
+  if (action === "plugin-quick-state") {
+    pluginFilters.state = pluginFilters.state === id ? "" : id || "";
+    const select = pageRoot().querySelector('[data-plugin-filter="state"]');
+    select.value = pluginFilters.state;
+    refreshInstalledPluginsInPlace();
     return true;
   }
   if (action === "plugin-filter-reset") {
@@ -153,7 +160,7 @@ async function fetchCatalog(force) {
 
 function renderLoading() {
   pageRoot().innerHTML = `
-    <section class="page plugin-page">
+    <section class="page plugin-page" aria-busy="true">
       <section class="plugin-hero panel full">
         <div class="plugin-hero-copy">
           <h2>插件管理</h2>
@@ -177,12 +184,12 @@ function renderPage(plugins = state.cache.plugins || []) {
     <section class="page plugin-page">
       ${renderHeader(plugins, catalogEntries)}
       <section class="panel full plugin-panel">
-        <div class="panel-head plugin-panel-head">
+        <div class="panel-head plugin-panel-head classic-only">
           <div>
             <h2>已安装插件</h2>
             <p>查看插件状态、能力和加载时间，并执行启动、停止、重启和配置操作。</p>
           </div>
-          <div class="toolbar-actions">
+          <div class="toolbar-actions" id="pluginPageActions">
             <button class="plugin-scan-button" data-action="plugin-scan" title="重新扫描 plugins/ 目录，加载并启动新放入的插件">扫描新插件</button>
             <button class="plugin-check-update-button" data-action="check-plugin-updates">检查更新</button>
             <button class="add-button plugin-download-button" data-action="open-plugin-catalog">下载插件</button>
@@ -193,6 +200,23 @@ function renderPage(plugins = state.cache.plugins || []) {
       </section>
     </section>`;
   bindInstalledFilters();
+  syncPluginLayout();
+}
+
+function syncPluginLayout() {
+  const toolbar = $("pluginPageActions");
+  if (!toolbar) return;
+  const atelier = document.documentElement.dataset.uiStyle === "atelier";
+  const container = pageRoot().querySelector(atelier ? ".plugin-dock-actions" : ".plugin-panel-head");
+  if (toolbar.parentElement !== container) {
+    if (atelier) container.prepend(toolbar);
+    else container.append(toolbar);
+  }
+  if (atelier) {
+    ctx.ui.enhanceAdaptiveFilters(pageRoot());
+    const catalog = $("pluginCatalogModalBody");
+    if (catalog) ctx.ui.enhanceAdaptiveFilters(catalog);
+  }
 }
 
 function renderHeader(plugins, catalogEntries) {
@@ -200,7 +224,11 @@ function renderHeader(plugins, catalogEntries) {
   const loadedCount = plugins.filter(item => item.state === "LOADED").length;
   const failedCount = plugins.filter(item => item.state === "FAILED").length;
   const updateCount = catalogEntries.filter(item => item.catalogStatus === "UPDATE_AVAILABLE").length;
-  return `<section class="plugin-hero panel full">
+  const activePct = Math.round((activeCount / Math.max(1, plugins.length)) * 100);
+  const islandMode = ctx.ui.getIslandMode();
+  const tone = failedCount ? "tone-bad" : updateCount ? "tone-warn" : "tone-ok";
+  const curState = pluginFilters.state;
+  return `<section class="plugin-hero panel full classic-only">
     <div class="plugin-hero-copy">
       <h2>插件管理</h2>
       <p>管理已安装插件生命周期，可下载或更新官方插件。</p>
@@ -210,6 +238,44 @@ function renderHeader(plugins, catalogEntries) {
       ${summaryCard("已加载", loadedCount, "可启动插件", "info")}
       ${summaryCard("异常", failedCount, failedCount ? "需要查看错误或重启" : "暂无失败插件", failedCount ? "bad" : "ok")}
       ${summaryCard("可更新", updateCount, catalogEntries.length ? "来自已缓存目录" : "打开目录后刷新", updateCount ? "warn" : "info")}
+    </div>
+  </section>
+  <section class="atelier-only plugin-hero panel full at-island ${tone}" data-island-key="plugins" data-island-mode="${attr(islandMode)}">
+    <div class="at-island-main">
+      <div class="at-island-id">
+        <span class="at-island-icon" aria-hidden="true">
+          <svg class="ui-svg-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M4.93 4.93l2.12 2.12m9.9 9.9 2.12 2.12M2 12h3m14 0h3M4.93 19.07l2.12-2.12m9.9-9.9 2.12-2.12"/></svg>
+        </span>
+        <div class="at-island-head">
+          <div class="at-island-title-row">
+            <h2>插件管理</h2>
+            <span class="at-island-stat">
+              <span class="live-pulse-dot${failedCount ? " tone-bad" : updateCount ? " tone-warn" : ""}" aria-hidden="true"></span>
+              <b>${activeCount}/${plugins.length}</b>
+              <span>运行中</span>
+            </span>
+          </div>
+          <span class="at-island-progress" aria-hidden="true"><i style="width:${activePct}%"></i></span>
+        </div>
+      </div>
+      <div class="at-dock-tags" aria-label="插件状态摘要">
+        <span class="at-dock-tag info" title="已加载待启动"><span>已加载</span><b>${loadedCount}</b></span>
+        <span class="at-dock-tag ${failedCount ? "bad" : "ok"}" title="${failedCount ? "需查看错误或重启" : "暂无失败插件"}"><span>异常</span><b>${failedCount}</b></span>
+        <button type="button" class="at-dock-tag ${updateCount ? "warn" : ""}" data-action="open-plugin-catalog" title="${catalogEntries.length ? "打开官方插件目录" : "打开目录并检查更新"}"><span>可更新</span><b>${updateCount}</b></button>
+      </div>
+      <div class="at-island-seg">
+        <div class="plugin-state-seg entities-seg-bar" role="group" aria-label="插件状态筛选">
+          ${[
+            ["", "全部", plugins.length],
+            ["ACTIVE", "运行中", activeCount],
+            ["LOADED", "已加载", loadedCount],
+            ["FAILED", "异常", failedCount],
+          ].map(([val, text, cnt]) => `<button type="button" class="entities-seg-btn plugin-seg-btn${curState === val ? " active" : ""}" data-action="plugin-quick-state" aria-pressed="${curState === val}"${val && !cnt ? " disabled" : ""} data-id="${attr(val)}">${esc(text)} <small>${cnt}</small></button>`).join("")}
+        </div>
+      </div>
+      <div class="at-island-actions plugin-dock-actions">
+        ${ctx.ui.islandControlHtml()}
+      </div>
     </div>
   </section>`;
 }
@@ -227,20 +293,39 @@ function installedFilterBar(rows, filteredRows) {
   return `<div class="entity-filter-bar plugin-filter-bar">
     <span class="entity-filter-title">筛选</span>
     <div class="entity-filter-controls">
-      <select data-plugin-filter="state">${filterOptions("全部状态", uniqueValues(rows, "state"), pluginFilters.state, pluginStateText)}</select>
-      <select data-plugin-filter="capability">${filterOptions("全部能力", capabilityValues(rows), pluginFilters.capability, capabilityText)}</select>
-      <input data-plugin-filter="keyword" value="${attr(pluginFilters.keyword)}" placeholder="插件名称 / ID / 路径">
+      <div class="at-af-group is-selects plugin-filter-selects">
+        <span class="at-af-group-tag atelier-only">下拉筛选</span>
+        <select data-af-label="状态" aria-label="插件状态" data-plugin-filter="state">${filterOptions("全部状态", uniqueValues(rows, "state"), pluginFilters.state, pluginStateText)}</select>
+        <select data-af-label="能力" aria-label="插件能力" data-plugin-filter="capability">${filterOptions("全部能力", capabilityValues(rows), pluginFilters.capability, capabilityText)}</select>
+      </div>
+      <div class="at-af-group is-focal plugin-filter-search">
+        <input data-af-focal="true" data-af-label="搜索" aria-label="搜索插件" data-plugin-filter="keyword" value="${attr(pluginFilters.keyword)}" placeholder="插件名称 / ID / 路径">
+      </div>
       <button type="button" class="entity-filter-clear" data-action="plugin-filter-reset"${active ? "" : " disabled"}>清除</button>
     </div>
-    <span class="entity-filter-summary">显示 ${filteredRows.length} / ${rows.length}</span>
+    <span class="entity-filter-summary" id="pluginFilterSummary">显示 ${filteredRows.length} / ${rows.length}</span>
   </div>`;
+}
+
+function refreshInstalledPluginsInPlace() {
+  const rows = state.cache.plugins || [];
+  const filtered = filterInstalledPlugins(rows);
+  $("installedPluginsTable").innerHTML = installedPluginsTable(filtered);
+  $("pluginFilterSummary").textContent = `显示 ${filtered.length} / ${rows.length}`;
+  pageRoot().querySelector('[data-action="plugin-filter-reset"]').disabled =
+    !(pluginFilters.state || pluginFilters.capability || pluginFilters.keyword);
+  pageRoot().querySelectorAll(".plugin-seg-btn").forEach(button => {
+    const active = button.dataset.id === pluginFilters.state;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", String(active));
+  });
 }
 
 function bindInstalledFilters() {
   pageRoot().querySelectorAll("[data-plugin-filter]").forEach(control => {
     const apply = () => {
       pluginFilters[control.dataset.pluginFilter] = control.value.trim();
-      renderPage();
+      refreshInstalledPluginsInPlace();
     };
     control.oninput = apply;
     control.onchange = apply;
@@ -426,6 +511,7 @@ function renderCatalogModalBody() {
       <div id="catalogPluginsGrid">${catalogGrid(filteredEntries)}</div>
     </div>`;
   bindCatalogFilters();
+  if (document.documentElement.dataset.uiStyle === "atelier") ctx.ui.enhanceAdaptiveFilters(body);
 }
 
 function catalogStatusBanner(catalog) {
@@ -458,13 +544,18 @@ function catalogFilterBar(rows, filteredRows) {
   return `<div class="entity-filter-bar plugin-filter-bar">
     <span class="entity-filter-title">筛选</span>
     <div class="entity-filter-controls">
-      <select data-catalog-filter="catalogStatus">${filterOptions("全部目录状态", statusValues, pluginFilters.catalogStatus, catalogStatusText)}</select>
-      <select data-catalog-filter="catalogCapability">${filterOptions("全部能力", capabilityValues(rows), pluginFilters.catalogCapability, capabilityText)}</select>
-      <input data-catalog-filter="catalogKeyword" value="${attr(pluginFilters.catalogKeyword)}" placeholder="插件名称 / ID / 描述">
+      <div class="at-af-group is-selects plugin-filter-selects">
+        <span class="at-af-group-tag atelier-only">下拉筛选</span>
+        <select data-af-label="目录状态" aria-label="目录状态" data-catalog-filter="catalogStatus">${filterOptions("全部目录状态", statusValues, pluginFilters.catalogStatus, catalogStatusText)}</select>
+        <select data-af-label="能力" aria-label="插件能力" data-catalog-filter="catalogCapability">${filterOptions("全部能力", capabilityValues(rows), pluginFilters.catalogCapability, capabilityText)}</select>
+      </div>
+      <div class="at-af-group is-focal plugin-filter-search">
+        <input data-af-focal="true" data-af-label="搜索" aria-label="搜索插件" data-catalog-filter="catalogKeyword" value="${attr(pluginFilters.catalogKeyword)}" placeholder="插件名称 / ID / 描述">
+      </div>
       <button type="button" class="entity-filter-clear" data-action="catalog-filter-reset"${active ? "" : " disabled"}>清除</button>
       <button type="button" class="choice-refresh-button compact" data-action="catalog-refresh"${catalogModalLoading ? " disabled" : ""}>${catalogModalLoading ? "刷新中" : "刷新目录"}</button>
     </div>
-    <span class="entity-filter-summary">显示 ${filteredRows.length} / ${rows.length}</span>
+    <span class="entity-filter-summary" id="catalogFilterSummary">显示 ${filteredRows.length} / ${rows.length}</span>
   </div>`;
 }
 
@@ -474,7 +565,12 @@ function bindCatalogFilters() {
   body.querySelectorAll("[data-catalog-filter]").forEach(control => {
     const apply = () => {
       pluginFilters[control.dataset.catalogFilter] = control.value.trim();
-      renderCatalogModalBody();
+      const rows = catalogEntriesFromCache();
+      const filtered = filterCatalogEntries(rows);
+      body.querySelector("#catalogPluginsGrid").innerHTML = catalogGrid(filtered);
+      body.querySelector("#catalogFilterSummary").textContent = `显示 ${filtered.length} / ${rows.length}`;
+      body.querySelector('[data-action="catalog-filter-reset"]').disabled =
+        !(pluginFilters.catalogStatus || pluginFilters.catalogCapability || pluginFilters.catalogKeyword);
     };
     control.oninput = apply;
     control.onchange = apply;

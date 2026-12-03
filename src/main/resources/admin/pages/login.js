@@ -73,13 +73,25 @@ export async function handleAction(nextCtx, { action, button }) {
   }
   if (action === "refresh-login") {
     const platform = button.dataset.platform;
+    const iconOnly = button.classList.contains("at-island-icon-btn");
     button.disabled = true;
+    if (iconOnly) {
+      button.classList.add("is-loading");
+      button.setAttribute("aria-busy", "true");
+    }
     try {
-      invalidate("platformLogins", "dashboard");
+      if (platform) invalidate("platformLogins", "dashboard");
+      else invalidate("platformLogins", "targetPlatformAccounts", "dashboard");
       await loadPlatformLogins(true);
-      notify(`${platform || "平台"} 登录状态已刷新`, false);
+      notify(platform ? `${platform} 登录状态已刷新` : "全部平台账号状态已刷新", false);
     } finally {
-      if (button.isConnected) button.disabled = false;
+      if (button.isConnected) {
+        button.disabled = false;
+        if (iconOnly) {
+          button.classList.remove("is-loading");
+          button.removeAttribute("aria-busy");
+        }
+      }
     }
     return true;
   }
@@ -102,8 +114,46 @@ async function loadPlatformLogins(force) {
   if (!isCurrentPageRequest(request)) return;
   state.cache.platformLogins = sourceAccounts;
   state.cache.targetPlatformAccounts = targetAccounts;
+  const srcTotal = sourceAccounts.length;
+  const targetTotal = targetAccounts.length;
+  const srcOk = sourceAccounts.filter(account => account.status === "SUCCESS").length;
+  const srcIssue = srcTotal - srcOk;
+  const targetOk = targetAccounts.filter(account => account.enabled && account.state === "READY").length;
+  const onlinePct = Math.round((srcOk + targetOk) * 100 / Math.max(1, srcTotal + targetTotal));
+  const islandMode = ui.getIslandMode("login");
   pageRoot().innerHTML = `
     <section class="page account-connection-page">
+      <section class="panel full atelier-only at-island login-overview-hero ${srcIssue ? "tone-warn" : "tone-ok"}" data-island-key="login" data-island-mode="${attr(islandMode)}">
+        <div class="at-island-main">
+          <div class="at-island-id">
+            <span class="at-island-icon" aria-hidden="true">
+              <svg class="ui-svg-icon" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+            </span>
+            <div class="at-island-head">
+              <div class="at-island-title-row">
+                <h2>账号连接</h2>
+                <span class="at-island-stat">
+                  <span class="live-pulse-dot${srcIssue ? " tone-warn" : ""}" aria-hidden="true"></span>
+                  <b>${srcTotal + targetTotal ? onlinePct + "%" : "—"}</b>
+                  <span>· 可用率</span>
+                </span>
+              </div>
+              <span class="at-island-progress" aria-hidden="true"><i style="width:${onlinePct}%"></i></span>
+            </div>
+          </div>
+          <div class="at-dock-tags" aria-label="账号连接状态摘要">
+            <span class="at-dock-tag ok" title="动态源凭据有效"><span>源已登录</span><b>${srcOk}/${srcTotal}</b></span>
+            <span class="at-dock-tag ${srcIssue ? "bad" : "ok"}" title="${srcIssue ? "凭据过期或未登录" : "全部状态正常"}"><span>需处理</span><b>${srcIssue}</b></span>
+            <span class="at-dock-tag info" title="可投递目标通道 Bot 账号"><span>出口可用</span><b>${targetOk}/${targetTotal}</b></span>
+          </div>
+          <div class="at-island-actions">
+            <button type="button" class="at-island-icon-btn is-spin" data-action="refresh-login" title="刷新全部登录状态" aria-label="刷新全部登录状态">
+              <svg class="ui-svg-icon sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+            </button>
+            ${ui.islandControlHtml("login")}
+          </div>
+        </div>
+      </section>
       ${renderAccountConnectionSection(
         "消息源账号",
         "用于读取 Bilibili、X 等动态源的登录账号。",

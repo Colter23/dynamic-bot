@@ -1,3 +1,5 @@
+import { syncContentLayout } from "../assets/content-layout.js";
+
 const DELIVERY_LIMIT = 160;
 const INCOMING_LIMIT = 100;
 const DEFAULT_AUTO_REFRESH_SECONDS = 30;
@@ -65,11 +67,8 @@ let messageTargetToolbarHtml;
 let applyTargetChoiceSearch;
 let createMessageTargetCandidateController;
 let bindTargetSourceToggles;
-let beginPageRequest;
-let isCurrentPageRequest;
-let invalidatePageRequests;
 let messageAutoRefreshTimer = null;
-let messageAutoRefreshRunning = false;
+const requestsByTab = { incoming: null, outbound: null };
 
 function bindContext(nextCtx) {
   ctx = nextCtx;
@@ -104,9 +103,6 @@ function bindContext(nextCtx) {
     createMessageTargetCandidateController,
     bindTargetSourceToggles,
   } = ctx.ui);
-  beginPageRequest = ctx.beginPageRequest;
-  isCurrentPageRequest = ctx.isCurrentPageRequest;
-  invalidatePageRequests = ctx.invalidatePageRequests;
 }
 
 function pageRoot() {
@@ -155,15 +151,26 @@ function messageAutoRefreshSettings() {
   return state.messageAutoRefresh;
 }
 
+function syncPageLayout() {
+  syncContentLayout(root, ctx.ui);
+}
+
 export async function mount(nextCtx) {
   bindContext(nextCtx);
+  window.addEventListener("atelier-style-change", syncPageLayout);
   await loadMessagesPage(ctx.force);
 }
 
 export async function unmount(nextCtx) {
+  window.removeEventListener("atelier-style-change", syncPageLayout);
   bindContext(nextCtx);
   stopMessageAutoRefresh();
-  invalidatePageRequests("messages");
+  for (const tab of Object.keys(requestsByTab)) {
+    requestsByTab[tab]?.abort();
+    requestsByTab[tab] = null;
+  }
+  state.incomingLoading = false;
+  state.deliveriesLoading = false;
   document.getElementById("content")?.classList.remove("content-messages");
   pageRoot()?.classList.remove("messages-page-host");
 }
@@ -184,8 +191,7 @@ export async function handleAction(nextCtx, { action, button, id }) {
     return true;
   }
   if (action === "refresh-deliveries") {
-    await refreshDeliveries(button, true);
-    notify("出站投递已刷新", false);
+    if (await refreshDeliveries(button)) notify("出站投递已刷新", false);
     return true;
   }
   if (action === "delivery-detail") {
@@ -214,8 +220,7 @@ export async function handleAction(nextCtx, { action, button, id }) {
     return true;
   }
   if (action === "refresh-incoming") {
-    await refreshIncomingMessages(button, true);
-    notify("入站审计已刷新", false);
+    if (await refreshIncomingMessages(button)) notify("入站审计已刷新", false);
     return true;
   }
   if (action === "incoming-detail") {
@@ -233,31 +238,45 @@ async function loadMessagesPage(force) {
   bindIncomingControls();
   bindMessageAutoRefreshControls();
   renderActiveMessageTab();
-  if (activeMessageTab() === "incoming") {
-    if (force || !state.incomingRows) {
-      await refreshIncomingMessages(null, true);
-    } else {
-      renderIncomingMessages();
-      renderMessageStatus();
-    }
-  } else if (force || !state.deliveryRows) {
-    await refreshDeliveries(null, true);
-  } else {
-    renderDeliveries();
-    renderMessageStatus();
-  }
   scheduleMessageAutoRefresh();
+  await loadMessageTab(activeMessageTab(), null, force);
 }
 
 function renderLayout() {
   const filters = deliveryFilters();
   const incoming = incomingFilters();
   const autoRefresh = messageAutoRefreshSettings();
+  const islandMode = ctx.ui.getIslandMode("messages");
   pageRoot().innerHTML = `
     <section class="page messages-page">
+      <section class="panel full atelier-only at-island message-island-hero tone-info" data-island-key="messages" data-island-mode="${attr(islandMode)}">
+        <div class="at-island-main">
+          <div class="at-island-id">
+            <span class="at-island-icon" aria-hidden="true">
+              <svg class="ui-svg-icon" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            </span>
+            <div class="at-island-head">
+              <div class="at-island-title-row">
+                <h2>消息链路</h2>
+                <span id="messageIslandStat" class="at-island-stat">
+                  <span class="live-pulse-dot" aria-hidden="true"></span>
+                  <b>-</b>
+                  <span>读取中</span>
+                </span>
+              </div>
+              <span class="at-island-progress" aria-hidden="true"><i id="messageIslandBar" style="width:0%"></i></span>
+            </div>
+          </div>
+          <div class="at-island-seg" data-layout-controls=".message-tab-bar"></div>
+          <div class="at-island-actions">
+            <div class="content-heading-actions" data-layout-controls=".message-auto-refresh-controls"></div>
+            ${ctx.ui.islandControlHtml("messages")}
+          </div>
+        </div>
+      </section>
       <section class="panel full message-panel">
-        <div class="panel-head message-panel-head">
-          <div class="message-tab-bar" role="tablist" aria-label="消息链路视图">
+        <div class="panel-head message-panel-head classic-only">
+          <div class="message-tab-bar" role="tablist" aria-label="消息链路视图" data-motion-panels=".message-tab-view:not([hidden])">
             <button type="button" class="message-tab-button" data-message-tab="outbound" data-action="set-message-tab" data-id="outbound">
               <span>出站投递</span><small data-message-tab-count="outbound">-</small>
             </button>
@@ -280,39 +299,45 @@ function renderLayout() {
         </div>
         <div class="message-tab-view" data-message-tab-view="outbound">
           <div class="entity-filter-bar message-filter-bar">
-            <div class="entity-filter-main">
+            <div class="entity-filter-controls at-af-strip atelier-only">
+              <div class="at-af-group is-focal" data-layout-controls="#deliveryFilterKeyword, #deliveryFilterTargetId"></div>
+              <div class="at-af-group is-selects" data-layout-controls="select[data-delivery-filter]"><span class="at-af-group-tag">下拉筛选</span></div>
+              <div class="at-af-group is-inputs" data-layout-controls="input[data-af-focal=false], .message-internal-toggle"><span class="at-af-group-tag">精确输入</span></div>
+            </div>
+            <div class="entity-filter-tools atelier-only" data-layout-controls=".entity-filter-summary, [data-action=select-delivery-target], [data-action=apply-delivery-filter], [data-action=reset-delivery-filter], .filter-refresh-button"></div>
+            <div class="entity-filter-main classic-only">
               <span class="entity-filter-title">筛选</span>
               <div class="entity-filter-controls">
-                <select id="deliveryFilterStatus" data-delivery-filter="status">
+                <select id="deliveryFilterStatus" data-af-label="状态" aria-label="状态" data-delivery-filter="status">
                   ${deliveryStatusOptions(filters.status)}
                 </select>
-                <input id="deliveryFilterPlatform" data-delivery-filter="platformId" value="${attr(filters.platformId)}" placeholder="平台 ID">
-                <select id="deliveryFilterTargetKind" data-delivery-filter="targetKind">
+                <input id="deliveryFilterPlatform" data-af-label="平台" aria-label="平台" data-af-focal="false" data-delivery-filter="platformId" value="${attr(filters.platformId)}" placeholder="平台 ID">
+                <select id="deliveryFilterTargetKind" data-af-label="目标类型" aria-label="目标类型" data-delivery-filter="targetKind">
                   ${targetKindOptions(filters.targetKind)}
                 </select>
                 <span class="message-target-filter-control">
-                  <input id="deliveryFilterTargetId" data-delivery-filter="targetId" value="${attr(filters.targetId)}" placeholder="目标 ID">
+                  <input id="deliveryFilterTargetId" data-af-label="目标 ID" aria-label="目标 ID" data-af-focal="true" data-delivery-filter="targetId" value="${attr(filters.targetId)}" placeholder="目标 ID">
                   <button type="button" class="secondary compact" data-action="select-delivery-target">选择目标</button>
                 </span>
-                <select id="deliveryFilterMessageKind" data-delivery-filter="messageKind">
+                <select id="deliveryFilterMessageKind" data-af-label="消息类型" aria-label="消息类型" data-delivery-filter="messageKind">
                   ${messageKindOptions(filters.messageKind)}
                 </select>
-                <select id="deliveryFilterImportance" data-delivery-filter="messageImportance">
+                <select id="deliveryFilterImportance" data-af-label="重要度" aria-label="重要度" data-delivery-filter="messageImportance">
                   ${messageImportanceOptions(filters.messageImportance)}
                 </select>
-                <select id="deliveryFilterVisibility" data-delivery-filter="messageVisibility">
+                <select id="deliveryFilterVisibility" data-af-label="可见性" aria-label="可见性" data-delivery-filter="messageVisibility">
                   ${messageVisibilityOptions(filters.messageVisibility)}
                 </select>
-                <select id="deliveryFilterRecordPolicy" data-delivery-filter="messageRecordPolicy">
+                <select id="deliveryFilterRecordPolicy" data-af-label="记录策略" aria-label="记录策略" data-delivery-filter="messageRecordPolicy">
                   ${messageRecordPolicyOptions(filters.messageRecordPolicy)}
                 </select>
-                <input id="deliveryFilterRoute" data-delivery-filter="sinkRouteId" value="${attr(filters.sinkRouteId)}" placeholder="发送路由">
-                <input id="deliveryFilterAccount" data-delivery-filter="sinkAccountId" value="${attr(filters.sinkAccountId)}" placeholder="发送账号">
-                <select id="deliveryFilterResult" data-delivery-filter="result">
+                <input id="deliveryFilterRoute" data-af-label="路由" aria-label="路由" data-af-focal="false" data-delivery-filter="sinkRouteId" value="${attr(filters.sinkRouteId)}" placeholder="发送路由">
+                <input id="deliveryFilterAccount" data-af-label="账号" aria-label="账号" data-af-focal="false" data-delivery-filter="sinkAccountId" value="${attr(filters.sinkAccountId)}" placeholder="发送账号">
+                <select id="deliveryFilterResult" data-af-label="结果" aria-label="结果" data-delivery-filter="result">
                   ${deliveryResultOptions(filters.result)}
                 </select>
-                <input id="deliveryFilterKeyword" data-delivery-filter="q" value="${attr(filters.q)}" placeholder="消息 / 目标 / 路由 / 错误">
-                <select id="deliveryFilterLimit" data-delivery-filter="limit">
+                <input id="deliveryFilterKeyword" data-af-label="搜索" aria-label="搜索" data-af-focal="true" data-delivery-filter="q" value="${attr(filters.q)}" placeholder="消息 / 目标 / 路由 / 错误">
+                <select id="deliveryFilterLimit" data-af-label="条数" aria-label="条数" data-af-default="160" data-delivery-filter="limit">
                   ${limitOptions(filters.limit)}
                 </select>
                 <label class="message-internal-toggle">
@@ -324,7 +349,7 @@ function renderLayout() {
               </div>
               <span id="deliveryFilterSummary" class="entity-filter-summary"></span>
             </div>
-            <div class="entity-filter-tools">
+            <div class="entity-filter-tools classic-only">
               <button type="button" class="filter-refresh-button compact" data-action="refresh-deliveries">刷新</button>
             </div>
           </div>
@@ -334,35 +359,41 @@ function renderLayout() {
         </div>
         <div class="message-tab-view" data-message-tab-view="incoming" hidden>
           <div class="entity-filter-bar message-filter-bar incoming-filter-bar">
-            <div class="entity-filter-main">
+            <div class="entity-filter-controls at-af-strip atelier-only">
+              <div class="at-af-group is-focal" data-layout-controls="#incomingFilterKeyword, #incomingFilterCommand"></div>
+              <div class="at-af-group is-selects" data-layout-controls="select[data-incoming-filter]"><span class="at-af-group-tag">下拉筛选</span></div>
+              <div class="at-af-group is-inputs" data-layout-controls="input[data-af-focal=false], .message-internal-toggle"><span class="at-af-group-tag">精确输入</span></div>
+            </div>
+            <div class="entity-filter-tools atelier-only" data-layout-controls=".entity-filter-summary, [data-action=select-incoming-target], [data-action=apply-incoming-filter], [data-action=reset-incoming-filter], .filter-refresh-button"></div>
+            <div class="entity-filter-main classic-only">
               <span class="entity-filter-title">筛选</span>
               <div class="entity-filter-controls">
-                <select id="incomingFilterPolicy" data-incoming-filter="recordPolicy">
+                <select id="incomingFilterPolicy" data-af-label="记录策略" aria-label="记录策略" data-incoming-filter="recordPolicy">
                   ${incomingRecordPolicyOptions(incoming.recordPolicy)}
                 </select>
-                <select id="incomingFilterIntent" data-incoming-filter="intent">
+                <select id="incomingFilterIntent" data-af-label="意图" aria-label="意图" data-incoming-filter="intent">
                   ${incomingIntentOptions(incoming.intent)}
                 </select>
-                <input id="incomingFilterPlatform" data-incoming-filter="platformId" value="${attr(incoming.platformId)}" placeholder="平台 ID">
-                <select id="incomingFilterTargetKind" data-incoming-filter="targetKind">
+                <input id="incomingFilterPlatform" data-af-label="平台" aria-label="平台" data-af-focal="false" data-incoming-filter="platformId" value="${attr(incoming.platformId)}" placeholder="平台 ID">
+                <select id="incomingFilterTargetKind" data-af-label="目标类型" aria-label="目标类型" data-incoming-filter="targetKind">
                   ${targetKindOptions(incoming.targetKind)}
                 </select>
                 <span class="message-target-filter-control">
-                  <input id="incomingFilterTargetId" data-incoming-filter="targetId" value="${attr(incoming.targetId)}" placeholder="目标 ID">
+                  <input id="incomingFilterTargetId" data-af-label="目标 ID" aria-label="目标 ID" data-af-focal="false" data-incoming-filter="targetId" value="${attr(incoming.targetId)}" placeholder="目标 ID">
                   <button type="button" class="secondary compact" data-action="select-incoming-target">选择目标</button>
                 </span>
-                <input id="incomingFilterSender" data-incoming-filter="senderId" value="${attr(incoming.senderId)}" placeholder="发送者 ID">
-                <input id="incomingFilterPlugin" data-incoming-filter="sourcePlugin" value="${attr(incoming.sourcePlugin)}" placeholder="来源插件">
-                <input id="incomingFilterTrace" data-incoming-filter="traceId" value="${attr(incoming.traceId)}" placeholder="traceId">
-                <select id="incomingFilterResult" data-incoming-filter="result">
+                <input id="incomingFilterSender" data-af-label="发送者" aria-label="发送者" data-af-focal="false" data-incoming-filter="senderId" value="${attr(incoming.senderId)}" placeholder="发送者 ID">
+                <input id="incomingFilterPlugin" data-af-label="插件" aria-label="插件" data-af-focal="false" data-incoming-filter="sourcePlugin" value="${attr(incoming.sourcePlugin)}" placeholder="来源插件">
+                <input id="incomingFilterTrace" data-af-label="Trace ID" aria-label="Trace ID" data-af-focal="false" data-incoming-filter="traceId" value="${attr(incoming.traceId)}" placeholder="traceId">
+                <select id="incomingFilterResult" data-af-label="结果" aria-label="结果" data-incoming-filter="result">
                   ${incomingResultOptions(incoming.result)}
                 </select>
-                <select id="incomingFilterStage" data-incoming-filter="stage">
+                <select id="incomingFilterStage" data-af-label="阶段" aria-label="阶段" data-incoming-filter="stage">
                   ${incomingStageOptions(incoming.stage)}
                 </select>
-                <input id="incomingFilterCommand" data-incoming-filter="commandPath" value="${attr(incoming.commandPath)}" placeholder="命令路径">
-                <input id="incomingFilterKeyword" data-incoming-filter="q" value="${attr(incoming.q)}" placeholder="预览 / trace / 错误">
-                <select id="incomingFilterLimit" data-incoming-filter="limit">
+                <input id="incomingFilterCommand" data-af-label="命令" aria-label="命令" data-af-focal="true" data-incoming-filter="commandPath" value="${attr(incoming.commandPath)}" placeholder="命令路径">
+                <input id="incomingFilterKeyword" data-af-label="搜索" aria-label="搜索" data-af-focal="true" data-incoming-filter="q" value="${attr(incoming.q)}" placeholder="预览 / trace / 错误">
+                <select id="incomingFilterLimit" data-af-label="条数" aria-label="条数" data-af-default="100" data-incoming-filter="limit">
                   ${limitOptions(incoming.limit)}
                 </select>
                 <label class="message-internal-toggle">
@@ -374,7 +405,7 @@ function renderLayout() {
               </div>
               <span id="incomingFilterSummary" class="entity-filter-summary"></span>
             </div>
-            <div class="entity-filter-tools">
+            <div class="entity-filter-tools classic-only">
               <button type="button" class="filter-refresh-button compact" data-action="refresh-incoming">刷新</button>
             </div>
           </div>
@@ -384,6 +415,7 @@ function renderLayout() {
         </div>
       </section>
     </section>`;
+  syncPageLayout();
   renderMessageStatus();
   updateDeliveryFilterButtons();
   updateIncomingFilterButtons();
@@ -588,10 +620,20 @@ async function setMessageTab(tab, button) {
   renderActiveMessageTab();
   renderMessageStatus();
   scheduleMessageAutoRefresh();
-  if (next === "incoming" && !state.incomingRows) {
-    await refreshIncomingMessages(button, true);
-  } else if (next === "outbound" && !state.deliveryRows) {
-    await refreshDeliveries(button, true);
+  await loadMessageTab(next, button);
+}
+
+async function loadMessageTab(tab, button, force = false) {
+  if (tab === "incoming") {
+    if (state.incomingRows && !force) {
+      if (!pageQuery("#incomingMessagesTable").firstElementChild) renderIncomingMessages();
+    } else if (!state.incomingLoading) {
+      await refreshIncomingMessages(button);
+    }
+  } else if (state.deliveryRows && !force) {
+    if (!pageQuery("#deliveriesTable").firstElementChild) renderDeliveries();
+  } else if (!state.deliveriesLoading) {
+    await refreshDeliveries(button);
   }
 }
 
@@ -604,14 +646,16 @@ function renderActiveMessageTab() {
   });
   pageRoot().querySelectorAll("[data-message-tab-view]").forEach(view => {
     view.hidden = view.dataset.messageTabView !== active;
+    view.inert = view.hidden;
   });
   renderMessageTabCounts();
 }
 
 async function applyDeliveryFilter(button) {
   readDeliveryFilterControls();
+  ctx.ui.syncAdaptiveFilters(root);
   updateDeliveryFilterButtons();
-  await refreshDeliveries(button, true);
+  await refreshDeliveries(button);
 }
 
 function readDeliveryFilterControls() {
@@ -659,8 +703,9 @@ function filterObjectActive(filters) {
 
 async function applyIncomingFilter(button) {
   readIncomingFilterControls();
+  ctx.ui.syncAdaptiveFilters(root);
   updateIncomingFilterButtons();
-  await refreshIncomingMessages(button, true);
+  await refreshIncomingMessages(button);
 }
 
 function readIncomingFilterControls() {
@@ -875,79 +920,89 @@ function incomingFilterObjectActive(filters) {
   });
 }
 
-async function refreshIncomingMessages(button, force, options = {}) {
-  const request = beginPageRequest("messages");
+async function refreshIncomingMessages(button, options = {}) {
+  if (state.page !== "messages") return false;
   if (options.readControls !== false) readIncomingFilterControls();
   const filters = incomingFilters();
-  state.incomingLoading = true;
-  renderMessageStatus();
-  try {
-    await withButtonLoading(button, "加载中...", async () => {
-      const rows = await api("/incoming-messages" + query({
-        recordPolicy: filters.recordPolicy,
-        intent: filters.intent,
-        platformId: filters.platformId,
-        targetKind: filters.targetKind,
-        targetId: filters.targetId,
-        senderId: filters.senderId,
-        sourcePlugin: filters.sourcePlugin,
-        traceId: filters.traceId,
-        result: filters.result,
-        stage: filters.stage,
-        commandPath: filters.commandPath,
-        q: filters.q,
-        limit: filters.limit,
-        includeTrace: filters.includeTrace ? "true" : "",
-      }));
-      if (!isCurrentPageRequest(request)) return;
-      state.incomingRows = rows || [];
-      state.cache.incomingMessages = state.incomingRows;
-      renderIncomingMessages();
-    });
-  } finally {
-    if (isCurrentPageRequest(request)) {
-      state.incomingLoading = false;
-      renderMessageStatus();
-    }
-    updateIncomingFilterButtons();
-  }
+  return refreshMessageRows("incoming", button, "/incoming-messages" + query({
+    recordPolicy: filters.recordPolicy,
+    intent: filters.intent,
+    platformId: filters.platformId,
+    targetKind: filters.targetKind,
+    targetId: filters.targetId,
+    senderId: filters.senderId,
+    sourcePlugin: filters.sourcePlugin,
+    traceId: filters.traceId,
+    result: filters.result,
+    stage: filters.stage,
+    commandPath: filters.commandPath,
+    q: filters.q,
+    limit: filters.limit,
+    includeTrace: filters.includeTrace ? "true" : "",
+  }));
 }
 
-async function refreshDeliveries(button, force, options = {}) {
-  const request = beginPageRequest("messages");
+async function refreshDeliveries(button, options = {}) {
+  if (state.page !== "messages") return false;
   if (options.readControls !== false) readDeliveryFilterControls();
   const filters = deliveryFilters();
-  state.deliveriesLoading = true;
-  renderDeliveryStatus();
+  return refreshMessageRows("outbound", button, "/deliveries" + query({
+    status: filters.status,
+    platformId: filters.platformId,
+    targetKind: filters.targetKind,
+    targetId: filters.targetId,
+    messageKind: filters.messageKind,
+    messageImportance: filters.messageImportance,
+    messageVisibility: filters.messageVisibility,
+    messageRecordPolicy: filters.messageRecordPolicy,
+    sinkRouteId: filters.sinkRouteId,
+    sinkAccountId: filters.sinkAccountId,
+    result: filters.result,
+    q: filters.q,
+    limit: filters.limit,
+    includeInternal: filters.includeInternal ? "true" : "",
+  }));
+}
+
+async function refreshMessageRows(tab, button, url) {
+  const incoming = tab === "incoming";
+  const loadingKey = incoming ? "incomingLoading" : "deliveriesLoading";
+  const rowsKey = incoming ? "incomingRows" : "deliveryRows";
+  const cacheKey = incoming ? "incomingMessages" : "deliveries";
+  const table = pageQuery(incoming ? "#incomingMessagesTable" : "#deliveriesTable");
+  if (!table?.isConnected || state.page !== "messages") return false;
+
+  requestsByTab[tab]?.abort();
+  const request = new AbortController();
+  requestsByTab[tab] = request;
+  state[loadingKey] = true;
+  renderMessageStatus();
   try {
-    await withButtonLoading(button, "加载中...", async () => {
-      const rows = await api("/deliveries" + query({
-        status: filters.status,
-        platformId: filters.platformId,
-        targetKind: filters.targetKind,
-        targetId: filters.targetId,
-        messageKind: filters.messageKind,
-        messageImportance: filters.messageImportance,
-        messageVisibility: filters.messageVisibility,
-        messageRecordPolicy: filters.messageRecordPolicy,
-        sinkRouteId: filters.sinkRouteId,
-        sinkAccountId: filters.sinkAccountId,
-        result: filters.result,
-        q: filters.q,
-        limit: filters.limit,
-        includeInternal: filters.includeInternal ? "true" : "",
-      }));
-      if (!isCurrentPageRequest(request)) return;
-      state.deliveryRows = rows || [];
-      state.cache.deliveries = state.deliveryRows;
-      renderDeliveries();
+    return await withButtonLoading(button, "加载中...", async () => {
+      const rows = (await api(url, { signal: request.signal })) || [];
+      if (request.signal.aborted || !table.isConnected || state.page !== "messages") return false;
+      const needsRender = !table.firstElementChild || JSON.stringify(rows) !== JSON.stringify(state[rowsKey]);
+      state[rowsKey] = rows;
+      state.cache[cacheKey] = rows;
+      if (needsRender) {
+        if (incoming) renderIncomingMessages();
+        else renderDeliveries();
+      }
+      return true;
     });
+  } catch (error) {
+    if (request.signal.aborted) return false;
+    throw error;
   } finally {
-    if (isCurrentPageRequest(request)) {
-      state.deliveriesLoading = false;
-      renderDeliveryStatus();
+    if (requestsByTab[tab] === request) {
+      requestsByTab[tab] = null;
+      state[loadingKey] = false;
+      if (table.isConnected && state.page === "messages") {
+        renderMessageStatus();
+        if (incoming) updateIncomingFilterButtons();
+        else updateDeliveryFilterButtons();
+      }
     }
-    updateDeliveryFilterButtons();
   }
 }
 
@@ -1225,15 +1280,20 @@ function updateIncomingFilterButtons() {
   if (clearButton) clearButton.disabled = !incomingFilterActiveFromControls();
 }
 
-function renderDeliveryStatus() {
-  renderMessageStatus();
-}
-
 function renderMessageStatus() {
   const target = pageQuery("#messagePageStatus");
-  renderMessageTabCounts();
   if (!target) return;
-  if (activeMessageTab() === "incoming") {
+  const incoming = activeMessageTab() === "incoming";
+  const records = incoming ? state.incomingRows : state.deliveryRows;
+  const failures = (records || []).filter(row => (incoming ? row.result : row.status) === "FAILED").length;
+  const loading = incoming ? state.incomingLoading : state.deliveriesLoading;
+  const stat = pageQuery("#messageIslandStat");
+  stat.querySelector("b").textContent = loading ? "读取中" : `${records?.length || 0} 条`;
+  stat.lastElementChild.textContent = (incoming ? "入站" : "出站") + (failures ? ` · ${failures} 失败` : "");
+  stat.querySelector(".live-pulse-dot").classList.toggle("tone-warn", failures > 0);
+  pageQuery("#messageIslandBar").style.width = records?.length ? `${100 * (records.length - failures) / records.length}%` : "0%";
+  renderMessageTabCounts();
+  if (incoming) {
     const rows = state.incomingRows || [];
     const latest = rows[0];
     target.innerHTML = `
@@ -1279,19 +1339,12 @@ function stopMessageAutoRefresh() {
 
 async function runMessageAutoRefresh() {
   const settings = messageAutoRefreshSettings();
-  if (!settings.enabled || messageAutoRefreshRunning) return;
-  if (document.hidden || !pageRoot()?.isConnected) return;
+  if (!settings.enabled || document.hidden || state.page !== "messages" || !pageRoot()?.isConnected) return;
   if (document.getElementById("modalBackdrop")?.hidden === false) return;
-  if (state.deliveriesLoading || state.incomingLoading) return;
-  messageAutoRefreshRunning = true;
-  try {
-    if (activeMessageTab() === "incoming") {
-      await refreshIncomingMessages(null, false, { readControls: false });
-    } else {
-      await refreshDeliveries(null, false, { readControls: false });
-    }
-  } finally {
-    messageAutoRefreshRunning = false;
+  if (activeMessageTab() === "incoming") {
+    if (!state.incomingLoading) await refreshIncomingMessages(null, { readControls: false });
+  } else if (!state.deliveriesLoading) {
+    await refreshDeliveries(null, { readControls: false });
   }
 }
 
@@ -1335,7 +1388,7 @@ async function resendDelivery(id, button) {
     });
     notify(`已创建补发记录：${response.newDeliveryCount || 0} 条`, false);
     closeModal?.();
-    await refreshDeliveries(null, false, { readControls: false });
+    await refreshDeliveries(null, { readControls: false });
   });
 }
 

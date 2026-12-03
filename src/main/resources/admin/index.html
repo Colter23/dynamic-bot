@@ -6,7 +6,19 @@
   <title>动态Bot后台 - 本地管理控制台</title>
   <meta name="description" content="动态Bot本地管理后台，用于管理动态转发、订阅配置和系统监控">
   <link rel="icon" type="image/svg+xml" href="/admin/assets/logo-icon.svg">
+  <script>
+    // 在首次绘制前恢复已保存的风格和主题，避免登录页闪烁。
+    if (localStorage.getItem("dynamicBotAdminUiStyle") === "atelier") {
+      document.documentElement.dataset.uiStyle = "atelier";
+    }
+    if (localStorage.getItem("dynamicBotAdminTheme") === "dark") {
+      document.documentElement.dataset.theme = "dark";
+    }
+  </script>
   <link rel="stylesheet" href="/admin/assets/admin.css">
+  <link rel="stylesheet" href="/admin/assets/atelier.css">
+  <link rel="stylesheet" href="/admin/assets/atelier-layout.css">
+  <link rel="stylesheet" href="/admin/assets/atelier-motion.css">
 </head>
 <body>
   <section id="loginView" class="login-shell">
@@ -47,62 +59,149 @@
         <div class="nav-group">
           <span class="nav-group-title">概览</span>
           <button data-nav="dashboard" class="active">
-            <span class="nav-icon">📊</span>
+            <span id="navGlidePill" aria-hidden="true"></span>
+            <span class="nav-icon switchable-icon" aria-hidden="true">
+              📊
+              <svg class="shell-icon" viewBox="0 0 24 24">
+                <rect x="3" y="3" width="7" height="9" rx="1.5"/>
+                <rect x="14" y="3" width="7" height="5" rx="1.5"/>
+                <rect x="14" y="12" width="7" height="9" rx="1.5"/>
+                <rect x="3" y="16" width="7" height="5" rx="1.5"/>
+              </svg>
+            </span>
             <span>仪表盘</span>
           </button>
         </div>
         <div class="nav-group">
           <span class="nav-group-title">内容管理</span>
           <button data-nav="subscriptions">
-            <span class="nav-icon">📮</span>
+            <span class="nav-icon switchable-icon" aria-hidden="true">
+              📮
+              <svg class="shell-icon" viewBox="0 0 24 24">
+                <path d="M4 11a9 9 0 0 1 9 9"/>
+                <path d="M4 4a16 16 0 0 1 16 16"/>
+                <circle cx="5" cy="19" r="1"/>
+              </svg>
+            </span>
             <span>订阅管理</span>
           </button>
           <button data-nav="entities">
-            <span class="nav-icon">👥</span>
+            <span class="nav-icon switchable-icon" aria-hidden="true">
+              👥
+              <svg class="shell-icon" viewBox="0 0 24 24">
+                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/>
+                <circle cx="9" cy="7" r="4"/>
+                <path d="M22 21v-2a4 4 0 0 0-3-3.87"/>
+                <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+              </svg>
+            </span>
             <span>发布者和目标</span>
           </button>
           <button data-nav="login">
-            <span class="nav-icon">🔗</span>
+            <span class="nav-icon switchable-icon" aria-hidden="true">
+              🔗
+              <svg class="shell-icon" viewBox="0 0 24 24">
+                <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+                <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+              </svg>
+            </span>
             <span>平台账号</span>
           </button>
         </div>
         <div class="nav-group">
           <span class="nav-group-title">运行记录</span>
           <button data-nav="messages">
-            <span class="nav-icon">💬</span>
+            <span class="nav-icon switchable-icon" aria-hidden="true">
+              💬
+              <svg class="shell-icon" viewBox="0 0 24 24">
+                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+              </svg>
+            </span>
             <span>消息链路</span>
           </button>
           <button data-nav="testing">
-            <span class="nav-icon">🧪</span>
+            <span class="nav-icon switchable-icon" aria-hidden="true">
+              🧪
+              <svg class="shell-icon" viewBox="0 0 24 24">
+                <path d="M9 3h6"/>
+                <path d="M10 3v6.5L5.2 18a2 2 0 0 0 1.7 3h10.2a2 2 0 0 0 1.7-3L14 9.5V3"/>
+              </svg>
+            </span>
             <span>测试台</span>
           </button>
           <button data-nav="tasks">
-            <span class="nav-icon">📋</span>
+            <span class="nav-icon switchable-icon" aria-hidden="true">
+              📋
+              <svg class="shell-icon" viewBox="0 0 24 24">
+                <circle cx="12" cy="12" r="9"/>
+                <polyline points="12 7 12 12 15 15"/>
+              </svg>
+            </span>
             <span>任务管理</span>
           </button>
           <button data-nav="logs">
-            <span class="nav-icon">📝</span>
+            <span class="nav-icon switchable-icon" aria-hidden="true">
+              📝
+              <svg class="shell-icon" viewBox="0 0 24 24">
+                <polyline points="4 17 10 11 4 5"/>
+                <line x1="12" y1="19" x2="20" y2="19"/>
+              </svg>
+            </span>
             <span>日志查看</span>
           </button>
         </div>
         <div class="nav-group">
           <span class="nav-group-title">系统设置</span>
           <button data-nav="plugins">
-            <span class="nav-icon">🧩</span>
+            <span class="nav-icon switchable-icon" aria-hidden="true">
+              🧩
+              <svg class="shell-icon" viewBox="0 0 24 24">
+                <circle cx="12" cy="12" r="3"/>
+                <path d="M12 2v3m0 14v3M4.93 4.93l2.12 2.12m9.9 9.9 2.12 2.12M2 12h3m14 0h3M4.93 19.07l2.12-2.12m9.9-9.9 2.12-2.12"/>
+              </svg>
+            </span>
             <span>插件管理</span>
           </button>
           <button data-nav="configs">
-            <span class="nav-icon">⚙️</span>
+            <span class="nav-icon switchable-icon" aria-hidden="true">
+              ⚙️
+              <svg class="shell-icon" viewBox="0 0 24 24">
+                <line x1="4" y1="21" x2="4" y2="14"/>
+                <line x1="4" y1="10" x2="4" y2="3"/>
+                <line x1="12" y1="21" x2="12" y2="12"/>
+                <line x1="12" y1="8" x2="12" y2="3"/>
+                <line x1="20" y1="21" x2="20" y2="16"/>
+                <line x1="20" y1="12" x2="20" y2="3"/>
+                <line x1="2" y1="14" x2="6" y2="14"/>
+                <line x1="10" y1="8" x2="14" y2="8"/>
+                <line x1="18" y1="16" x2="22" y2="16"/>
+              </svg>
+            </span>
             <span>配置中心</span>
           </button>
           <button data-nav="system">
-            <span class="nav-icon">🔧</span>
+            <span class="nav-icon switchable-icon" aria-hidden="true">
+              🔧
+              <svg class="shell-icon" viewBox="0 0 24 24">
+                <rect x="2" y="3" width="20" height="8" rx="2"/>
+                <rect x="2" y="13" width="20" height="8" rx="2"/>
+                <line x1="6" y1="7" x2="6.01" y2="7"/>
+                <line x1="6" y1="17" x2="6.01" y2="17"/>
+              </svg>
+            </span>
             <span>系统维护</span>
           </button>
         </div>
         <div class="nav-group">
           <button data-nav="about">
-            <span class="nav-icon">ℹ️</span>
+            <span class="nav-icon switchable-icon" aria-hidden="true">
+              ℹ️
+              <svg class="shell-icon" viewBox="0 0 24 24">
+                <circle cx="12" cy="12" r="9"/>
+                <line x1="12" y1="16" x2="12" y2="12"/>
+                <line x1="12" y1="8" x2="12.01" y2="8"/>
+              </svg>
+            </span>
             <span>关于</span>
           </button>
         </div>
@@ -116,26 +215,64 @@
     </aside>
 
     <div class="workspace">
-      <header class="topbar">
-        <button class="secondary menu-button" id="mobileMenu" aria-label="打开菜单">
-          <span>☰</span>
-        </button>
-        <div class="topbar-title">
-          <h1 id="pageTitle">仪表盘</h1>
-          <span id="pageSubtitle">运行状态</span>
+      <header class="topbar" id="appTopbar">
+        <div class="topbar-leading">
+          <button class="secondary menu-button" id="mobileMenu" aria-label="打开菜单">
+            <span>☰</span>
+          </button>
+          <div class="topbar-title">
+            <span class="topbar-page-icon atelier-only" id="topbarPageIcon" aria-hidden="true"></span>
+            <div class="topbar-heading-group">
+              <h1 id="pageTitle">仪表盘</h1>
+              <span class="topbar-sub-sep atelier-only" aria-hidden="true"></span>
+              <span id="pageSubtitle">运行状态</span>
+            </div>
+            <div class="topbar-meta atelier-only" id="topbarMeta" hidden></div>
+          </div>
         </div>
         <div class="topbar-actions">
-          <button class="secondary compact" id="refreshPage" title="刷新当前页面">
-            <span class="button-icon">🔄</span>
-            <span>刷新</span>
-          </button>
-          <button class="secondary compact" id="toggleTheme" title="切换主题">
-            <span class="button-icon theme-icon">🌓</span>
-            <span>主题</span>
-          </button>
+          <div class="topbar-tool-pill" role="group" aria-label="视图与主题">
+            <button class="secondary compact" id="refreshPage" title="刷新当前页面">
+              <span class="button-icon switchable-icon" aria-hidden="true">
+                🔄
+                <svg class="shell-icon" viewBox="0 0 24 24">
+                  <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+                  <polyline points="21 3 21 9 15 9"/>
+                </svg>
+              </span>
+              <span>刷新</span>
+            </button>
+            <button type="button" class="secondary compact" id="toggleUiStyle" title="切换到澄境风格" aria-label="风格：经典，切换到澄境">
+              <span class="button-icon" aria-hidden="true">
+                <svg class="shell-icon" viewBox="0 0 24 24">
+                  <polygon points="12 2 2 7 12 12 22 7 12 2"/>
+                  <polyline points="2 17 12 22 22 17"/>
+                  <polyline points="2 12 12 17 22 12"/>
+                </svg>
+              </span>
+              <span id="uiStyleLabel">风格：经典</span>
+            </button>
+            <button class="secondary compact" id="toggleTheme" title="切换主题">
+              <span class="button-icon theme-icon switchable-icon" aria-hidden="true">
+                🌓
+                <svg class="shell-icon" viewBox="0 0 24 24">
+                  <circle cx="12" cy="12" r="4"/>
+                  <path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"/>
+                </svg>
+              </span>
+              <span id="themeLabel">主题</span>
+            </button>
+          </div>
           <div class="topbar-divider"></div>
-          <button class="secondary compact" id="logout" title="退出登录">
-            <span class="button-icon">🚪</span>
+          <button class="secondary compact topbar-logout-btn" id="logout" title="退出登录">
+            <span class="button-icon switchable-icon" aria-hidden="true">
+              🚪
+              <svg class="shell-icon" viewBox="0 0 24 24">
+                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
+                <polyline points="16 17 21 12 16 7"/>
+                <line x1="21" y1="12" x2="9" y2="12"/>
+              </svg>
+            </span>
             <span>退出</span>
           </button>
         </div>
@@ -149,7 +286,13 @@
       <div class="modal-head">
         <h2 id="modalTitle"></h2>
         <button class="ghost modal-close-button" id="modalClose" title="关闭" aria-label="关闭对话框">
-          <span>×</span>
+          <span class="switchable-icon" aria-hidden="true">
+            ×
+            <svg class="shell-icon" viewBox="0 0 24 24">
+              <line x1="18" y1="6" x2="6" y2="18"/>
+              <line x1="6" y1="6" x2="18" y2="18"/>
+            </svg>
+          </span>
         </button>
       </div>
       <div id="modalBody" class="modal-body"></div>

@@ -71,6 +71,9 @@ function pageState() {
       activeView: "preview",
       lastRunAt: "",
       mediaVersion: "",
+      paramsCollapsed: false,
+      drawFocus: false,
+      summaryExpanded: false,
     };
   }
   return ctx.state.adminTesting;
@@ -78,14 +81,29 @@ function pageState() {
 
 export async function mount(nextCtx) {
   bindContext(nextCtx);
-  templateCatalog = await api("/template-catalog");
+  const host = root;
+  const state = pageState();
+  const [catalog, presets] = await Promise.all([
+    api("/template-catalog"),
+    state.presetsLoaded ? null : api("/test/presets"),
+  ]);
+  if (!isTestingPageMounted() || root !== host) return;
+  templateCatalog = catalog;
   messageTemplateEditor = createMessageTemplateEditor({ esc, attr, document, catalog: templateCatalog });
-  await loadPresets();
+  if (!state.presetsLoaded) {
+    state.presets = presets?.presets || [];
+    state.presetId = state.presetId || presets?.defaultPresetId || state.presets[0]?.id || "";
+    state.presetsLoaded = true;
+  }
   applySelectedPresetDefaults(false);
   renderLayout();
   bindControls();
   updateModeVisibility();
   renderResult();
+}
+
+function isTestingPageMounted() {
+  return ctx.state.page === "testing" && root.isConnected;
 }
 
 export async function unmount(nextCtx) {
@@ -97,10 +115,25 @@ export async function handleAction(nextCtx, { action, id }) {
   bindContext(nextCtx);
   if (action === "set-admin-test-view") {
     const state = pageState();
-    if (TEST_VIEWS.includes(id)) {
+    if (TEST_VIEWS.includes(id) && state.activeView !== id) {
       state.activeView = id;
       renderResult();
     }
+    return true;
+  }
+  if (action === "toggle-testing-params" || action === "toggle-testing-draw-focus") {
+    const state = pageState();
+    if (action === "toggle-testing-params") state.paramsCollapsed = !state.paramsCollapsed;
+    else state.drawFocus = !state.drawFocus;
+    syncWorkbench();
+    return true;
+  }
+  if (action === "toggle-testing-summary") {
+    const state = pageState();
+    state.summaryExpanded = !state.summaryExpanded;
+    const summary = root.querySelector(".testing-summary-grid");
+    summary.classList.toggle("is-expanded", state.summaryExpanded);
+    summary.querySelector("[data-action='toggle-testing-summary']").setAttribute("aria-expanded", String(state.summaryExpanded));
     return true;
   }
   if (action === "reset-admin-test-template") {
@@ -150,21 +183,12 @@ export async function handleAction(nextCtx, { action, id }) {
   return false;
 }
 
-async function loadPresets() {
-  const state = pageState();
-  if (state.presetsLoaded) return;
-  const response = await api("/test/presets");
-  state.presets = response?.presets || [];
-  state.presetId = state.presetId || response?.defaultPresetId || state.presets[0]?.id || "";
-  state.presetsLoaded = true;
-}
-
 function renderLayout() {
   const state = pageState();
   root.innerHTML = `
     <section class="page testing-page">
       <section class="testing-workbench">
-        <aside class="panel testing-input-panel">
+        <aside id="testingParameters" class="panel testing-input-panel">
           <form id="testingForm" class="testing-form">
             <div class="testing-mode-switch" role="radiogroup" aria-label="测试模式">
               ${modeOption("MOCK", "Mock 数据", "预设或自定义 JSON", state.mode)}
@@ -301,9 +325,27 @@ function renderLayout() {
         </aside>
 
         <section class="testing-output">
-          <section class="panel testing-summary-panel">
-            <div id="testingRunSummary" class="testing-run-summary"></div>
-            <div id="testingOutputTabs" class="testing-view-tabs" role="tablist"></div>
+          <section class="panel testing-summary-panel at-island tone-info" data-island-key="testing" data-island-mode="${attr(ctx.ui.getIslandMode("testing"))}">
+            <div class="at-island-main">
+              <div class="at-island-id">
+                <span class="at-island-icon atelier-only" aria-hidden="true"><svg class="ui-svg-icon" viewBox="0 0 24 24"><path d="M9 3h6m-5 0v6.5L5.2 18a2 2 0 0 0 1.7 3h10.2a2 2 0 0 0 1.7-3L14 9.5V3"/></svg></span>
+                <div class="at-island-head"><div class="at-island-title-row">
+                  <h2 class="atelier-only">预览台</h2>
+                  <div id="testingRunSummary" class="testing-run-summary"></div>
+                </div><span class="at-island-progress atelier-only" aria-hidden="true"><i></i></span></div>
+              </div>
+              <div class="at-island-seg"><div id="testingOutputTabs" class="testing-view-tabs" role="tablist" data-motion-panels="#testingOutputContent"></div></div>
+              <div class="at-island-actions atelier-only">
+                <button type="submit" form="testingForm" id="testingQuickRun" class="primary compact"><svg class="ui-svg-icon sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 4 14 8-14 8z"/></svg><span>运行预览</span></button>
+                <button type="button" class="secondary compact" id="testingToggleParams" data-action="toggle-testing-params" aria-controls="testingParameters">
+                  <svg class="ui-svg-icon sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg><span></span>
+                </button>
+                <button type="button" class="secondary compact" id="testingToggleDrawFocus" data-action="toggle-testing-draw-focus" aria-controls="testingOutputContent" hidden>
+                  <svg class="ui-svg-icon sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6m18-12-7 7M3 21l7-7"/></svg><span></span>
+                </button>
+                ${ctx.ui.islandControlHtml("testing")}
+              </div>
+            </div>
           </section>
           <section class="panel testing-output-panel">
             <div id="testingOutputContent" class="testing-output-content"></div>
@@ -311,6 +353,35 @@ function renderLayout() {
         </section>
       </section>
     </section>`;
+}
+
+function syncWorkbench() {
+  const state = pageState();
+  const workbench = root.querySelector(".testing-workbench");
+  if (!workbench) return;
+  workbench.classList.toggle("is-params-collapsed", Boolean(state.paramsCollapsed));
+  root.querySelector(".testing-preview-stage")?.classList.toggle("is-draw-focus", Boolean(state.drawFocus));
+  const railButton = root.querySelector("#testingToggleParams");
+  railButton.setAttribute("aria-expanded", String(!state.paramsCollapsed));
+  railButton.querySelector("span").textContent = state.paramsCollapsed ? "展开参数" : "收起参数";
+  const focusButton = root.querySelector("#testingToggleDrawFocus");
+  focusButton.hidden = !state.result || state.activeView !== "preview";
+  focusButton.setAttribute("aria-pressed", String(Boolean(state.drawFocus)));
+  focusButton.querySelector("span").textContent = state.drawFocus ? "双栏对比" : "专注绘图";
+}
+
+function syncRunButtons() {
+  const { mode, loading } = pageState();
+  const label = mode === "REAL_LINK"
+    ? (loading ? "请求中..." : "请求并预览")
+    : (loading ? "生成中..." : "运行预览");
+  const run = root.querySelector("#testingRunButton");
+  const quick = root.querySelector("#testingQuickRun");
+  if (!run || !quick) return;
+  run.disabled = loading;
+  quick.disabled = loading;
+  run.textContent = label;
+  quick.querySelector("span").textContent = label;
 }
 
 function bindControls() {
@@ -326,8 +397,7 @@ function bindControls() {
       readControls();
       updateModeVisibility();
       syncTemplateControls();
-      const button = root.querySelector("#testingRunButton");
-      if (button) button.textContent = pageState().mode === "REAL_LINK" ? "请求并预览" : "运行预览";
+      syncRunButtons();
     };
   });
   const presetSelect = root.querySelector("#testingPreset");
@@ -457,15 +527,12 @@ function applySelectedPresetDefaults(force) {
 
 async function runPreview() {
   const state = pageState();
+  if (state.loading) return;
   readControls();
   state.loading = true;
   renderStatus();
   renderRunSummary();
-  const button = root.querySelector("#testingRunButton");
-  if (button) {
-    button.disabled = true;
-    button.textContent = state.mode === "REAL_LINK" ? "请求中..." : "生成中...";
-  }
+  syncRunButtons();
   try {
     const result = await api("/test/preview", {
       method: "POST",
@@ -475,15 +542,16 @@ async function runPreview() {
     state.activeView = "preview";
     state.lastRunAt = new Date().toLocaleString("zh-CN", { hour12: false });
     state.mediaVersion = String(Date.now());
-    renderResult();
-    notify("测试预览已生成", false);
+    if (isTestingPageMounted()) {
+      renderResult();
+      notify("测试预览已生成", false);
+    }
   } finally {
     state.loading = false;
-    renderStatus();
-    renderRunSummary();
-    if (button?.isConnected) {
-      button.disabled = false;
-      button.textContent = state.mode === "REAL_LINK" ? "请求并预览" : "运行预览";
+    if (isTestingPageMounted()) {
+      renderStatus();
+      renderRunSummary();
+      syncRunButtons();
     }
   }
 }
@@ -711,12 +779,15 @@ function renderStatus() {
 }
 
 function renderResult() {
+  if (!isTestingPageMounted()) return;
   releaseMediaObjectUrls();
   syncTemplateControls();
   renderStatus();
   renderRunSummary();
   renderTabs();
   renderOutputContent();
+  syncWorkbench();
+  syncRunButtons();
   hydrateMediaImages(root).catch(handleError);
 }
 
@@ -736,23 +807,24 @@ function renderRunSummary() {
   const batches = result.batches || [];
   const mediaItems = allMediaItems(result);
   const meta = [
-    ["状态", statusLabel(result.status)],
+    ["状态", statusLabel(result.status), true],
     ["模式", modeLabel(result.mode)],
     ["类型", result.resolutionType || "-"],
     ["模板", templateSourceLabel(result.templateSource)],
-    ["耗时", `${Number(result.elapsedMillis || 0)} ms`],
-    ["消息", `${batches.length} 批 / ${contentCount(batches)} 块`],
+    ["耗时", `${Number(result.elapsedMillis || 0)} ms`, true],
+    ["消息", `${batches.length} 批 / ${contentCount(batches)} 块`, true],
     ["媒体", `${mediaItems.length} 项`],
     ["时间", state.lastRunAt || "-"],
   ];
   target.innerHTML = `
-    <div class="testing-summary-grid">
-      ${meta.map(([key, value]) => `
-        <div class="testing-summary-item">
+    <div class="testing-summary-grid${state.summaryExpanded ? " is-expanded" : ""}" data-status="${attr(result.status)}">
+      ${meta.map(([key, value, primary]) => `
+        <div class="testing-summary-item${primary ? "" : " testing-summary-extra"}">
           <span>${esc(key)}</span>
           <strong>${esc(value)}</strong>
         </div>
       `).join("")}
+      <button type="button" class="atelier-only secondary compact testing-summary-toggle" data-action="toggle-testing-summary" aria-expanded="${Boolean(state.summaryExpanded)}">运行详情</button>
     </div>
     ${result.warnings && result.warnings.length ? `
       <div class="testing-warning-list">
@@ -774,11 +846,18 @@ function renderTabs() {
     media: `媒体 · ${allMediaItems(result).length}`,
     data: "数据",
   };
-  target.innerHTML = TEST_VIEWS.map(view => `
-    <button type="button" class="testing-view-tab${state.activeView === view ? " active" : ""}" data-action="set-admin-test-view" data-id="${attr(view)}" aria-pressed="${state.activeView === view ? "true" : "false"}">
-      ${esc(labels[view])}
-    </button>
-  `).join("");
+  if (!target.querySelector("button")) {
+    target.innerHTML = TEST_VIEWS.map(view => `
+      <button type="button" class="testing-view-tab" data-action="set-admin-test-view" data-id="${attr(view)}"></button>
+    `).join("");
+  }
+  for (const tab of target.querySelectorAll("button")) {
+    const view = tab.dataset.id;
+    const active = state.activeView === view;
+    tab.classList.toggle("active", active);
+    tab.setAttribute("aria-pressed", String(active));
+    tab.textContent = labels[view];
+  }
 }
 
 function renderOutputContent() {
@@ -1011,14 +1090,14 @@ function selectedPreset() {
 }
 
 function modeOption(value, title, desc, selected) {
-  return `<label class="testing-mode-option">
+  return `<label class="testing-mode-option" title="${attr(desc)}">
     <input type="radio" name="testingMode" value="${attr(value)}"${value === selected ? " checked" : ""}>
     <span><b>${esc(title)}</b><small>${esc(desc)}</small></span>
   </label>`;
 }
 
 function switchOption(id, title, desc, checked) {
-  return `<label class="testing-switch">
+  return `<label class="testing-switch" title="${attr(desc)}">
     <input id="${attr(id)}" type="checkbox"${checked ? " checked" : ""}>
     <span class="testing-check-mark" aria-hidden="true"></span>
     <span class="testing-switch-copy">

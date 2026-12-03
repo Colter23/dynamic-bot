@@ -1,0 +1,160 @@
+[data-ui-style="atelier"] .at-glide-host {
+  position: relative;
+  isolation: isolate;
+}
+
+[data-ui-style="atelier"] .atelier-seg-glide {
+  display: block;
+  position: absolute;
+  left: 0;
+  top: 0;
+  border-radius: 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: var(--at-shadow-pill);
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  transition: transform 0.2s var(--at-ease), width 0.2s var(--at-ease), height 0.2s var(--at-ease), opacity 0.14s ease;
+}
+
+:root:not([data-ui-style="atelier"]) .atelier-seg-glide {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-ui-style="atelier"] .at-segment-glide {
+    position: absolute;
+    z-index: -1;
+    pointer-events: none;
+    transform-origin: top left;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--panel);
+    box-shadow: var(--at-shadow-pill);
+  }
+
+  [data-ui-style="atelier"] #content button.at-glide-target {
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+  }
+
+  [data-ui-style="atelier"] .atelier-route-entering .dashboard-clean-card {
+    animation: atelierCardArrival 180ms var(--at-ease) backwards;
+  }
+
+  [data-ui-style="atelier"] .atelier-route-entering .dashboard-clean-card:nth-child(2) { animation-delay: 14ms; }
+  [data-ui-style="atelier"] .atelier-route-entering .dashboard-clean-card:nth-child(3) { animation-delay: 28ms; }
+  [data-ui-style="atelier"] .atelier-route-entering .dashboard-clean-card:nth-child(4) { animation-delay: 42ms; }
+  [data-ui-style="atelier"] .atelier-route-entering .dashboard-clean-card:nth-child(n+5) { animation-delay: 56ms; }
+
+  [data-ui-style="atelier"] .login-shell:not([hidden]) .login-panel {
+    animation: atelierCardArrival 200ms var(--at-ease);
+  }
+
+  [data-ui-style="atelier"] .modal-backdrop {
+    transition: opacity 0.14s ease;
+  }
+
+  [data-ui-style="atelier"] .modal-backdrop.is-closing {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  [data-ui-style="atelier"] .modal-backdrop:not([hidden]) .modal:not(.is-drawer),
+  [data-ui-style="atelier"] .modal.is-entering:not(.is-drawer) {
+    animation: atelierDialogEntry 180ms var(--at-ease) both;
+  }
+
+  [data-ui-style="atelier"] .modal-backdrop.is-closing .modal:not(.is-drawer) {
+    animation: atelierDialogExit 120ms ease-in forwards;
+  }
+
+  [data-ui-style="atelier"] .toast {
+    animation: atelierToastEntry 200ms var(--at-ease) both;
+  }
+
+  [data-ui-style="atelier"] .at-af-slot.is-open .at-af-pop {
+    transform-origin: left center;
+    animation: atelierFilterEntry 140ms var(--at-ease);
+  }
+
+  [data-ui-style="atelier"] .at-af-slot.align-right .at-af-pop { transform-origin: right center; }
+
+  [data-ui-style="atelier"] .topbar-page-icon.is-pop {
+    animation: atFadeIn 160ms ease both;
+  }
+
+  [data-ui-style="atelier"] .topbar-meta.is-entering {
+    animation: atFadeIn 160ms ease both;
+  }
+
+  [data-ui-style="atelier"] .atelier-soft-enter {
+    animation: atelierCardArrival 160ms var(--at-ease) both;
+  }
+
+  [data-ui-style="atelier"] .at-shake {
+    animation: atErrorShake 260ms ease-in-out both;
+  }
+
+  [data-ui-style="atelier"] button:active:where(:not(:disabled):not(.secret-eye):not(.modal-close-button):not(.config-search-clear)) {
+    transform: scale(0.988);
+  }
+}
+
+[data-ui-style="atelier"] :is(.brand-mark img, .nav-icon, .topbar-actions .shell-icon, .modal-close-button .shell-icon, .entity-refresh-button .shell-icon, .entity-refresh-button .ui-svg-icon, .about-update-btn svg) {
+  transform-origin: center center;
+}
+
+[data-ui-style="atelier"] .brand-mark img {
+  transition: opacity 160ms ease;
+}
+
+[data-ui-style="atelier"] .brand:hover .brand-mark img {
+  opacity: 0.88;
+}
+
+[data-ui-style="atelier"] :is(.dashboard-clean-info-row, .dashboard-clean-metric, .plugin-card:not(.skeleton)) {
+  transition: border-color 160ms ease, background-color 140ms ease, box-shadow 160ms ease;
+}
+
+[data-ui-style="atelier"] :is(.dashboard-clean-metric, .plugin-card:not(.skeleton)):hover {
+  border-color: var(--line-strong);
+}
+
+@keyframes atFadeIn {
+  from { opacity: 0.55; }
+  to { opacity: 1; }
+}
+
+@keyframes atelierCardArrival {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes atelierDialogEntry {
+  from { opacity: 0; transform: scale(0.985) translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes atelierDialogExit {
+  from { opacity: 1; transform: scale(1) translateY(0); }
+  to { opacity: 0; transform: scale(0.985) translateY(3px); }
+}
+
+@keyframes atelierToastEntry {
+  from { opacity: 0; transform: translateX(10px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes atelierFilterEntry {
+  from { opacity: 0.4; transform: scale(0.96); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes atErrorShake {
+  20%, 60% { transform: translateX(-2.5px); }
+  40%, 80% { transform: translateX(2.5px); }
+  100% { transform: translateX(0); }
+}
