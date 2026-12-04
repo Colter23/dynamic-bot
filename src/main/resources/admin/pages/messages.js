@@ -1136,10 +1136,14 @@ function messagePolicyCell(row) {
   return `<div class="message-policy-cell">${tags || messageMetaTag("DEFAULT", "")}${expires}</div>`;
 }
 
+function hasIncomingFailure(row) {
+  return Number(row.failedProcessingCount || 0) > 0 || row.lastProcessingResult === "FAILED";
+}
+
 function incomingPolicyCell(row) {
   const tags = [
     messageMetaTag(row.recordPolicy, ""),
-    row.failedProcessingCount > 0 ? messageMetaTag("FAILED", "") : "",
+    hasIncomingFailure(row) ? messageMetaTag("FAILED", "") : "",
   ].filter(Boolean).join("");
   const expires = row.expiresAtEpochSeconds
     ? `保留至 ${fmtTime(row.expiresAtEpochSeconds)}`
@@ -1264,7 +1268,7 @@ function renderIncomingSummary(rows) {
   if (!summary) return;
   const audit = rows.filter(row => row.recordPolicy === "AUDIT").length;
   const trace = rows.filter(row => row.recordPolicy === "TRACE").length;
-  const failed = rows.filter(row => Number(row.failedProcessingCount || 0) > 0 || row.lastProcessingResult === "FAILED").length;
+  const failed = rows.filter(hasIncomingFailure).length;
   const command = rows.filter(row => row.intent === "COMMAND").length;
   const link = rows.filter(row => row.intent === "LINK_TEXT").length;
   summary.textContent = `显示 ${rows.length} 条 · 审计 ${audit} · 追踪 ${trace} · 异常 ${failed} · 命令 ${command} · 链接 ${link}`;
@@ -1285,7 +1289,7 @@ function renderMessageStatus() {
   if (!target) return;
   const incoming = activeMessageTab() === "incoming";
   const records = incoming ? state.incomingRows : state.deliveryRows;
-  const failures = (records || []).filter(row => (incoming ? row.result : row.status) === "FAILED").length;
+  const failures = (records || []).filter(incoming ? hasIncomingFailure : row => row.status === "FAILED").length;
   const loading = incoming ? state.incomingLoading : state.deliveriesLoading;
   const stat = pageQuery("#messageIslandStat");
   stat.querySelector("b").textContent = loading ? "读取中" : `${records?.length || 0} 条`;

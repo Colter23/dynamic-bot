@@ -2113,20 +2113,6 @@
   color: #fff;
 }
 
-[data-ui-style="atelier"] .at-regex-status {
-  font-size: 11.5px;
-  line-height: 1.35;
-  padding-left: 2px;
-}
-
-[data-ui-style="atelier"] .at-regex-status[hidden] {
-  display: none;
-}
-
-[data-ui-style="atelier"] .at-regex-status.is-hint { color: var(--at-muted); }
-[data-ui-style="atelier"] .at-regex-status.is-ok { color: var(--at-ok); font-weight: 550; }
-[data-ui-style="atelier"] .at-regex-status.is-bad { color: var(--at-bad); font-weight: 600; }
-
 [data-ui-style="atelier"] .at-rule-lanes {
   display: flex;
   flex-direction: column;

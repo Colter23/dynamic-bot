@@ -1,4 +1,5 @@
 import { enhanceAdaptiveFilters, enterPageWhenReady, getIslandMode, islandControlHtml, syncAdaptiveFilters, syncGlidePill, updateActiveNav } from "./atelier-layout.js";
+import { createMediaImageLoader } from "./media-images.js";
 
 const $ = id => document.getElementById(id);
     const tokenKey = "dynamicBotAdminToken";
@@ -32,8 +33,6 @@ const $ = id => document.getElementById(id);
       logTimer: null,
       logSince: 0,
       logRows: [],
-      mediaObjectUrls: [],
-      mediaGeneration: 0,
       selectedConfigId: "",
       currentConfigDetail: null,
       pendingConfigRestarts: {},
@@ -79,9 +78,7 @@ const $ = id => document.getElementById(id);
       configs: "config-plugins", plugins: "config-plugins",
     };
     const layoutSheets = new Map();
-    const pendingMedia = new Map();
-    const avatarUrls = new Map();
-    const avatarCacheLimit = 128;
+    const { hydrateMediaImages, releaseMediaObjectUrls, clearAvatarCache } = createMediaImageLoader(apiBlob, query);
     let cancelPageEntrance;
     const targetCandidateCacheTtlMillis = 180 * 1000;
 
@@ -655,6 +652,7 @@ const $ = id => document.getElementById(id);
     }
     function createMessageTargetCandidateController(options = {}) {
       let mode = "prompt";
+      let revision = 0;
       let candidates = [];
       let visibleCandidates = [];
       const inputName = options.inputName || "targetCandidate";
@@ -669,13 +667,16 @@ const $ = id => document.getElementById(id);
       const clearAllButton = () => node(options.clearAllId);
       const manualButton = () => node(options.manualToggleId);
       const searchInput = () => node(options.searchId);
+      const isCurrent = (version, targetList) => revision === version && isActive() && list() === targetList;
       const setStatus = text => {
         if (options.setStatus) options.setStatus(text || "");
       };
       const statusText = total => options.statusText ? options.statusText(total) : `已加载 ${total} 个目标`;
       const setMode = nextMode => {
+        const version = ++revision;
         mode = nextMode;
         if (options.onStateChange) options.onStateChange(state());
+        return version;
       };
       const state = () => ({ mode, candidates, visibleCandidates, selectionState });
       const syncActions = (actionMode = mode, loading = false) => {
@@ -752,11 +753,12 @@ const $ = id => document.getElementById(id);
         if (options.onManual) options.onManual(state());
       };
       const setLoading = (text, previousMode = mode) => {
-        setMode("loading");
+        const version = setMode("loading");
         syncActions(previousMode, true);
         const targetList = list();
         if (targetList) targetList.innerHTML = loadingRow(text);
         setStatus("");
+        return version;
       };
       const resolveEmptyStatus = (status, allItems) => typeof status === "function" ? status(allItems || [], state()) : status;
       const applyLoadedItems = async (items, emptyStatus) => {
@@ -795,34 +797,32 @@ const $ = id => document.getElementById(id);
         await applyLoadedItems(cached.items || [], options.cachedEmptyStatus);
       };
       async function refresh(force = false) {
-        if (!isActive()) return;
+        const targetList = list();
+        if (!isActive() || !targetList || mode === "loading") return;
         if (!canFetch()) {
           if (options.manualOnFetchBlocked !== false) showManual(fetchBlockedStatus() || "手动填写目标 ID");
           else showPrompt(fetchBlockedStatus());
           return;
         }
-        const previousMode = mode;
-        setLoading(force ? "正在刷新可用目标..." : "正在获取可用目标...", previousMode);
+        const version = setLoading(force ? "正在刷新可用目标..." : "正在获取可用目标...");
+        let result;
         try {
-          const result = await loadSubscriberTargetCandidates(platformId(), targetKind(), force);
-          if (!isActive()) return;
-          await applyLoadedItems(result.items || [], options.loadedEmptyStatus);
+          result = await loadSubscriberTargetCandidates(platformId(), targetKind(), force);
         } catch (error) {
-          if (!isActive()) return;
+          if (!isCurrent(version, targetList)) return;
           candidates = [];
           visibleCandidates = [];
           setMode("error");
           const actions = node(options.actionsId);
           if (actions) actions.hidden = false;
           syncActions("error");
-          const targetList = list();
-          if (targetList) targetList.innerHTML = `<div class="empty">目标列表获取失败</div>`;
+          targetList.innerHTML = `<div class="empty">目标列表获取失败</div>`;
           setStatus(error.message || "可用目标获取失败");
           if (options.onError) options.onError(error, state());
-        } finally {
-          const refresh = refreshButton();
-          if (refresh) refresh.disabled = false;
+          return;
         }
+        if (!isCurrent(version, targetList)) return;
+        await applyLoadedItems(result.items || [], options.loadedEmptyStatus);
       }
       async function renderCandidates() {
         if (!isActive()) return;
@@ -830,7 +830,7 @@ const $ = id => document.getElementById(id);
         visibleCandidates = searchMode === "filter"
           ? filterMessageTargets(candidates, searchInput() && searchInput().value || "")
           : candidates.slice();
-        setMode("candidates");
+        const version = setMode("candidates");
         const wrap = node(options.wrapId);
         const actions = node(options.actionsId);
         if (wrap) wrap.hidden = false;
@@ -868,7 +868,7 @@ const $ = id => document.getElementById(id);
         } else {
           targetList.innerHTML = `<div class="empty">${esc(options.noMatchText || "没有匹配的可用目标")}</div>`;
         }
-        if (!isActive()) return;
+        if (!isCurrent(version, targetList)) return;
         setStatus(statusText(candidates.length));
         if (options.onRender) options.onRender(state());
       }
@@ -1030,64 +1030,8 @@ const $ = id => document.getElementById(id);
       }
       return response.blob();
     }
-    function releaseMediaObjectUrls() {
-      state.mediaGeneration += 1;
-      pendingMedia.clear();
-      avatarUrls.clear();
-      state.mediaObjectUrls.forEach(url => URL.revokeObjectURL(url));
-      state.mediaObjectUrls = [];
-    }
-    function loadMediaObjectUrl(path, generation, cacheAvatar) {
-      if (cacheAvatar && avatarUrls.has(path)) {
-        const url = avatarUrls.get(path);
-        avatarUrls.delete(path);
-        avatarUrls.set(path, url);
-        return url;
-      }
-      if (pendingMedia.has(path)) return pendingMedia.get(path);
-      const request = apiBlob(path).then(blob => {
-        if (generation !== state.mediaGeneration) return null;
-        const url = URL.createObjectURL(blob);
-        state.mediaObjectUrls.push(url);
-        if (cacheAvatar) {
-          avatarUrls.set(path, url);
-          if (avatarUrls.size > avatarCacheLimit) avatarUrls.delete(avatarUrls.keys().next().value);
-        }
-        return url;
-      }).finally(() => {
-        if (pendingMedia.get(path) === request) pendingMedia.delete(path);
-      });
-      pendingMedia.set(path, request);
-      return request;
-    }
-    async function hydrateMediaImages(root = document) {
-      if (!root) return;
-      const generation = state.mediaGeneration;
-      const images = Array.from(root.querySelectorAll("img[data-media-uri]"));
-      await Promise.all(images.map(async image => {
-        const uri = image.dataset.mediaUri;
-        if (!uri) return;
-        const kind = image.dataset.mediaKind || "OTHER";
-        const path = "/media/image" + query({
-          uri,
-          platformId: image.dataset.mediaPlatform || "admin",
-          kind,
-          v: image.dataset.mediaVersion || ""
-        });
-        try {
-          const url = await loadMediaObjectUrl(path, generation, kind === "AVATAR");
-          if (!url || generation !== state.mediaGeneration || !image.isConnected) return;
-          image.src = url;
-          image.style.visibility = "";
-        } catch (_) {
-          if (generation !== state.mediaGeneration || !image.isConnected) return;
-          image.style.visibility = "hidden";
-          image.title = "图片加载失败";
-        }
-      }));
-    }
     function invalidate(...keys) {
-      if (!keys.length || keys.includes("publishers") || keys.includes("subscribers")) avatarUrls.clear();
+      if (!keys.length || keys.includes("publishers") || keys.includes("subscribers")) clearAvatarCache();
       if (keys.length === 0) {
         state.cache = {};
         return;

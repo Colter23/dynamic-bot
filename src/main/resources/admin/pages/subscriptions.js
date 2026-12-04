@@ -1449,7 +1449,6 @@ function filterRuleComposerHtml(prefix, { editable = false } = {}) {
               <button type="button" class="at-case-toggle is-on" id="${attr(prefix)}FilterIgnoreCase" title="当前：忽略大小写（点击切换）" aria-pressed="true">Aa</button>
               <button type="button" class="secondary compact at-rule-add-btn" id="${attr(prefix)}FilterAdd">+ 添加至黑名单</button>
             </div>
-            <div class="at-regex-status" id="${attr(prefix)}FilterRegexStatus" hidden></div>
           </div>
         </div>
       </div>
@@ -1483,7 +1482,6 @@ function wireFilterRuleComposer(prefix, handlers) {
   const textWrap = $(`${prefix}FilterTextWrap`);
   const textInput = $(`${prefix}FilterText`);
   const caseToggle = $(`${prefix}FilterIgnoreCase`);
-  const regexStatus = $(`${prefix}FilterRegexStatus`);
   const addBtn = $(`${prefix}FilterAdd`);
 
   let currentMode = "ELEMENT";
@@ -1529,35 +1527,6 @@ function wireFilterRuleComposer(prefix, handlers) {
     caseToggle.classList.toggle("is-on", ignoreCase);
     caseToggle.setAttribute("aria-pressed", ignoreCase ? "true" : "false");
     caseToggle.title = ignoreCase ? "当前：忽略大小写（点击切换为区分大小写）" : "当前：区分大小写（点击切换为忽略大小写）";
-  };
-
-  const validateRegex = () => {
-    if (!regexStatus) return true;
-    if (currentMode !== "REGEX") {
-      regexStatus.hidden = true;
-      regexStatus.textContent = "";
-      regexStatus.className = "at-regex-status";
-      return true;
-    }
-    const raw = (textInput?.value || "").trim();
-    if (!raw) {
-      regexStatus.hidden = false;
-      regexStatus.className = "at-regex-status is-hint";
-      regexStatus.textContent = "支持标准正则语法，如 ^(转抽|互动抽奖)";
-      return false;
-    }
-    try {
-      new RegExp(raw, ignoreCase ? "i" : "");
-      regexStatus.hidden = false;
-      regexStatus.className = "at-regex-status is-ok";
-      regexStatus.textContent = `✓ 正则语法有效${ignoreCase ? "（忽略大小写）" : "（区分大小写）"}`;
-      return true;
-    } catch (err) {
-      regexStatus.hidden = false;
-      regexStatus.className = "at-regex-status is-bad";
-      regexStatus.textContent = `✕ 语法有误：${err.message || "无效正则表达式"}`;
-      return false;
-    }
   };
 
   const syncElementChipsState = () => {
@@ -1606,7 +1575,6 @@ function wireFilterRuleComposer(prefix, handlers) {
       subBody.classList.add("at-subbody-swap");
     }
     syncElementChipsState();
-    validateRegex();
     if (!isElement && animate) textInput?.focus();
   };
 
@@ -1644,7 +1612,6 @@ function wireFilterRuleComposer(prefix, handlers) {
     if (editingKey === null) return;
     setEditingUi(null, null);
     if (textInput) textInput.value = "";
-    validateRegex();
     if (notifyParent && onCancelEdit) onCancelEdit();
   };
 
@@ -1658,7 +1625,6 @@ function wireFilterRuleComposer(prefix, handlers) {
     }
     if (textInput && currentMode !== "ELEMENT") {
       textInput.value = "";
-      validateRegex();
       if (keyBefore === null) textInput.focus();
     }
   };
@@ -1685,7 +1651,6 @@ function wireFilterRuleComposer(prefix, handlers) {
     caseToggle.onclick = () => {
       ignoreCase = !ignoreCase;
       updateCaseUi();
-      validateRegex();
     };
   }
 
@@ -1732,9 +1697,7 @@ function wireFilterRuleComposer(prefix, handlers) {
     try {
       const text = textInput.value.trim();
       if (!text) throw new Error(currentMode === "REGEX" ? "请填写正则表达式" : "请填写过滤关键词");
-      if (currentMode === "REGEX" && !validateRegex()) {
-        throw new Error("正则表达式语法有误，请修正后再保存");
-      }
+      // The server validates and evaluates rules with the JVM regex dialect.
       const mode = currentMode === "REGEX" ? "REGEX" : "CONTAINS";
       await commitRule({
         action: actionSelect.value || "BLOCK",
@@ -1762,7 +1725,6 @@ function wireFilterRuleComposer(prefix, handlers) {
 
   if (addBtn) addBtn.onclick = submitTextRule;
   if (textInput) {
-    textInput.oninput = () => validateRegex();
     textInput.onkeydown = event => {
       if (event.isComposing) {
         event.stopPropagation();

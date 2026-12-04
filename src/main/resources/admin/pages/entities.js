@@ -2159,16 +2159,17 @@ async function openCreateSubscriber() {
     handleError,
   });
 
+  const useOnlineTargets = () => {
+    syncSourcePills("online", true);
+    targetController.showCachedOrPrompt().catch(handleError);
+  };
   srcPillsBar?.querySelectorAll("[data-tgt-src]").forEach(btn => {
     btn.onclick = () => {
-      const val = btn.dataset.tgtSrc;
-      if (val === "manual") {
-        targetController.showManual();
-      } else {
-        if (targetController.candidates().length) targetController.renderCandidates().catch(handleError);
-        else targetController.showPrompt();
+      if (btn.dataset.tgtSrc === "manual") {
+        if (targetController.mode() !== "manual") targetController.showManual();
+      } else if (targetController.mode() === "manual") {
+        useOnlineTargets();
       }
-      syncSourcePills(val, true);
     };
   });
   if ($("newTargetChainSub")) {
@@ -2203,12 +2204,8 @@ async function openCreateSubscriber() {
   $("newTargetKind").onchange = () => targetController.showCachedOrPrompt().catch(handleError);
   $("newTargetRefresh").onclick = () => targetController.refresh(targetController.mode() !== "prompt").catch(handleError);
   $("newTargetManualToggle").onclick = () => {
-    if (targetController.mode() === "manual") {
-      if (targetController.candidates().length) targetController.renderCandidates().catch(handleError);
-      else targetController.showPrompt();
-    } else {
-      targetController.showManual();
-    }
+    if (targetController.mode() === "manual") useOnlineTargets();
+    else targetController.showManual();
   };
   $("newTargetSearch").oninput = () => targetController.search();
   $("newTargetSelectAll").onclick = () => targetController.setChecked(true);

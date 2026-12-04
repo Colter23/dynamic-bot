@@ -71,6 +71,7 @@ test("Short-link host list parses legacy multiline settings and serializes edite
 test("Short-link host list renders escaped rows and supports add and delete actions", async () => {
   const page = await loadPage("configs", `
     globalThis.Event = class Event { constructor(type, options) { this.type = type; this.bubbles = options?.bubbles; } };
+    globalThis.CSS = { escape: String };
     globalThis.document = {};
     globalThis.createMessageTemplateEditor = () => ({});
     globalThis.testEscape = value => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
@@ -103,15 +104,14 @@ test("Short-link host list renders escaped rows and supports add and delete acti
     globalThis.wrapper = { dataset: { shortUrlHostReadonly: "false" } };
     globalThis.root = {
       querySelector(selector) {
-        return selector === "#cfg-hidden-additionalShortUrlHosts" ? hidden :
+        return selector === '[data-config-path="additionalShortUrlHosts"]' ? hidden :
           selector === "#shortUrlHostList" ? list :
           selector === "#shortUrlHostListEmpty" ? empty :
           selector === "[data-config-field-path='additionalShortUrlHosts']" ? wrapper :
           selector.startsWith("[data-short-url-host-input]") ? inputs[Number(selector.match(/data-index=\\\"(\\d+)\\\"/)?.[1])] : null;
       },
       querySelectorAll(selector) {
-        return selector === "[data-config-path]" ? [hidden] :
-          selector === "[data-short-url-host-input]" ? inputs : [];
+        return selector === "[data-short-url-host-input]" ? inputs : [];
       },
     };
     globalThis.testContext = {
