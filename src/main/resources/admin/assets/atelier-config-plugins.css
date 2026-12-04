@@ -1,0 +1,433 @@
+:root:not([data-ui-style="atelier"]) .plugin-filter-bar .at-af-group {
+  display: contents;
+}
+
+[data-ui-style="atelier"] .plugin-page,
+[data-ui-style="atelier"] .configs-page {
+  min-width: 0;
+}
+
+[data-ui-style="atelier"] .plugin-hero.at-island {
+  display: block;
+}
+
+[data-ui-style="atelier"] .plugin-hero.at-island:not([data-island-mode="absorbed"]) {
+  padding: 10px 14px;
+}
+
+[data-ui-style="atelier"] .plugin-dock-actions .toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+[data-ui-style="atelier"] .plugin-state-seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--panel-soft);
+}
+
+[data-ui-style="atelier"] .plugin-state-seg button {
+  min-height: 28px;
+  padding: 3px 9px;
+  box-shadow: none;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+[data-ui-style="atelier"] .plugin-state-seg button.active {
+  border-color: var(--line);
+  background: var(--panel);
+  color: var(--accent);
+}
+
+[data-ui-style="atelier"] .plugin-state-seg small {
+  font-variant-numeric: tabular-nums;
+}
+
+[data-ui-style="atelier"] .plugin-filter-bar .entity-filter-controls {
+  flex: 1 1 auto;
+}
+
+[data-ui-style="atelier"] .plugin-filter-search {
+  order: -1;
+}
+
+[data-ui-style="atelier"] .plugin-panel {
+  padding: 12px 14px;
+}
+
+[data-ui-style="atelier"] .plugin-installed-table td:first-child {
+  min-width: 195px;
+}
+
+[data-ui-style="atelier"] .plugin-installed-table td:last-child {
+  min-width: 176px;
+}
+
+[data-ui-style="atelier"] .plugin-row-actions {
+  gap: 5px;
+}
+
+[data-ui-style="atelier"] .plugin-row-actions button {
+  min-height: 29px;
+  padding: 4px 9px;
+  border-radius: 8px;
+  font-size: 12px;
+  box-shadow: none;
+}
+
+[data-ui-style="atelier"] :is(.plugin-detail, .plugin-operation) {
+  gap: 14px;
+}
+
+[data-ui-style="atelier"] :is(.plugin-detail, .plugin-operation) > .plugin-card-title {
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: linear-gradient(125deg, var(--accent-soft), transparent 65%), var(--panel-soft);
+  grid-template-columns: 44px minmax(0, 1fr);
+}
+
+[data-ui-style="atelier"] :is(.plugin-detail, .plugin-operation) .plugin-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+}
+
+[data-ui-style="atelier"] .plugin-detail-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr));
+  gap: 10px;
+}
+
+[data-ui-style="atelier"] .plugin-detail :is(.plugin-detail-section, .plugin-detail-item),
+[data-ui-style="atelier"] .plugin-operation .plugin-detail-item {
+  padding: 11px 13px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel-soft);
+}
+
+[data-ui-style="atelier"] .plugin-card-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 265px), 1fr));
+}
+
+[data-ui-style="atelier"] .config-layout {
+  grid-template-columns: clamp(240px, 18vw, 340px) minmax(0, 1fr);
+  gap: 16px;
+}
+
+[data-ui-style="atelier"] :is(.config-item, .config-list-panel, .config-workbench) {
+  --file-tone: hsl(var(--cfg-hue, 202) 67% 48%);
+  --file-text: color-mix(in srgb, var(--text) 55%, var(--file-tone));
+  --file-edge: color-mix(in srgb, var(--file-tone) 36%, var(--line));
+  --file-surface: color-mix(in srgb, var(--file-tone) 9%, var(--panel));
+}
+
+[data-ui-style="atelier"] .config-list-panel {
+  max-height: calc(100dvh - 106px);
+  padding: 14px;
+  overflow: hidden;
+  border-color: var(--file-edge);
+  background: linear-gradient(148deg, var(--file-surface), var(--panel) 68%);
+}
+
+[data-ui-style="atelier"] .config-list-panel .panel-head {
+  align-items: center;
+  margin: 0;
+}
+
+[data-ui-style="atelier"] .config-list-count {
+  padding: 2px 8px;
+  border: 1px solid var(--file-edge);
+  border-radius: 99px;
+  color: var(--file-text);
+  background: var(--file-surface);
+  font-variant-numeric: tabular-nums;
+}
+
+[data-ui-style="atelier"] .config-list {
+  gap: 4px;
+  align-content: start;
+  grid-auto-rows: max-content;
+}
+
+[data-ui-style="atelier"] button.config-item {
+  position: relative;
+  padding: 9px 11px 9px 15px;
+  gap: 3px;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  color: var(--text);
+  background: transparent;
+  box-shadow: none;
+  transition: none;
+}
+
+[data-ui-style="atelier"] button.config-item:hover,
+[data-ui-style="atelier"] button.config-item.active {
+  transform: none;
+  filter: none;
+  border-color: var(--file-edge);
+  color: var(--file-text);
+  background: var(--file-surface);
+}
+
+[data-ui-style="atelier"] button.config-item.active {
+  box-shadow: inset 3px 0 var(--file-tone);
+}
+
+[data-ui-style="atelier"] .config-item-head::before {
+  content: "";
+  display: inline-block;
+  vertical-align: .12em;
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: var(--file-tone);
+}
+
+[data-ui-style="atelier"] .config-item .config-item-code {
+  width: fit-content;
+  max-width: 100%;
+  padding: 1px 6px;
+  overflow: hidden;
+  border-radius: 5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: var(--file-surface);
+  color: var(--file-text);
+  font: 11px/1.6 ui-monospace, Consolas, monospace;
+}
+
+[data-ui-style="atelier"] .config-workbench {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+}
+
+[data-ui-style="atelier"] .config-tab-stage {
+  display: contents;
+}
+
+[data-ui-style="atelier"] .config-hero.at-island {
+  order: 1;
+  position: relative;
+  top: auto;
+  z-index: 3;
+  overflow: visible;
+  margin-bottom: 12px;
+  padding: 12px 15px;
+  border-color: var(--file-edge);
+  border-radius: 16px;
+  background: linear-gradient(135deg, var(--file-surface), var(--panel) 73%);
+}
+
+[data-ui-style="atelier"] .config-hero.at-island[data-island-mode="absorbed"] {
+  position: sticky;
+  top: 0;
+  margin-bottom: 8px;
+  padding-block: 8px;
+  border-radius: 0 0 14px 14px;
+}
+
+[data-ui-style="atelier"] .config-hero[data-island-mode="absorbed"] .at-island-absorb-hide {
+  display: none;
+}
+
+[data-ui-style="atelier"] .config-hero .config-kind-pill {
+  border-color: var(--file-edge);
+  color: var(--file-text);
+  background: var(--file-surface);
+}
+
+[data-ui-style="atelier"] .config-tab-panel {
+  order: 2;
+  position: static;
+  display: block;
+  max-height: none;
+  padding: 7px 8px;
+  border: 1px solid var(--file-edge);
+  border-radius: 16px 16px 0 0;
+  box-shadow: none;
+  background: var(--panel);
+}
+
+[data-ui-style="atelier"] .config-tab-panel-head {
+  display: none;
+}
+
+[data-ui-style="atelier"] .config-tab-list {
+  display: flex;
+  overflow-x: auto;
+  gap: 4px;
+  padding: 2px;
+  scrollbar-width: thin;
+}
+
+[data-ui-style="atelier"] button.config-tab-button {
+  --tab-tone: hsl(var(--tab-hue, 202) 66% 48%);
+  width: auto;
+  min-height: 35px;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+}
+
+[data-ui-style="atelier"] button.config-tab-button::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--tab-tone);
+}
+
+[data-ui-style="atelier"] button.config-tab-button.active:not(.changed) {
+  background: color-mix(in srgb, var(--tab-tone) 11%, var(--panel));
+  border-color: color-mix(in srgb, var(--tab-tone) 38%, var(--line));
+  color: color-mix(in srgb, var(--text) 58%, var(--tab-tone));
+  box-shadow: none;
+}
+
+[data-ui-style="atelier"] :is(.config-section, #configFieldSearchEmpty) {
+  order: 3;
+  border-color: var(--file-edge);
+  border-top: 0;
+  border-radius: 0 0 16px 16px;
+}
+
+[data-ui-style="atelier"] .config-section {
+  /* 容器使用 display: contents，按实际分组宽度排列字段。 */
+  container-type: inline-size;
+  animation: none;
+  background: linear-gradient(to bottom, color-mix(in srgb, hsl(var(--tab-hue) 70% 50%) 7%, var(--panel)), var(--panel) 100px);
+}
+
+[data-ui-style="atelier"] .config-section-head {
+  padding-left: 12px;
+  border-left: 3px solid hsl(var(--tab-hue) 67% 48%);
+}
+
+[data-ui-style="atelier"] .config-advanced > summary::before {
+  transform-origin: center center;
+}
+
+[data-ui-style="atelier"] .config-field-card.is-field-dirty {
+  border-color: color-mix(in srgb, var(--amber) 52%, var(--line));
+  box-shadow: inset 3px 0 var(--amber);
+}
+
+[data-ui-style="atelier"] .config-field-card:not(.is-field-dirty) :is(.config-field-change, .config-field-undo) {
+  display: none;
+}
+
+[data-ui-style="atelier"] .config-field-change {
+  font-size: 11px;
+  color: var(--amber);
+}
+
+[data-ui-style="atelier"] button.config-field-undo {
+  min-height: 24px;
+  padding: 2px 7px;
+  font-size: 11px;
+}
+
+[data-ui-style="atelier"] .config-workbench:has(#configActionBar:not([hidden])) {
+  padding-bottom: 82px;
+}
+
+[data-ui-style="atelier"] .config-hero-actions:not([hidden]) {
+  position: fixed;
+  z-index: 8;
+  right: 28px;
+  bottom: 18px;
+  max-width: calc(100vw - 32px);
+  padding: 9px 12px;
+  align-items: center;
+  border: 1px solid var(--file-edge);
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: var(--atelier-shadow);
+}
+
+[data-ui-style="atelier"] .config-action-status {
+  font-size: 12px;
+  color: var(--file-text);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-ui-style="atelier"] .config-list .at-segment-glide {
+    border-color: var(--file-edge);
+    border-radius: 11px;
+    background: var(--file-surface);
+    box-shadow: inset 3px 0 var(--file-tone);
+  }
+
+  [data-ui-style="atelier"] .config-tab-list .at-segment-glide {
+    border-color: var(--file-edge);
+    background: var(--file-surface);
+  }
+
+  [data-ui-style="atelier"] .config-hero-actions:not([hidden]) {
+    animation: config-save-appear .2s var(--at-ease);
+  }
+
+  [data-ui-style="atelier"] .is-field-dirty .config-field-change {
+    animation: config-change-appear .15s ease-out;
+  }
+}
+
+@keyframes config-save-appear {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes config-change-appear {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (max-width: 980px) {
+  [data-ui-style="atelier"] .config-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  [data-ui-style="atelier"] .config-list-panel {
+    position: static;
+    max-height: 280px;
+  }
+
+  [data-ui-style="atelier"] .config-hero-actions:not([hidden]) {
+    right: 16px;
+    bottom: 10px;
+  }
+}
+
+@media (max-width: 600px) {
+  [data-ui-style="atelier"] .config-hero.at-island {
+    position: static;
+  }
+
+  [data-ui-style="atelier"] .config-hero.at-island[data-island-mode="absorbed"] {
+    position: static;
+  }
+
+  [data-ui-style="atelier"] .plugin-dock-actions {
+    flex-wrap: wrap;
+  }
+}

@@ -10,6 +10,7 @@ let fmtDuration;
 let beginPageRequest;
 let isCurrentPageRequest;
 let invalidatePageRequests;
+const highlightPointer = matchMedia("(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)");
 
 function bindContext(nextCtx) {
   ctx = nextCtx;
@@ -103,7 +104,8 @@ function formatBootstrapCountdown(seconds) {
   return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
 }
 
-async function loadDashboard(force) {  const request = beginPageRequest("dashboard");
+async function loadDashboard(force) {
+  const request = beginPageRequest("dashboard");
   if (force || !state.cache.dashboard) state.cache.dashboard = await api("/dashboard");
   if (!isCurrentPageRequest(request)) return;
 
@@ -132,20 +134,49 @@ async function loadDashboard(force) {  const request = beginPageRequest("dashboa
   const deliveryNeedsAttention = deliveryHealth.needsAttentionCount;
   const memoryPercent = memoryUsagePercent(system);
   const hasIssues = failedPlugins || loginFailed || deliveryNeedsAttention;
+  const checks = totalPlugins + logins.length;
+  const healthPct = checks ? Math.min(100, Math.round(100 * (activePlugins + loginSuccess) / checks)) : 0;
 
   pageRoot().innerHTML = `
     <section class="page dashboard-page dashboard-clean-page">
-      <section class="panel dashboard-clean-hero ${hasIssues ? "warn" : "ok"}">
-        <div class="dashboard-clean-hero-main">
-          <span class="dashboard-kicker">运行总览</span>
-          <h2>${hasIssues ? "系统有项目需要处理" : "系统运行正常"}</h2>
-          <p>刷新于 ${esc(fmtTime(data.generatedAtEpochMillis, true))}，已运行 ${esc(fmtDuration(system.uptimeMs))}。</p>
-          <div class="dashboard-clean-actions">
-            <button type="button" class="about-action primary" data-action="refresh-current">刷新仪表盘</button>
+      <section class="panel dashboard-clean-hero at-island ${hasIssues ? "warn tone-warn" : "ok tone-ok"}" data-island-key="dashboard" data-island-mode="${ctx.ui.getIslandMode()}">
+        <span class="dashboard-pointer-light" aria-hidden="true"></span>
+        <div class="dashboard-clean-hero-main at-island-main">
+          <span class="dashboard-kicker classic-only">运行总览</span>
+          <h2 class="classic-only">${hasIssues ? "系统有项目需要处理" : "系统运行正常"}</h2>
+          <p class="classic-only">刷新于 ${esc(fmtTime(data.generatedAtEpochMillis, true))}，已运行 ${esc(fmtDuration(system.uptimeMs))}。</p>
+          <div class="at-island-id atelier-only">
+            <span class="at-island-icon" aria-hidden="true">
+              <svg class="ui-svg-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+            </span>
+            <div class="at-island-head">
+              <div class="at-island-title-row">
+                <h2>${hasIssues ? "运行总览 · 需关注" : "运行总览"}</h2>
+                <span class="at-island-stat" title="刷新于 ${attr(fmtTime(data.generatedAtEpochMillis, true))} · 已运行 ${attr(fmtDuration(system.uptimeMs))}">
+                  <span class="live-pulse-dot${hasIssues ? " tone-warn" : ""}" aria-hidden="true"></span>
+                  <b>${checks ? healthPct + "%" : "—"}</b>
+                  <span>· 已运行 ${esc(fmtDuration(system.uptimeMs))}</span>
+                </span>
+              </div>
+              <span class="at-island-progress" aria-hidden="true"><i style="width:${healthPct}%"></i></span>
+            </div>
+          </div>
+          <div class="at-dock-tags atelier-only" aria-label="运行关键指标">
+            <span class="at-dock-tag info" title="当前生效订阅关系"><span>订阅</span><b>${esc(data.subscriptionCount)}</b></span>
+            <span class="at-dock-tag ok" title="已记录内容源发布者"><span>发布者</span><b>${esc(data.publisherCount)}</b></span>
+            <span class="at-dock-tag info" title="可投递消息目标"><span>目标</span><b>${esc(data.subscriberCount)}</b></span>
+            <span class="at-dock-tag ${memoryPercent >= 80 ? "warn" : "ok"}" title="堆内存 ${attr(fmtBytes(system.usedMemoryBytes))} / ${attr(fmtBytes(system.maxMemoryBytes))}"><span>堆内存</span><b>${memoryPercent}%</b></span>
+          </div>
+          <div class="dashboard-clean-actions at-island-actions">
+            <button type="button" class="about-action primary at-island-icon-btn is-spin" data-action="refresh-current" aria-label="刷新仪表盘" title="刷新仪表盘">
+              <span class="classic-only">刷新仪表盘</span>
+              <svg class="atelier-only ui-svg-icon sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"/></svg>
+            </button>
             <button type="button" class="about-action secondary" data-action="goto" data-page="system">系统维护</button>
+            ${ctx.ui.islandControlHtml()}
           </div>
         </div>
-        <div class="dashboard-clean-metrics">
+        <div class="dashboard-clean-metrics classic-only">
           ${dashboardMetric("订阅关系", data.subscriptionCount, "当前订阅配置")}
           ${dashboardMetric("发布者", data.publisherCount, "已记录内容源")}
           ${dashboardMetric("消息目标", data.subscriberCount, "可投递目标")}
@@ -185,6 +216,30 @@ async function loadDashboard(force) {  const request = beginPageRequest("dashboa
         ${recentCard(recentLogs, recentFailures, recentWindowLabel)}
       </section>
     </section>`;
+  bindHeaderHighlight(pageRoot().querySelector(".dashboard-clean-hero"));
+}
+
+function bindHeaderHighlight(hero) {
+  const light = hero.querySelector(".dashboard-pointer-light");
+  let frame = 0;
+  let clientX = 0;
+  let clientY = 0;
+  hero.addEventListener("pointermove", event => {
+    if (event.pointerType === "touch" || !highlightPointer.matches || document.documentElement.dataset.uiStyle !== "atelier") return;
+    clientX = event.clientX;
+    clientY = event.clientY;
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      if (!hero.isConnected) return;
+      const rect = hero.getBoundingClientRect();
+      light.style.transform = `translate3d(${Math.round(clientX - rect.left)}px, ${Math.round(clientY - rect.top)}px, 0)`;
+    });
+  }, { passive: true });
+  hero.addEventListener("pointerleave", () => {
+    cancelAnimationFrame(frame);
+    frame = 0;
+  });
 }
 
 function countMap(rows) {

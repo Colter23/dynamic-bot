@@ -8150,6 +8150,21 @@
       flex-shrink: 0;
     }
 
+    .shell-icon {
+      width: 16px;
+      height: 16px;
+      vertical-align: middle;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.75;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .switchable-icon .shell-icon {
+      display: none;
+    }
+
     .topbar-actions .danger {
       border-color: #f1b8b2;
       background: #fff1f0;
@@ -9124,4 +9139,384 @@
     @media (max-width: 600px) {
       .template-set-row { grid-template-columns: minmax(0, 1fr) auto auto; }
       .template-set-preview { grid-column: 1 / -1; grid-row: 2; }
+    }
+
+    /* 经典风格共用的页面结构 */
+    :root:not([data-ui-style="atelier"]) .at-dlg-pills,
+    :root:not([data-ui-style="atelier"]) .at-dlg-glide,
+    :root:not([data-ui-style="atelier"]) .at-quick-samples,
+    :root:not([data-ui-style="atelier"]) .at-pane-step,
+    :root:not([data-ui-style="atelier"]) .at-policy-presets,
+    :root:not([data-ui-style="atelier"]) .at-element-chips,
+    :root:not([data-ui-style="atelier"]) .at-pick-check,
+    :root:not([data-ui-style="atelier"]) .at-omni-ico,
+    :root:not([data-ui-style="atelier"]) .at-omni-clear,
+    :root:not([data-ui-style="atelier"]) .at-input-mode-pill,
+    :root:not([data-ui-style="atelier"]) .at-dlg-preview,
+    :root:not([data-ui-style="atelier"]) .at-event-check,
+    :root:not([data-ui-style="atelier"]) .at-pane-search > svg,
+    :root:not([data-ui-style="atelier"]) .at-view-seg,
+    :root:not([data-ui-style="atelier"]) .at-dir-count,
+    :root:not([data-ui-style="atelier"]) .sub-quick-seg,
+    :root:not([data-ui-style="atelier"]) .topbar-page-icon,
+    :root:not([data-ui-style="atelier"]) .topbar-sub-sep,
+    :root:not([data-ui-style="atelier"]) .topbar-meta {
+      display: none !important;
+    }
+    :root:not([data-ui-style="atelier"]) .topbar-leading,
+    :root:not([data-ui-style="atelier"]) .topbar-heading-group,
+    :root:not([data-ui-style="atelier"]) .topbar-tool-pill {
+      display: contents;
+    }
+    :root:not([data-ui-style="atelier"]) .at-sheet-flow,
+    :root:not([data-ui-style="atelier"]) .at-sheet-section,
+    :root:not([data-ui-style="atelier"]) .at-dlg-field,
+    :root:not([data-ui-style="atelier"]) .at-sub-allinone {
+      display: grid;
+      gap: 12px;
+    }
+    :root:not([data-ui-style="atelier"]) .at-sheet-toggles,
+    :root:not([data-ui-style="atelier"]) .at-sub-board {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+    :root:not([data-ui-style="atelier"]) .at-sub-quad {
+      display: grid;
+      gap: 10px;
+      padding: 12px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: var(--panel);
+      align-content: start;
+    }
+    :root:not([data-ui-style="atelier"]) .at-dir-heading {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+    :root:not([data-ui-style="atelier"]) .entity-row-actions {
+      flex-wrap: nowrap;
+      gap: 4px;
+      white-space: nowrap;
+    }
+    :root:not([data-ui-style="atelier"]) .entity-filter-bar .entity-filter-controls input {
+      width: auto;
+      min-width: 160px;
+      max-width: 240px;
+      flex: 0 1 220px;
+    }
+    @media (max-width: 880px) {
+      :root:not([data-ui-style="atelier"]) .at-sub-board,
+      :root:not([data-ui-style="atelier"]) .at-sheet-toggles,
+      :root:not([data-ui-style="atelier"]) .at-dlg-dual-row {
+        grid-template-columns: 1fr;
+      }
+    }
+    :root:not([data-ui-style="atelier"]) .at-dlg-flow,
+    :root:not([data-ui-style="atelier"]) .at-dlg-section,
+    :root:not([data-ui-style="atelier"]) .at-pane-body,
+    :root:not([data-ui-style="atelier"]) .at-rule-composer {
+      display: grid;
+      gap: 10px;
+    }
+    :root:not([data-ui-style="atelier"]) .at-dlg-dual-row,
+    :root:not([data-ui-style="atelier"]) .at-sub-split,
+    :root:not([data-ui-style="atelier"]) .at-sub-rules-grid,
+    :root:not([data-ui-style="atelier"]) .at-scope-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+    :root:not([data-ui-style="atelier"]) .at-sub-composer {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 12px;
+    }
+    :root:not([data-ui-style="atelier"]) .at-dlg-label-row,
+    :root:not([data-ui-style="atelier"]) .at-pane-head,
+    :root:not([data-ui-style="atelier"]) .at-picker-bar,
+    :root:not([data-ui-style="atelier"]) .at-rule-composer-bar,
+    :root:not([data-ui-style="atelier"]) .at-classic-el-row,
+    :root:not([data-ui-style="atelier"]) .at-rule-text-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    :root:not([data-ui-style="atelier"]) .at-pane-title,
+    :root:not([data-ui-style="atelier"]) .at-pane-head-tools,
+    :root:not([data-ui-style="atelier"]) .at-picker-bar-left,
+    :root:not([data-ui-style="atelier"]) .at-picker-bar-right {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    :root:not([data-ui-style="atelier"]) .at-pick-body {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+    :root:not([data-ui-style="atelier"]) .at-pick-top {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    :root:not([data-ui-style="atelier"]) .at-pick-bio {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    :root:not([data-ui-style="atelier"]) .at-event-card {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 10px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+    }
+    :root:not([data-ui-style="atelier"]) .at-event-main {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      flex: 1 1 auto;
+      min-width: 0;
+      cursor: pointer;
+    }
+    :root:not([data-ui-style="atelier"]) .at-mention-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex: 0 0 auto;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    :root:not([data-ui-style="atelier"]) .at-event-card input[type="checkbox"] {
+      width: 16px;
+      height: 16px;
+      min-height: 0;
+      padding: 0;
+      margin: 0;
+      flex: 0 0 auto;
+    }
+    :root:not([data-ui-style="atelier"]) .at-event-copy {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    :root:not([data-ui-style="atelier"]) .at-event-copy small {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    :root:not([data-ui-style="atelier"]) .at-binding-bar,
+    :root:not([data-ui-style="atelier"]) .at-sub-bridge-banner,
+    :root:not([data-ui-style="atelier"]) .at-dlg-identity {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--panel-soft);
+    }
+    :root:not([data-ui-style="atelier"]) .at-bridge-node {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    :root:not([data-ui-style="atelier"]) .at-bridge-copy {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    :root:not([data-ui-style="atelier"]) .at-rule-chip-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    :root:not([data-ui-style="atelier"]) .at-rule-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: var(--panel-soft);
+      font-size: 12px;
+    }
+    :root:not([data-ui-style="atelier"]) .at-filter-cell-btn {
+      display: inline-flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 3px;
+      padding: 2px 6px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text);
+      text-align: left;
+    }
+    :root:not([data-ui-style="atelier"]) .at-fc-badges {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    :root:not([data-ui-style="atelier"]) .at-fc-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      line-height: 1.2;
+      border: 1px solid var(--line);
+      background: var(--panel-soft);
+      color: var(--muted);
+    }
+    :root:not([data-ui-style="atelier"]) .at-fc-badge.block {
+      background: #fdeceb;
+      border-color: #f1b8b2;
+      color: var(--red);
+    }
+    :root:not([data-ui-style="atelier"]) .at-fc-badge.allow {
+      background: #e7f7ef;
+      border-color: #a7e3c5;
+      color: var(--green);
+    }
+    :root:not([data-ui-style="atelier"]) .at-dropzone {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 12px;
+      border: 1px dashed var(--line);
+      border-radius: 8px;
+      cursor: pointer;
+    }
+    :root:not([data-ui-style="atelier"]) .at-dropzone-input {
+      position: absolute;
+      inset: 0;
+      opacity: 0;
+      cursor: pointer;
+    }
+    :root:not([data-ui-style="atelier"]) .at-sub-status-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      line-height: 1.2;
+      white-space: nowrap;
+    }
+    :root:not([data-ui-style="atelier"]) .at-sub-status-tag.is-active {
+      background: #e7f7ef;
+      color: var(--green);
+    }
+    :root:not([data-ui-style="atelier"]) .at-sub-status-tag.is-paused {
+      background: #fff3df;
+      color: var(--amber);
+    }
+    :root:not([data-ui-style="atelier"]) .at-sub-status-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    :root:not([data-ui-style="atelier"]) .at-rf-tier {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    :root:not([data-ui-style="atelier"]) .at-rf-tier-lbl {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--muted);
+    }
+    :root:not([data-ui-style="atelier"]) .at-rf-step {
+      font-style: normal;
+      font-weight: 800;
+    }
+    :root:not([data-ui-style="atelier"]) .at-rf-tier-ctrl {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      flex: 1 1 auto;
+    }
+    :root:not([data-ui-style="atelier"]) .at-rf-edit-banner,
+    :root:not([data-ui-style="atelier"]) .at-sub-state-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--panel-soft);
+    }
+    :root:not([data-ui-style="atelier"]) .at-rf-edit-banner[hidden] {
+      display: none;
+    }
+    :root:not([data-ui-style="atelier"]) .at-rule-lanes {
+      display: grid;
+      gap: 8px;
+    }
+    :root:not([data-ui-style="atelier"]) .at-rule-lane {
+      display: grid;
+      gap: 6px;
+      padding: 8px 10px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+    }
+    :root:not([data-ui-style="atelier"]) .at-rule-lane-head {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    :root:not([data-ui-style="atelier"]) .at-case-toggle,
+    :root:not([data-ui-style="atelier"]) .at-rf-el-edit-bar,
+    :root:not([data-ui-style="atelier"]) .at-rule-chip-edit-ico,
+    :root:not([data-ui-style="atelier"]) .at-sec-bar-brand,
+    :root:not([data-ui-style="atelier"]) .at-sec-tools-sep,
+    :root:not([data-ui-style="atelier"]) .at-sec-add-btn,
+    :root:not([data-ui-style="atelier"]) .at-sec-action-group,
+    :root:not([data-ui-style="atelier"]) .at-rf-cascade-stem,
+    :root:not([data-ui-style="atelier"]) .at-rf-sub-scope-tag {
+      display: none;
+    }
+    :root:not([data-ui-style="atelier"]) .at-rf-upper,
+    :root:not([data-ui-style="atelier"]) .at-rf-subhead {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    :root:not([data-ui-style="atelier"]) .at-rf-upper-left,
+    :root:not([data-ui-style="atelier"]) .at-rf-subhead-tabs {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    :root:not([data-ui-style="atelier"]) .at-rf-subarea {
+      display: grid;
+      gap: 8px;
+      padding: 10px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--panel-soft);
     }

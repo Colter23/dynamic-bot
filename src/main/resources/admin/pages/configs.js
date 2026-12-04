@@ -1,6 +1,8 @@
 import { createMessageTemplateEditor } from "../assets/message-template-editor.js";
+import { animateSelectionGlide, atelierMotionEnabled, playAtelierMotion } from "../assets/atelier-layout.js";
 
 const $ = id => document.getElementById(id);
+const configEntryAnimations = new WeakMap();
 
 let ctx;
 let root;
@@ -85,10 +87,13 @@ function pageRoot() {
 
 export async function mount(nextCtx) {
   bindContext(nextCtx);
-  templateCatalog = await api("/template-catalog");
+  const request = beginPageRequest("configs");
+  const catalog = await api("/template-catalog");
+  if (!isCurrentPageRequest(request)) return;
+  templateCatalog = catalog;
   messageTemplateEditor = createMessageTemplateEditor({ esc, attr, document, catalog: templateCatalog });
   window.addEventListener("beforeunload", configBeforeUnload);
-  await loadConfigs(ctx.force);
+  await loadConfigs(nextCtx.force, nextCtx.configTarget);
 }
 
 export async function unmount(nextCtx) {
@@ -107,8 +112,7 @@ export async function handleAction(nextCtx, { action, button, id }) {
   bindContext(nextCtx);
   if (action === "select-config") {
     if (!(await canDiscardConfigChanges())) return true;
-    state.selectedConfigId = id;
-    await loadConfigs(false);
+    await selectConfigFile(id);
     return true;
   }
   if (action === "refresh-config-detail") {
@@ -143,6 +147,19 @@ export async function handleAction(nextCtx, { action, button, id }) {
   }
   if (action === "select-config-section") {
     selectConfigSection(button);
+    return true;
+  }
+  if (action === "undo-config-field") {
+    const detail = state.currentConfigDetail;
+    const field = detail?.schema.fields.find(item => item.path === button.dataset.path);
+    if (!field || !canUndoField(field)) return true;
+    const input = configInputFor(field);
+    if (!input) return true;
+    if (field.type === "BOOLEAN") input.checked = detail.values[field.path] === true;
+    else if (field.type === "SECRET") input.value = configSecretOriginalValue(detail, field);
+    else input.value = displayConfigValue(detail.values[field.path]);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.focus();
     return true;
   }
   if (action === "toggle-config-description") {
@@ -254,21 +271,27 @@ function configBeforeUnload(event) {
   event.returnValue = "";
 }
 
-async function loadConfigs(force) {
+async function loadConfigs(force, { configPluginId, configId, configFieldPath } = {}) {
   const request = beginPageRequest("configs");
-  if (force || !state.cache.configs) state.cache.configs = await api("/configs");
+  const rows = force || !state.cache.configs ? await api("/configs") : state.cache.configs;
   if (!isCurrentPageRequest(request)) return;
-  const rows = state.cache.configs;
-  const selected = rows.find(item => item.id === state.selectedConfigId) || rows[0] || null;
+  state.cache.configs = rows;
+  // 插件描述符 ID 与配置文件 ID 可能不同。
+  const target = (configPluginId && rows.find(item => item.pluginId === configPluginId))
+    || (configId && rows.find(item => item.id === configId))
+    || null;
+  if (configPluginId && !target) notify(`未找到插件「${configPluginId}」的可用配置文件`, true);
+  if (target && !configListMatches(target, configListSearchValue())) state.configListSearch = "";
+  const selected = target || rows.find(item => item.id === state.selectedConfigId) || rows[0] || null;
   state.selectedConfigId = selected ? selected.id : "";
   if (!selected) state.currentConfigDetail = null;
   const listKeyword = configListSearchValue();
   const visibleRows = rows.filter(item => configListMatches(item, listKeyword));
   pageRoot().innerHTML = `
-    <section class="page">
+    <section class="page configs-page">
       <div class="config-layout">
-        <aside class="panel config-list-panel">
-          <div class="panel-head"><h2>配置文件</h2></div>
+        <aside class="panel config-list-panel" style="--cfg-hue:${configFileHue(selected)}">
+          <div class="panel-head"><h2>配置文件</h2><span class="atelier-only config-list-count">${rows.length}</span></div>
           <div class="config-list-tools">
             <div class="config-search-box">
               <span class="config-search-icon" aria-hidden="true">🔍</span>
@@ -287,20 +310,94 @@ async function loadConfigs(force) {
       </div>
     </section>`;
   wireConfigListSearch(rows);
-  if (selected) await renderConfigDetail(selected.id, request);
+  if (target && !configFieldPath) locatePluginConfig();
+  if (selected) await renderConfigDetail(selected.id, request, target ? configFieldPath : undefined);
+}
+
+function locatePluginConfig() {
+  const item = $("configList").querySelector(".config-item.active");
+  if (!item) return;
+  item.focus({ preventScroll: true });
+  item.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+  if (atelierMotionEnabled()) {
+    playAtelierMotion(item, [
+      { backgroundColor: "var(--accent-soft)", borderColor: "var(--file-tone)" },
+      { backgroundColor: "var(--file-surface)", borderColor: "var(--file-edge)" },
+    ], { id: "config-located", duration: 900, easing: "ease-out" });
+  }
+}
+
+async function selectConfigFile(id) {
+  const request = beginPageRequest("configs");
+  const target = $("configDetail");
+  const changedFile = state.currentConfigDetail?.id !== id;
+  // 已确认放弃修改，加载新文件期间禁止继续编辑旧表单。
+  target.inert = true;
+  target.setAttribute("aria-busy", "true");
+  try {
+    await renderConfigDetail(id, request);
+    if (!isCurrentPageRequest(request)) return;
+    state.selectedConfigId = id;
+    const rail = pageRoot().querySelector(".config-list-panel");
+    const previous = rail.querySelector(".config-item.active");
+    rail.style.setProperty("--cfg-hue", String(configFileHue(state.currentConfigDetail)));
+    for (const item of rail.querySelectorAll(".config-item")) {
+      const active = item.dataset.id === id;
+      item.classList.toggle("active", active);
+      if (active) item.setAttribute("aria-current", "true");
+      else item.removeAttribute("aria-current");
+    }
+    if (changedFile) $("content").scrollTop = 0;
+    if (changedFile && atelierMotionEnabled()) {
+      animateSelectionGlide(previous, rail.querySelector(".config-item.active"));
+      // 完整面板只做淡入，避免改变固定保存栏的定位。
+      animateConfigEntry(target.querySelector(".config-workbench"), "none");
+      animateConfigEntry(target.querySelector(".config-tab-panel"), "translateY(8px)");
+      animateConfigEntry(target.querySelector(".config-section:not([hidden]) .config-section-head"), "translateY(8px)");
+    }
+  } catch (error) {
+    if (isCurrentPageRequest(request)) throw error;
+  } finally {
+    if (isCurrentPageRequest(request)) {
+      target.inert = false;
+      target.removeAttribute("aria-busy");
+    }
+  }
+}
+
+function animateConfigEntry(panel, transform) {
+  if (!panel) return;
+  configEntryAnimations.get(panel)?.cancel();
+  const animation = playAtelierMotion(panel, [{ opacity: 0, transform }, { opacity: 1, transform: "none" }], {
+    id: "config-entry", duration: 240, easing: "cubic-bezier(.22,1,.36,1)",
+  });
+  configEntryAnimations.set(panel, animation);
 }
 
 function configListSearchValue() {
   return String(state.configListSearch || "");
 }
 
+function configFileHue(item) {
+  const key = item?.pluginId || item?.id || "main";
+  const hues = { main: 202, bilibili: 338, "bilibili-publisher": 338, onebot: 168, "onebot-gateway": 168, "twitter-x": 252, discord: 232, translator: 32 };
+  if (Object.hasOwn(hues, key)) return hues[key];
+  let hash = 0;
+  for (const char of key) hash = (Math.imul(hash, 31) + char.charCodeAt(0)) | 0;
+  return Math.abs(hash) % 360;
+}
+
 function configListHtml(rows, visibleRows, keyword) {
   if (!rows.length) return `<div class="empty">暂无配置</div>`;
   if (!visibleRows.length) return `<div class="empty config-search-empty">没有匹配的配置文件</div>`;
-  return visibleRows.map(item => `<button class="config-item${item.id === state.selectedConfigId ? " active" : ""}" data-action="select-config" data-id="${attr(item.id)}">
-    <strong>${esc(item.name)} <span>${esc(item.id)}</span></strong>
-    <span>${esc(item.description || item.sourcePath)}</span>
-  </button>`).join("");
+  return visibleRows.map(item => {
+    const active = item.id === state.selectedConfigId;
+    return `<button type="button" class="config-item${active ? " active" : ""}"${active ? ' aria-current="true"' : ""} style="--cfg-hue:${configFileHue(item)}" data-action="select-config" data-id="${attr(item.id)}">
+      <strong class="config-item-head">${esc(item.name)} <span class="classic-only">${esc(item.id)}</span></strong>
+      <span class="atelier-only config-item-code" title="${attr(item.pluginId || item.id)}">${esc(item.pluginId || item.id)}</span>
+      <span>${esc(item.description || item.sourcePath)}</span>
+    </button>`;
+  }).join("");
 }
 
 function configListMatches(item, keyword) {
@@ -341,21 +438,30 @@ function refreshConfigListSearch(rows = state.cache.configs || []) {
   if (summary) summary.textContent = configListSearchSummary(rows.length, visibleRows.length, keyword);
 }
 
-async function renderConfigDetail(id, request = beginPageRequest("configs")) {
+async function renderConfigDetail(id, request = beginPageRequest("configs"), configFieldPath) {
   const detail = await api(`/configs/${encodeURIComponent(id)}`);
   if (!isCurrentPageRequest(request)) return;
   state.currentConfigDetail = detail;
   const sections = configSections(detail);
   const sectionEntries = Object.entries(sections);
   const hasRestartFields = configHasRestartFields(detail);
+  const fieldTarget = configFieldPath && detail.schema.fields.find(item => item.path === configFieldPath && !isHiddenConfigField(item));
+  if (fieldTarget) {
+    const configKey = configActiveSectionKey(detail);
+    configActiveSections()[configKey] = fieldTarget.section || "常规";
+    if (!configFieldMatches(detail, fieldTarget, configFieldSearchValue(detail))) {
+      configFieldSearches()[configKey] = "";
+    }
+  }
   const activeSection = activeConfigSectionName(detail, sectionEntries);
   const totalFields = (detail.schema.fields || []).length;
   const fieldKeyword = configFieldSearchValue(detail);
   const configDescription = (detail.schema && detail.schema.description) || detail.description || "当前配置内容";
+  const fileHue = configFileHue(detail);
   const target = $("configDetail");
   if (!target) return;
   target.innerHTML = `
-    <div class="config-workbench">
+    <div class="config-workbench" style="--cfg-hue:${fileHue}">
       <aside class="panel config-tab-panel">
         <div class="config-tab-panel-head">
           <span>配置分组</span>
@@ -363,7 +469,7 @@ async function renderConfigDetail(id, request = beginPageRequest("configs")) {
         </div>
         <div class="config-tab-list" role="tablist" aria-label="配置分组">
           ${sectionEntries.map(([name, fields], index) => `
-            <button type="button" class="config-tab-button${name === activeSection ? " active" : ""}" data-action="select-config-section" data-config-section-tab data-section-name="${attr(name)}" role="tab" aria-selected="${name === activeSection ? "true" : "false"}" aria-controls="config-section-${index}">
+            <button type="button" class="config-tab-button${name === activeSection ? " active" : ""}" style="--tab-hue:${(fileHue + index * 26) % 360}" data-action="select-config-section" data-config-section-tab data-section-name="${attr(name)}" role="tab" aria-selected="${name === activeSection ? "true" : "false"}" aria-controls="config-section-${index}">
               <span class="config-tab-name">${esc(name)}</span>
               <span class="config-tab-state" data-config-tab-state>${esc(`${fields.length} 项`)}</span>
             </button>
@@ -371,15 +477,15 @@ async function renderConfigDetail(id, request = beginPageRequest("configs")) {
         </div>
       </aside>
       <div class="config-tab-stage">
-        <section class="panel config-hero" id="configHeroPanel">
+        <section class="panel at-island config-hero" id="configHeroPanel" data-island-key="configs" data-island-mode="${attr(ctx.ui.getIslandMode())}">
           <div class="config-hero-main">
             <div class="config-hero-title">
               <div class="config-title-line">
                 <span class="config-kind-pill">${detail.pluginId ? "插件配置" : "主配置"}</span>
                 <h2>${esc(detail.name)}</h2>
-                <span class="config-source-path">${esc(detail.sourcePath)}</span>
+                <span class="config-source-path at-island-absorb-hide">${esc(detail.sourcePath)}</span>
               </div>
-              <div class="config-description-line">
+              <div class="config-description-line at-island-absorb-hide">
                 <p>${esc(configDescription)}</p>
                 ${hasRestartFields ? `<span class="restart-note">⚠️ 标记项保存后需要重启才会生效</span>` : ""}
               </div>
@@ -389,8 +495,11 @@ async function renderConfigDetail(id, request = beginPageRequest("configs")) {
                 <span>${esc(`${sectionEntries.length} 个分组`)}</span>
                 <span>${esc(`${totalFields} 个配置项`)}</span>
                 ${detail.pluginId ? `<span>${esc(detail.pluginId)}</span>` : ""}
+                <button type="button" class="secondary compact atelier-only" data-action="refresh-config-detail" data-id="${attr(detail.id)}">刷新</button>
+                ${ctx.ui.islandControlHtml()}
               </div>
               <div id="configActionBar" class="config-hero-actions" hidden>
+                <span id="configActionStatus" class="atelier-only config-action-status"></span>
                 <div class="config-action-buttons">
                   <button type="button" class="secondary compact" id="resetAllConfigButton" data-action="reset-all-config" hidden>
                     <span>重置所有</span>
@@ -415,7 +524,7 @@ async function renderConfigDetail(id, request = beginPageRequest("configs")) {
           </div>
         </section>
         ${sectionEntries.map(([name, fields], index) => `
-          <section id="config-section-${index}" class="panel config-section" data-config-section data-section-name="${attr(name)}" data-config-section-available="true"${name === activeSection ? "" : " hidden"}>
+          <section id="config-section-${index}" class="panel config-section" style="--tab-hue:${(fileHue + index * 26) % 360}" data-config-section data-section-name="${attr(name)}" data-config-section-available="true"${name === activeSection ? "" : " hidden"}>
             <div class="config-section-head">
               <div>
                 <span class="config-section-kicker">当前分组</span>
@@ -431,13 +540,31 @@ async function renderConfigDetail(id, request = beginPageRequest("configs")) {
         </section>
       </div>
     </div>`;
-  wireConfigRestartWatcher(detail);
-  wireConfigFieldVisibility(detail);
+  wireConfigChanges(detail);
   wireConfigFieldSearch(detail);
   wireMediaDeliveryField(detail);
   bindTemplateSet();
-  applyConfigSectionTabs(activeSection);
   updateConfigDirtyState(detail);
+  if (configFieldPath && !locateConfigField(fieldTarget)) locatePluginConfig();
+}
+
+function locateConfigField(field) {
+  const card = field && configFieldWrapperFor(field.path);
+  if (!card || card.closest("[hidden]")) return false;
+  const advanced = card.closest("details[data-config-advanced]");
+  if (advanced) advanced.open = true;
+  if (!card.hasAttribute("tabindex")) card.tabIndex = -1;
+  if (!card.hasAttribute("role")) card.setAttribute("role", "group");
+  if (!card.hasAttribute("aria-label") && !card.hasAttribute("aria-labelledby")) card.setAttribute("aria-label", field.label);
+  card.focus({ preventScroll: true });
+  card.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+  if (atelierMotionEnabled()) {
+    playAtelierMotion(card, [
+      { backgroundColor: "var(--accent-soft)", borderColor: "var(--file-tone)" },
+      { backgroundColor: "var(--panel)", borderColor: "var(--line)" },
+    ], { id: "config-field-located", duration: 900, easing: "ease-out" });
+  }
+  return true;
 }
 
 function configSections(detail) {
@@ -519,7 +646,6 @@ function wireConfigFieldSearch(detail) {
     configFieldSearches()[configActiveSectionKey(detail)] = input.value;
     refreshConfigFieldSearch(detail);
   });
-  refreshConfigFieldSearch(detail);
 }
 
 function refreshConfigFieldSearch(detail) {
@@ -539,7 +665,6 @@ function refreshConfigFieldSearch(detail) {
   if (clear) clear.hidden = !keyword.length;
   const summary = $("configFieldSearchSummary");
   if (summary) summary.textContent = configFieldSearchSummaryText(detail, keyword);
-  updateConfigTabState(detail);
 }
 
 function refreshConfigFiltersAfterFieldChange(detail) {
@@ -579,28 +704,24 @@ function configFieldVisibleForSearch(detail, field, keyword = configFieldSearchV
   return wrapper.dataset.configFieldSearchMatch !== "false";
 }
 
-function configFieldSearchStats(detail) {
-  const fields = configFieldSearchableFields(detail);
-  const keyword = configFieldSearchValue(detail);
-  const visible = fields.filter(field => configFieldVisibleForSearch(detail, field, keyword)).length;
-  return { total: fields.length, visible, keyword, hasQuery: configSearchHasQuery(keyword) };
-}
-
 function configSectionSearchStats(detail, sectionName) {
   const fields = configFieldSearchableFields(detail).filter(field => (field.section || "常规") === sectionName);
   const keyword = configFieldSearchValue(detail);
-  const visible = fields.filter(field => configFieldVisibleForSearch(detail, field, keyword)).length;
-  return { total: fields.length, visible, keyword, hasQuery: configSearchHasQuery(keyword) };
+  const hasQuery = configSearchHasQuery(keyword);
+  const visible = hasQuery ? fields.filter(field => configFieldVisibleForSearch(detail, field, keyword)).length : fields.length;
+  return { total: fields.length, visible, hasQuery };
 }
 
 function configFieldSearchSummaryText(detail, keyword = configFieldSearchValue(detail)) {
-  const stats = configFieldSearchStats(detail);
-  if (!stats.total) return "暂无配置项";
-  return configSearchHasQuery(keyword) ? `显示 ${stats.visible} / ${stats.total} 项` : `${stats.total} 个配置项`;
+  const fields = configFieldSearchableFields(detail);
+  if (!fields.length) return "暂无配置项";
+  if (!configSearchHasQuery(keyword)) return `${fields.length} 个配置项`;
+  const visible = fields.filter(field => configFieldVisibleForSearch(detail, field, keyword)).length;
+  return `显示 ${visible} / ${fields.length} 项`;
 }
 
 function configInputFor(field) {
-  return Array.from(pageRoot().querySelectorAll("[data-config-path]")).find(item => item.dataset.configPath === field.path);
+  return pageRoot().querySelector(`[data-config-path="${CSS.escape(field.path)}"]`);
 }
 
 function configComparableValue(detail, field) {
@@ -699,8 +820,20 @@ function selectConfigSection(button) {
   const detail = state.currentConfigDetail;
   const sectionName = button.dataset.sectionName || "";
   if (!detail || !sectionName || button.disabled) return;
+  const previous = pageRoot().querySelector("[data-config-section-tab].active");
   configActiveSections()[configActiveSectionKey(detail)] = sectionName;
   applyConfigSectionTabs(sectionName);
+  if (previous && previous !== button && atelierMotionEnabled()) {
+    const forward = previous.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING;
+    const section = $(button.getAttribute("aria-controls"));
+    animateSelectionGlide(previous, button);
+    if (section) {
+      const headingOffset = forward ? "translateX(8px)" : "translateX(-8px)";
+      for (const panel of section.children) {
+        animateConfigEntry(panel, panel.classList.contains("config-section-head") ? headingOffset : "none");
+      }
+    }
+  }
 }
 
 function applyConfigSectionTabs(activeName) {
@@ -732,13 +865,21 @@ function applyConfigSectionTabs(activeName) {
 function updateConfigTabState(detail) {
   if (!detail) return;
   const fields = detail.schema.fields || [];
+  const wrappers = new Map(Array.from(pageRoot().querySelectorAll("[data-config-field-path]"), node => [node.dataset.configFieldPath, node]));
+  let totalChanged = 0;
   pageRoot().querySelectorAll("[data-config-section-tab]").forEach(tab => {
     const sectionName = tab.dataset.sectionName || "常规";
     const sectionFields = fields.filter(field => (field.section || "常规") === sectionName);
     const stats = configSectionSearchStats(detail, sectionName);
-    const changed = sectionFields.some(field => configFieldChanged(detail, field));
-    const restartChanged = sectionFields.some(field => field.restartRequired && configFieldChanged(detail, field));
-    const changedCount = sectionFields.filter(field => configFieldChanged(detail, field)).length;
+    const changes = sectionFields.filter(field => {
+      const changed = configFieldChanged(detail, field);
+      wrappers.get(field.path)?.classList.toggle("is-field-dirty", changed);
+      return changed;
+    });
+    const changedCount = changes.length;
+    totalChanged += changedCount;
+    const changed = changedCount > 0;
+    const restartChanged = changes.some(field => field.restartRequired);
 
     tab.classList.toggle("changed", changed);
     tab.classList.toggle("restart-changed", restartChanged);
@@ -753,6 +894,8 @@ function updateConfigTabState(detail) {
       }
     }
   });
+  const status = $("configActionStatus");
+  if (status) status.textContent = totalChanged ? `已修改 ${totalChanged} 项` : "待重启插件";
 }
 
 function refreshConfigSectionAvailability(detail) {
@@ -776,21 +919,15 @@ function refreshConfigSectionAvailability(detail) {
   applyConfigSectionTabs(configActiveSections()[configActiveSectionKey(detail)]);
 }
 
-function updateConfigRestartButton(detail) {
-  const showRestart = configShouldShowRestart(detail);
-  updateConfigActionBar(detail, undefined, showRestart);
-}
-
 function configShouldShowRestart(detail) {
   if (!detail || !detail.pluginId) return false;
   return !!state.pendingConfigRestarts[detail.pluginId] || configRestartChanged(detail);
 }
 
-function updateConfigActionBar(detail, dirty = undefined, showRestart = undefined) {
+function updateConfigActionBar(detail, isDirty) {
   const bar = $("configActionBar");
   if (!bar || !detail) return;
-  const isDirty = dirty === undefined ? configDirtyChanged(detail) : dirty;
-  const restartVisible = showRestart === undefined ? configShouldShowRestart(detail) : showRestart;
+  const restartVisible = configShouldShowRestart(detail);
 
   const saveButton = $("actionBarSaveButton");
   if (saveButton) {
@@ -810,27 +947,12 @@ function updateConfigActionBar(detail, dirty = undefined, showRestart = undefine
   bar.hidden = !(isDirty || restartVisible);
 }
 
-function wireConfigRestartWatcher(detail) {
+function wireConfigChanges(detail) {
+  const refresh = () => updateConfigDirtyState(detail);
   pageRoot().querySelectorAll("[data-config-path]").forEach(node => {
-    const refresh = () => {
-      updateConfigRestartButton(detail);
-      updateConfigDirtyState(detail);
-    };
     node.addEventListener("input", refresh);
     node.addEventListener("change", refresh);
   });
-  updateConfigRestartButton(detail);
-}
-
-function wireConfigFieldVisibility(detail) {
-  const fields = detail.schema.fields || [];
-  Array.from(new Set(fields.map(field => field.visibleWhen && field.visibleWhen.path).filter(Boolean))).forEach(path => {
-    const input = configInputFor({ path });
-    if (!input) return;
-    input.addEventListener("input", () => refreshConfigFiltersAfterFieldChange(detail));
-    input.addEventListener("change", () => refreshConfigFiltersAfterFieldChange(detail));
-  });
-  applyConfigFieldVisibility(detail);
 }
 
 function applyConfigFieldVisibility(detail) {
@@ -865,8 +987,7 @@ function refreshConfigAdvancedVisibility() {
 }
 
 function configFieldWrapperFor(path) {
-  return Array.from(pageRoot().querySelectorAll("[data-config-field-path]"))
-    .find(item => item.dataset.configFieldPath === path);
+  return pageRoot().querySelector(`[data-config-field-path="${CSS.escape(path)}"]`);
 }
 
 function currentConfigValueForPath(path) {
@@ -926,7 +1047,6 @@ async function loadConfigSecret(button) {
     input.dataset.secretLoaded = "true";
     input.type = "password";
     showConfigSecretEditor(input);
-    updateConfigRestartButton(detail);
     updateConfigDirtyState(detail);
   }
   showConfigSecretEditor(input);
@@ -1115,9 +1235,16 @@ function configFieldMetaHtml(field, id, options = {}) {
     : `<span>${configFieldLabelHtml(field)}</span>`;
   const summary = configFieldSummary(field);
   return `<div class="config-field-meta">
-    <div class="config-field-title">${title}${configFieldHelpButtonHtml(field)}</div>
+    <div class="config-field-title">${title}${configFieldHelpButtonHtml(field)}
+      <span class="atelier-only config-field-change">已修改${field.restartRequired ? " · 需重启" : ""}</span>
+      ${canUndoField(field) ? `<button type="button" class="atelier-only secondary compact config-field-undo" data-action="undo-config-field" data-path="${attr(field.path)}" aria-label="撤销${attr(field.label)}的修改">撤销</button>` : ""}
+    </div>
     ${summary && options.summary !== false ? `<p class="config-field-summary">${esc(summary)}</p>` : ""}
   </div>`;
+}
+
+function canUndoField(field) {
+  return !field.readOnly && !field.component && ["TEXT", "NUMBER", "SELECT", "TEXTAREA", "BOOLEAN", "SECRET"].includes(field.type);
 }
 
 function configControlFieldHtml(field, id, controlHtml, extra = "") {
@@ -1310,7 +1437,6 @@ function setMessageTemplateValue(field, value) {
     inline.title = inlineText;
   }
   if (state.currentConfigDetail) {
-    updateConfigRestartButton(state.currentConfigDetail);
     updateConfigDirtyState(state.currentConfigDetail);
   }
 }
@@ -1418,7 +1544,6 @@ function updateMediaDeliveryProfilesFromControls(detail) {
   node.value = JSON.stringify(profiles);
   if (defaultNode && !defaultNode.value.trim()) defaultNode.value = profiles[profileIndex].id;
   refreshMediaDeliveryUi();
-  updateConfigRestartButton(detail);
   updateConfigDirtyState(detail);
 }
 
@@ -1631,7 +1756,6 @@ function setMessageRoutingPlatformPolicies(policies) {
   const table = $("messageRoutingPlatformPolicyTable");
   if (table) table.innerHTML = renderMessageRoutingPlatformPolicyTable(normalized, node?.dataset.configReadonly === "true");
   if (state.currentConfigDetail) {
-    updateConfigRestartButton(state.currentConfigDetail);
     updateConfigDirtyState(state.currentConfigDetail);
   }
 }
@@ -1799,7 +1923,6 @@ function setOneBotConnections(connections) {
   const table = $("oneBotConnectionTable");
   if (table) table.innerHTML = renderOneBotConnectionTable(normalized, node?.dataset.configReadonly === "true");
   if (state.currentConfigDetail) {
-    updateConfigRestartButton(state.currentConfigDetail);
     updateConfigDirtyState(state.currentConfigDetail);
   }
 }
@@ -1935,7 +2058,6 @@ function setNotificationTargets(targets) {
   const table = $("notificationTargetTable");
   if (table) table.innerHTML = renderNotificationTargetTable(normalized, node?.dataset.configReadonly === "true");
   if (state.currentConfigDetail) {
-    updateConfigRestartButton(state.currentConfigDetail);
     updateConfigDirtyState(state.currentConfigDetail);
   }
 }
@@ -2411,7 +2533,6 @@ function setCommandPermissionRules(rules) {
   const table = $("commandPermissionTable");
   if (table) table.innerHTML = renderCommandPermissionTable(normalized, node?.dataset.configReadonly === "true");
   if (state.currentConfigDetail) {
-    updateConfigRestartButton(state.currentConfigDetail);
     updateConfigDirtyState(state.currentConfigDetail);
   }
 }

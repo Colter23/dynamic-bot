@@ -79,7 +79,7 @@ export async function unmount() {
   invalidatePageRequests("system");
 }
 
-export async function handleAction(nextCtx, { action }) {
+export async function handleAction(nextCtx, { action, button }) {
   bindContext(nextCtx);
   if (action === "open-message-forward") {
     await openForwardModal();
@@ -91,6 +91,22 @@ export async function handleAction(nextCtx, { action }) {
   }
   if (action === "rotate-bootstrap") {
     await rotateCommandBootstrap();
+    return true;
+  }
+  if (action === "open-permissions") {
+    await ctx.setPage("configs", {
+      configId: "main",
+      configFieldPath: "command.permissions",
+    });
+    return true;
+  }
+  if (action === "copy-system-path") {
+    try {
+      await navigator.clipboard.writeText(button.textContent);
+      notify("已复制到剪贴板", false);
+    } catch {
+      notify("浏览器无法访问剪贴板，请选中路径并复制", true);
+    }
     return true;
   }
   return false;
@@ -108,9 +124,42 @@ async function loadSystem(force) {
 
   const memoryPercent = Math.max(0, Math.min(100, Math.round((Number(status.usedMemoryBytes || 0) / Math.max(Number(status.maxMemoryBytes || 1), 1)) * 100)));
   const memoryMax = fmtBytes(status.maxMemoryBytes);
+  const memTone = memoryPercent >= 90 ? "bad" : memoryPercent >= 80 ? "warn" : "ok";
   const memoryBarClass = memoryPercent >= 90 ? "danger" : memoryPercent >= 80 ? "warning" : "normal";
   pageRoot().innerHTML = `
     <section class="page system-page">
+      <section class="panel atelier-only at-island system-hero-dock tone-${memTone}" data-island-key="system" data-island-mode="${ctx.ui.getIslandMode()}">
+        <div class="at-island-main">
+          <div class="at-island-id">
+            <span class="at-island-icon" aria-hidden="true">
+              <svg class="ui-svg-icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><line x1="7" y1="7.5" x2="7.01" y2="7.5"/><line x1="7" y1="16.5" x2="7.01" y2="16.5"/></svg>
+            </span>
+            <div class="at-island-head">
+              <div class="at-island-title-row">
+                <h2>系统维护</h2>
+                <span class="at-island-stat">
+                  <span class="live-pulse-dot" aria-hidden="true"></span>
+                  <b>${esc(fmtDuration(status.uptimeMs))}</b>
+                  <span>运行中</span>
+                </span>
+              </div>
+              <span class="at-island-progress" aria-hidden="true"><i style="width:${Math.max(8, 100 - memoryPercent)}%"></i></span>
+            </div>
+          </div>
+          <div class="at-dock-tags" aria-label="系统核心状态">
+            <span class="at-dock-tag ${memTone}"><span>堆内存</span><b>${memoryPercent}%</b></span>
+            <span class="at-dock-tag info mono"><span>后台</span><b>:${esc(status.webAdminPort)}</b></span>
+            <span class="at-dock-tag mono"><span>Java</span><b>${esc(status.javaVersion || "-")}</b></span>
+          </div>
+          <div class="at-island-actions">
+            <button type="button" class="at-island-icon-btn is-spin" data-action="refresh-current" title="刷新系统状态" aria-label="刷新系统状态">
+              <svg class="ui-svg-icon sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+            </button>
+            <button type="button" class="secondary compact" data-action="open-message-forward">发送测试消息</button>
+            ${ctx.ui.islandControlHtml()}
+          </div>
+        </div>
+      </section>
       <div class="grid system-grid">
         <section class="panel half system-overview">
           <div class="panel-head">
@@ -216,10 +265,11 @@ function bootstrapPanelHtml(info) {
           <h2>命令系统</h2>
           <p>已初始化，验证码不再可用</p>
         </div>
+        <button class="secondary compact atelier-only" type="button" data-action="open-permissions">前往权限配置</button>
       </div>
       <p class="system-bootstrap-hint">当前系统管理员：</p>
       <ul class="system-bootstrap-admins">${admins || "<li>-</li>"}</ul>
-      <p class="system-bootstrap-hint">如需增删管理员，请到「配置 · 命令 · 权限规则」中调整。</p>
+      <p class="system-bootstrap-hint">如需增删管理员，请到「配置 · 基础设置 · 权限规则」中调整。</p>
     </section>`;
   }
 
@@ -299,12 +349,12 @@ async function loadForwardTargetPlatforms(force) {
 function maintenanceOperationsHtml() {
   return `<div class="system-operation-grid">
     <button type="button" class="system-operation-button" data-action="open-message-forward">
-      <span class="system-operation-icon">💬</span>
+      <span class="system-operation-icon" aria-hidden="true"><span class="classic-only">💬</span><svg class="ui-svg-icon atelier-only" viewBox="0 0 24 24"><path d="M22 2 11 13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg></span>
       <span class="system-operation-title">消息转发</span>
       <span class="system-operation-desc">批量发送管理员消息到指定目标</span>
     </button>
     <button type="button" class="system-operation-button system-operation-danger" data-action="stop-application">
-      <span class="system-operation-icon">⏹️</span>
+      <span class="system-operation-icon" aria-hidden="true"><span class="classic-only">⏹️</span><svg class="ui-svg-icon atelier-only" viewBox="0 0 24 24"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg></span>
       <span class="system-operation-title">停止项目</span>
       <span class="system-operation-desc">停止主项目进程并关闭后台</span>
     </button>
@@ -572,7 +622,8 @@ function pathList(rows) {
   return `<div class="system-path-list">${
     rows.map(row => `<div class="system-path-item">
       <div>${cell(row.name, row.hint)}</div>
-      <span class="system-path-value">${esc(row.value)}</span>
+      <span class="system-path-value classic-only">${esc(row.value)}</span>
+      <button type="button" class="system-path-value system-path-copy atelier-only" data-action="copy-system-path" title="复制${attr(row.name)}">${esc(row.value)}</button>
     </div>`).join("")
   }</div>`;
 }

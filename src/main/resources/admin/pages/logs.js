@@ -1,7 +1,17 @@
+import { animateFilterResults } from "../assets/atelier-layout.js";
+
 const $ = id => document.getElementById(id);
 
 const LOG_LIMIT = 160;
 const LOG_KEEP_LIMIT = 260;
+const LOG_LEVELS = [
+  ["", "全部级别", "全部"],
+  ["ERROR,WARN", "错误与警告", "异常"],
+  ["ERROR", "ERROR"],
+  ["WARN", "WARN"],
+  ["INFO", "INFO"],
+  ["DEBUG", "DEBUG"],
+];
 
 let ctx;
 let root;
@@ -57,6 +67,11 @@ export async function handleAction(nextCtx, { action, button, id }) {
     await applyLogFilter(button);
     return true;
   }
+  if (action === "log-quick-level") {
+    $("logLevel").value = id;
+    await applyLogFilter();
+    return true;
+  }
   if (action === "reset-log-filter") {
     resetLogFilterControls();
     await applyLogFilter(button);
@@ -104,29 +119,53 @@ function renderLayout() {
   const filters = logFilters();
   pageRoot().innerHTML = `
     <section class="page logs-page">
+      <section class="atelier-only panel full at-island log-island-hero tone-ok" data-island-key="logs" data-island-mode="${attr(ctx.ui.getIslandMode("logs"))}">
+        <div class="at-island-main">
+          <div class="at-island-id">
+            <span class="at-island-icon" aria-hidden="true"><svg class="ui-svg-icon" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6m8 14h8"/></svg></span>
+            <div class="at-island-head"><div class="at-island-title-row"><h2>实时日志</h2>
+              <span class="at-island-stat"><b id="logLiveMode"></b><span id="logDockCount"></span></span>
+            </div><span class="at-island-progress" aria-hidden="true"><i></i></span></div>
+          </div>
+          <div class="at-island-seg"><div class="log-level-chips" role="group" aria-label="日志级别">
+            ${LOG_LEVELS.map(([value, title, compact]) => `<button type="button" data-action="log-quick-level" data-id="${attr(value)}" title="${attr(title)}" aria-pressed="${filters.level === value}">${esc(compact || title)}</button>`).join("")}
+          </div></div>
+          <div class="at-island-actions">
+            <div class="log-scroll-mode">
+              <button type="button" class="compact filter-auto-top-button log-auto-top-button" data-action="toggle-log-auto-top" aria-describedby="logScrollHint"></button>
+              <span id="logScrollHint" class="log-scroll-hint"></span>
+            </div>
+            <button type="button" class="compact filter-pause-button log-pause-button" data-action="toggle-log-pause"></button>
+            <button type="button" class="at-island-icon-btn is-spin" data-action="refresh-logs" title="刷新日志" aria-label="刷新日志"><svg class="ui-svg-icon sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button>
+            ${ctx.ui.islandControlHtml("logs")}
+          </div>
+        </div>
+      </section>
       <section class="panel full log-panel">
-        <div class="panel-head log-panel-head">
+        <div class="panel-head log-panel-head classic-only">
           <div>
             <h2>实时日志</h2>
             <p>查看当前进程内日志，支持级别、模块和关键词筛选。</p>
           </div>
           <div id="logStatus" class="log-status"></div>
         </div>
-        <div class="entity-filter-bar log-filter-bar">
+        <div class="entity-filter-bar log-filter-bar at-af-bar">
           <div class="entity-filter-main">
-            <span class="entity-filter-title">筛选</span>
-            <div class="entity-filter-controls">
-              <select id="logLevel" data-log-filter="level">
+            <span class="entity-filter-title classic-only">筛选</span>
+            <div class="entity-filter-controls at-af-strip">
+              <select id="logLevel" class="classic-only" data-af-skip="true" aria-label="日志级别" data-log-filter="level">
                 ${logLevelOptions(filters.level)}
               </select>
-              <input id="logLogger" data-log-filter="logger" value="${attr(filters.logger)}" placeholder="模块 / logger">
-              <input id="logQuery" data-log-filter="q" value="${attr(filters.q)}" placeholder="关键词">
+              <div class="at-af-group is-focal log-filter-inputs">
+                <input id="logLogger" data-af-focal="true" data-af-label="模块" aria-label="日志模块" data-log-filter="logger" value="${attr(filters.logger)}" placeholder="模块 / logger">
+                <input id="logQuery" data-af-focal="true" data-af-label="搜索" aria-label="日志关键词" data-log-filter="q" value="${attr(filters.q)}" placeholder="关键词">
+              </div>
               <button type="button" class="filter-apply-button compact" data-action="apply-log-filter">筛选</button>
               <button type="button" class="filter-clear-button compact log-clear-filter-button" data-action="reset-log-filter">清除筛选</button>
             </div>
             <span id="logFilterSummary" class="entity-filter-summary"></span>
           </div>
-          <div class="entity-filter-tools">
+          <div class="entity-filter-tools classic-only">
             <button type="button" class="filter-refresh-button compact" data-action="refresh-logs">刷新</button>
             <button type="button" class="filter-auto-top-button compact log-auto-top-button" data-action="toggle-log-auto-top"></button>
             <button type="button" class="filter-pause-button compact log-pause-button" data-action="toggle-log-pause"></button>
@@ -139,17 +178,11 @@ function renderLayout() {
     </section>`;
   updateToolbarButtons();
   renderLogStatus();
+  ctx.ui.enhanceAdaptiveFilters(pageRoot());
 }
 
 function logLevelOptions(selected) {
-  return [
-    ["", "全部级别"],
-    ["ERROR,WARN", "错误与警告"],
-    ["ERROR", "ERROR"],
-    ["WARN", "WARN"],
-    ["INFO", "INFO"],
-    ["DEBUG", "DEBUG"],
-  ].map(([value, label]) => `<option value="${attr(value)}"${value === selected ? " selected" : ""}>${esc(label)}</option>`).join("");
+  return LOG_LEVELS.map(([value, label]) => `<option value="${attr(value)}"${value === selected ? " selected" : ""}>${esc(label)}</option>`).join("");
 }
 
 function bindLogControls() {
@@ -166,18 +199,26 @@ function bindLogControls() {
 }
 
 async function applyLogFilter(button) {
-  readFilterControls();
+  const changed = readFilterControls();
+  pageRoot().querySelectorAll("[data-action='log-quick-level']").forEach(chip => {
+    chip.setAttribute("aria-pressed", String(chip.dataset.id === logFilters().level));
+  });
   updateToolbarButtons();
   state.logRows = [];
   state.logSince = 0;
-  await refreshLogs(true, button);
+  await refreshLogs(true, button, changed);
 }
 
 function readFilterControls() {
   const filters = logFilters();
-  filters.level = $("logLevel")?.value.trim() || "";
-  filters.logger = $("logLogger")?.value.trim() || "";
-  filters.q = $("logQuery")?.value.trim() || "";
+  const next = {
+    level: $("logLevel")?.value.trim() || "",
+    logger: $("logLogger")?.value.trim() || "",
+    q: $("logQuery")?.value.trim() || "",
+  };
+  const changed = Object.keys(next).some(key => filters[key] !== next[key]);
+  Object.assign(filters, next);
+  return changed;
 }
 
 function logFilterActiveFromControls() {
@@ -189,19 +230,14 @@ function logFilterActiveFromControls() {
 }
 
 function resetLogFilterControls() {
-  const filters = logFilters();
-  filters.level = "";
-  filters.logger = "";
-  filters.q = "";
   if ($("logLevel")) $("logLevel").value = "";
   if ($("logLogger")) $("logLogger").value = "";
   if ($("logQuery")) $("logQuery").value = "";
+  ctx.ui.syncAdaptiveFilters(pageRoot());
 }
 
-async function refreshLogs(force, button) {
+async function refreshLogs(force, button, filterChanged = false) {
   const seq = ++logRequestSeq;
-  const autoTop = state.logsAutoTop !== false;
-  const scrollState = autoTop ? null : currentLogScrollState();
   const filters = logFilters();
   const params = {
     level: filters.level,
@@ -222,15 +258,25 @@ async function refreshLogs(force, button) {
       state.logSince = Math.max(Number(state.logSince || 0), Number(response.nextSince || 0));
       state.logCapacity = Number(response.capacity || 0);
       state.logRetainedCount = Number(response.retainedCount || 0);
+      const entries = response.entries || [];
       if (force) {
-        state.logRows = (response.entries || []).slice(-LOG_KEEP_LIMIT);
+        state.logRows = entries.slice(-LOG_KEEP_LIMIT);
       } else {
-        const known = new Set((state.logRows || []).map(row => row.seq));
-        state.logRows = (state.logRows || [])
-          .concat((response.entries || []).filter(row => !known.has(row.seq)))
-          .slice(-LOG_KEEP_LIMIT);
+        const rows = state.logRows || [];
+        const known = new Set(rows.map(row => row.seq));
+        const fresh = entries.filter(row => !known.has(row.seq));
+        if (!fresh.length) {
+          renderLogSummary(rows.length);
+          if (state.logsAutoTop !== false) scrollLogTableToTop();
+          return;
+        }
+        state.logRows = rows.concat(fresh).slice(-LOG_KEEP_LIMIT);
       }
+      // 轮询期间用户仍可滚动或切换模式，渲染前再读取位置。
+      const autoTop = state.logsAutoTop !== false;
+      const scrollState = autoTop ? null : currentLogScrollState();
       renderLogs();
+      if (filterChanged) animateFilterResults(pageRoot().querySelector(".logs-table-wrap"));
       if (autoTop) {
         scrollLogTableToTop();
       } else if (scrollState) {
@@ -263,7 +309,7 @@ function renderLogs() {
     { title: "时间", render: row => `<span class="sub-line log-time">${fmtTime(row.timestampEpochMillis, true)}</span>` },
     { title: "级别", render: row => pill(row.level) },
     { title: "模块", render: row => `<span class="sub-line log-logger">${esc(row.loggerName)}</span>` },
-    { title: "内容", render: row => `<div class="log-row">${esc(logText(row))}</div>` },
+    { title: "内容", render: row => `<div class="log-row${row.throwable ? " has-stack" : ""}" data-level="${attr(row.level)}">${esc(logText(row))}</div>` },
     { title: "操作", render: row => `
       <div class="log-copy-actions">
         <button type="button" class="log-action-button" data-action="copy-log-message" data-id="${attr(row.seq)}">复制内容</button>
@@ -283,6 +329,8 @@ function renderLogSummary(visibleCount) {
   if (!summary) return;
   const capacity = Number(state.logCapacity || 0);
   const retained = Number(state.logRetainedCount || 0);
+  const dockCount = $("logDockCount");
+  if (dockCount) dockCount.textContent = capacity ? `· ${visibleCount}/${retained}` : `· ${visibleCount} 条`;
   summary.textContent = capacity > 0
     ? `显示 ${visibleCount} 条 / 缓冲 ${retained}/${capacity}`
     : `显示 ${visibleCount} 条`;
@@ -295,6 +343,16 @@ function renderLogStatus() {
   const mode = state.logsPaused ? "已暂停" : "实时刷新";
   const modeTone = state.logsPaused ? "warn" : "ok";
   const autoTop = state.logsAutoTop !== false ? "自动置顶" : "自由滚动";
+  const island = pageRoot().querySelector(".log-island-hero");
+  if (island) {
+    island.classList.toggle("tone-ok", !state.logsPaused);
+    island.classList.toggle("tone-warn", state.logsPaused);
+  }
+  const badge = $("logLiveMode");
+  if (badge) {
+    badge.textContent = state.logsLoading ? "正在读取" : mode;
+    badge.title = latest ? `最近日志 ${fmtTime(latest.timestampEpochMillis, true)}` : mode;
+  }
   target.innerHTML = `
     ${state.logsLoading ? '<span class="loading-spinner" aria-hidden="true"></span>' : ""}
     <span class="pill ${modeTone}">${mode}</span>
@@ -303,17 +361,20 @@ function renderLogStatus() {
 }
 
 function updateToolbarButtons() {
-  const pauseButton = pageRoot().querySelector(".log-pause-button");
-  if (pauseButton) {
+  pageRoot().querySelectorAll(".log-pause-button").forEach(pauseButton => {
     pauseButton.textContent = state.logsPaused ? "继续" : "暂停";
     pauseButton.dataset.paused = state.logsPaused ? "true" : "false";
-  }
-  const autoTopButton = pageRoot().querySelector(".log-auto-top-button");
-  if (autoTopButton) {
-    const enabled = state.logsAutoTop !== false;
+  });
+  const enabled = state.logsAutoTop !== false;
+  pageRoot().querySelectorAll(".log-auto-top-button").forEach(autoTopButton => {
+    if (autoTopButton.dataset.enabled === String(enabled)) return;
     autoTopButton.textContent = enabled ? "自动置顶" : "自由滚动";
-    autoTopButton.dataset.enabled = enabled ? "true" : "false";
-  }
+    autoTopButton.title = enabled ? "切换到自由滚动" : "切换到自动置顶";
+    autoTopButton.dataset.enabled = String(enabled);
+  });
+  const hint = $("logScrollHint");
+  const description = enabled ? "刷新时回到顶部查看最新日志" : "刷新时保留当前阅读位置";
+  if (hint && hint.textContent !== description) hint.textContent = description;
   const clearButton = pageRoot().querySelector(".log-clear-filter-button");
   if (clearButton) clearButton.disabled = !logFilterActiveFromControls();
 }
@@ -325,13 +386,27 @@ function scrollLogTableToTop() {
 
 function currentLogScrollState() {
   const wrap = pageRoot().querySelector(".logs-table-wrap");
-  return wrap ? { top: wrap.scrollTop, height: wrap.scrollHeight } : null;
+  if (!wrap) return null;
+  const firstRow = wrap.querySelector("tbody tr");
+  return {
+    top: wrap.scrollTop,
+    left: wrap.scrollLeft,
+    height: wrap.scrollHeight,
+    firstId: firstRow?.querySelector("[data-action='copy-log-message']")?.dataset.id,
+    firstOffset: firstRow?.offsetTop,
+  };
 }
 
 function restoreLogScrollState(previous) {
   const wrap = pageRoot().querySelector(".logs-table-wrap");
   if (!wrap || !previous) return;
-  wrap.scrollTop = previous.top + (wrap.scrollHeight - previous.height);
+  // 同次轮询可能新增首行并淘汰末行，优先用原首行定位。
+  const previousFirst = previous.firstId && wrap.querySelector(
+    `[data-action="copy-log-message"][data-id="${CSS.escape(previous.firstId)}"]`
+  )?.closest("tr");
+  const addedHeight = previousFirst ? previousFirst.offsetTop - previous.firstOffset : wrap.scrollHeight - previous.height;
+  wrap.scrollTop = previous.top + addedHeight;
+  wrap.scrollLeft = previous.left;
 }
 
 async function copyLogValue(action, id) {

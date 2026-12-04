@@ -1,3 +1,5 @@
+import { animateFilterResults } from "../assets/atelier-layout.js";
+
 const $ = id => document.getElementById(id);
 
 let ctx;
@@ -11,7 +13,6 @@ let setPage;
 let loadPage;
 let handleError;
 let hydrateMediaImages;
-let releaseMediaObjectUrls;
 let query;
 let esc;
 let attr;
@@ -32,6 +33,7 @@ let detailItem;
 let loadingRow;
 let renderTable;
 let notify;
+let copyToClipboard;
 let openModal;
 let closeModal;
 let confirmDanger;
@@ -56,14 +58,127 @@ let mentionEvents;
 let beginPageRequest;
 let isCurrentPageRequest;
 let invalidatePageRequests;
+
 const entityFilters = {
   publisherPlatform: "",
   publisherState: "",
+  publisherQuery: "",
   subscriberPlatform: "",
-  subscriberState: ""
+  subscriberState: "",
+  subscriberQuery: "",
 };
+
+const PLATFORM_META = {
+  bilibili: { name: "Bilibili", tone: "#fb7299", hint: "动态与直播" },
+  twitter: { name: "X / Twitter", tone: "#38bdf8", hint: "推文动态" },
+  weibo: { name: "微博", tone: "#f59e0b", hint: "微博动态" },
+  qq: { name: "QQ / OneBot", tone: "#0ea5e9", hint: "群组与私聊" },
+  discord: { name: "Discord", tone: "#6366f1", hint: "频道与私信" },
+};
+
+const LINK_PARSE_DESCS = {
+  INHERIT: "跟随主配置中的全局回退触发方式",
+  DISABLED: "忽略所有链接，不触发解析卡片",
+  MENTION_ONLY: "消息中同时 @bot 才解析链接",
+  ALWAYS: "检测到支持的链接即自动解析回复",
+};
+
+const THEME_PRESETS = [
+  { name: "樱花粉蓝", colors: "#FE65A6;#BFFAFF" },
+  { name: "海盐青碧", colors: "#14B8A6;#38BDF8" },
+  { name: "极光紫靛", colors: "#7F52FF;#38BDF8" },
+  { name: "暖阳琥珀", colors: "#F59E0B;#FB7185" },
+];
+
 let createPublisherModalSeq = 0;
 let createSubscriberModalSeq = 0;
+let entityTabGlideReady = false;
+const sectionLayoutGlideReady = { publisher: false, subscriber: false };
+const entityFilterTimers = {};
+const renderedSections = new WeakMap();
+const entityMediaObservers = new Map();
+let lastHighlightedEntity = null;
+
+function isAtelierStyle() {
+  return document.documentElement.getAttribute("data-ui-style") === "atelier";
+}
+
+function activeSectionLayout(scope) {
+  const key = scope === "subscriber" ? "subscriberLayoutMode" : "publisherLayoutMode";
+  const storageKey = scope === "subscriber" ? "dynamicBotEntitySubLayout" : "dynamicBotEntityPubLayout";
+  if (!state[key]) {
+    try {
+      const saved = localStorage.getItem(storageKey);
+      if (saved === "rows" || saved === "cards") state[key] = saved;
+    } catch (_) {}
+  }
+  return state[key] === "rows" ? "rows" : "cards";
+}
+
+function syncEntityTabGlide(instant = false) {
+  const bar = document.querySelector("#topbarMeta .entities-seg-bar") || pageRoot()?.querySelector(".entities-seg-bar");
+  const pillEl = bar?.querySelector("#entityTabGlide") || bar?.querySelector(".atelier-seg-glide");
+  const active = bar?.querySelector(".entities-seg-btn.active");
+  if (!ctx?.ui?.syncGlidePill) return;
+  const ok = ctx.ui.syncGlidePill(pillEl, bar, active, { axis: "x", instant: instant || !entityTabGlideReady });
+  if (ok) entityTabGlideReady = true;
+}
+
+function syncSectionLayoutGlide(scope, instant = false) {
+  const bar = pageRoot()?.querySelector(`#entityLayoutSeg-${scope}`);
+  const glide = bar?.querySelector(".at-view-glide");
+  const active = bar?.querySelector(".at-view-btn.active");
+  if (!ctx?.ui?.syncGlidePill || !bar || !glide || !active) return;
+  const ok = ctx.ui.syncGlidePill(glide, bar, active, { axis: "x", instant: instant || !sectionLayoutGlideReady[scope] });
+  if (ok) sectionLayoutGlideReady[scope] = true;
+}
+
+function syncAllSectionLayoutGlides(instant = false) {
+  syncSectionLayoutGlide("publisher", instant);
+  syncSectionLayoutGlide("subscriber", instant);
+}
+
+function onEntityViewportSync(event) {
+  if (!pageRoot()?.isConnected) return;
+  if (event?.type === "atelier-style-change") {
+    if (isAtelierStyle() && ctx?.ui?.enhanceAdaptiveFilters) ctx.ui.enhanceAdaptiveFilters(pageRoot());
+    applyEntityViewTab(false);
+  }
+  syncEntityTabGlide(true);
+  syncAllSectionLayoutGlides(true);
+}
+
+function activeEntityTab() {
+  return ["all", "publishers", "subscribers"].includes(state.entityViewTab) ? state.entityViewTab : "all";
+}
+
+function applyEntityViewTab(animate = false) {
+  const active = activeEntityTab();
+  document.querySelectorAll("[data-entity-tab]").forEach(btn => {
+    const selected = btn.dataset.entityTab === active;
+    btn.classList.toggle("active", selected);
+    btn.setAttribute("aria-selected", selected ? "true" : "false");
+  });
+  const atelier = isAtelierStyle();
+  const pubPanel = pageRoot().querySelector("#entitiesPublishersSection");
+  const subPanel = pageRoot().querySelector("#entitiesSubscribersSection");
+  for (const [scope, panel, hidden] of [
+    ["publisher", pubPanel, atelier && active === "subscribers"],
+    ["subscriber", subPanel, atelier && active === "publishers"],
+  ]) {
+    if (!panel) continue;
+    const wasHidden = panel.hidden;
+    panel.hidden = hidden;
+    if (!hidden) {
+      refreshEntitySectionTable(scope, false);
+      if (animate && wasHidden) animateFilterResults(panel);
+    }
+  }
+  requestAnimationFrame(() => {
+    syncEntityTabGlide(!animate || !entityTabGlideReady);
+    syncAllSectionLayoutGlides(true);
+  });
+}
 
 function bindContext(nextCtx) {
   ctx = nextCtx;
@@ -77,7 +192,6 @@ function bindContext(nextCtx) {
   loadPage = ctx.loadPage;
   handleError = ctx.handleError;
   hydrateMediaImages = ctx.hydrateMediaImages;
-  releaseMediaObjectUrls = ctx.releaseMediaObjectUrls;
   query = ctx.query;
   ({
     esc,
@@ -99,6 +213,7 @@ function bindContext(nextCtx) {
     loadingRow,
     renderTable,
     notify,
+    copyToClipboard,
     openModal,
     closeModal,
     confirmDanger,
@@ -132,15 +247,63 @@ function pageRoot() {
 
 export async function mount(nextCtx) {
   bindContext(nextCtx);
+  entityTabGlideReady = false;
+  window.addEventListener("resize", onEntityViewportSync, { passive: true });
+  window.addEventListener("atelier-style-change", onEntityViewportSync);
   await loadEntities(ctx.force);
 }
 
 export function unmount() {
+  Object.values(entityFilterTimers).forEach(timer => clearTimeout(timer));
+  disconnectEntityMedia();
+  window.removeEventListener("resize", onEntityViewportSync);
+  window.removeEventListener("atelier-style-change", onEntityViewportSync);
+  entityTabGlideReady = false;
   invalidatePageRequests("entities");
 }
 
-export async function handleAction(nextCtx, { action, id }) {
+export async function handleAction(nextCtx, { action, button, id }) {
   bindContext(nextCtx);
+  if (action === "set-entity-tab") {
+    const next = ["all", "publishers", "subscribers"].includes(id) ? id : "all";
+    const changed = next !== activeEntityTab();
+    state.entityViewTab = next;
+    applyEntityViewTab(changed);
+    return true;
+  }
+  if (action === "set-section-layout") {
+    const scope = button?.dataset.scope === "subscriber" ? "subscriber" : "publisher";
+    const next = id === "rows" ? "rows" : "cards";
+    if (next === activeSectionLayout(scope)) return true;
+    state[scope === "subscriber" ? "subscriberLayoutMode" : "publisherLayoutMode"] = next;
+    try { localStorage.setItem(scope === "subscriber" ? "dynamicBotEntitySubLayout" : "dynamicBotEntityPubLayout", next); } catch (_) {}
+    const bar = pageRoot().querySelector(`#entityLayoutSeg-${scope}`);
+    bar?.querySelectorAll("[data-section-layout]").forEach(btn => {
+      const selected = btn.dataset.sectionLayout === next;
+      btn.classList.toggle("active", selected);
+      btn.setAttribute("aria-pressed", selected ? "true" : "false");
+    });
+    syncSectionLayoutGlide(scope, false);
+    refreshEntitySectionTable(scope, true);
+    return true;
+  }
+  if (action === "copy-entity-id") {
+    const val = button?.dataset.copyValue || id || "";
+    if (val) await copyToClipboard(val, `已复制 ID：${val}`);
+    return true;
+  }
+  if (action === "quick-subscribe-publisher") {
+    closeModal(true);
+    state.pendingSubscriptionDraft = { publisherId: Number(id) };
+    await setPage("subscriptions");
+    return true;
+  }
+  if (action === "quick-subscribe-subscriber") {
+    closeModal(true);
+    state.pendingSubscriptionDraft = { subscriberId: Number(id) };
+    await setPage("subscriptions");
+    return true;
+  }
   if (action === "edit-publisher") {
     await openEditPublisher(id);
     return true;
@@ -191,10 +354,16 @@ export async function handleAction(nextCtx, { action, id }) {
       "确定刷新这个发布者资料吗？名称、头像、头图和挂件会被平台资料覆盖，发布者主题也会重新生成。",
       { confirmText: "刷新资料" },
     ))) return true;
-    await api(`/publishers/${id}/refresh-profile`, { method: "POST" });
-    invalidate("dashboard", "publishers", "subscriptions");
-    await loadEntities(true);
-    notify("发布者资料已刷新", false);
+    button?.classList.add("is-spinning");
+    try {
+      await api(`/publishers/${id}/refresh-profile`, { method: "POST" });
+      lastHighlightedEntity = { scope: "publisher", id: Number(id) };
+      invalidate("dashboard", "publishers", "subscriptions");
+      await loadEntities(true);
+      notify("发布者资料已刷新", false);
+    } finally {
+      button?.classList.remove("is-spinning");
+    }
     return true;
   }
   if (action === "delete-subscriber") {
@@ -211,10 +380,16 @@ export async function handleAction(nextCtx, { action, id }) {
       "确定刷新这个消息目标资料吗？名称和头像会被平台资料覆盖。",
       { confirmText: "刷新资料" },
     ))) return true;
-    await api(`/subscribers/${id}/refresh-profile`, { method: "POST" });
-    invalidate("dashboard", "subscribers", "subscriptions");
-    await loadEntities(true);
-    notify("消息目标资料已刷新", false);
+    button?.classList.add("is-spinning");
+    try {
+      await api(`/subscribers/${id}/refresh-profile`, { method: "POST" });
+      lastHighlightedEntity = { scope: "subscriber", id: Number(id) };
+      invalidate("dashboard", "subscribers", "subscriptions");
+      await loadEntities(true);
+      notify("消息目标资料已刷新", false);
+    } finally {
+      button?.classList.remove("is-spinning");
+    }
     return true;
   }
   return false;
@@ -263,11 +438,17 @@ function linkParseCell(target) {
   return cell(linkParseModeLabel(target.effectiveLinkParseTriggerMode), source);
 }
 
-function filterEntityRows(rows, platform, stateValue) {
-  return (rows || []).filter(row =>
-    (!platform || row.platformId === platform) &&
-    (!stateValue || row.state === stateValue)
-  );
+function filterEntityRows(rows, platform, stateValue, keyword) {
+  const tokens = String(keyword || "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return (rows || []).filter(row => {
+    if (platform && row.platformId !== platform) return false;
+    if (stateValue && row.state !== stateValue) return false;
+    if (tokens.length) {
+      const hay = [row.name, row.externalId, row.platformId, row.kind, row.targetKind].filter(Boolean).join(" ").toLowerCase();
+      if (!tokens.every(token => hay.includes(token))) return false;
+    }
+    return true;
+  });
 }
 
 function normalizeEntityFilters(scope, rows) {
@@ -277,89 +458,538 @@ function normalizeEntityFilters(scope, rows) {
   }
 }
 
-function entityFilterBar(scope, rows, filteredRows) {
+function entityFilterActive(scope) {
+  return Boolean(entityFilters[`${scope}Platform`] || entityFilters[`${scope}State`] || entityFilters[`${scope}Query`]);
+}
+
+function sectionLayoutSwitchHtml(scope) {
+  const mode = activeSectionLayout(scope);
+  const labelText = scope === "subscriber" ? "消息目标展示形式" : "发布者展示形式";
+  return `<div class="at-view-seg at-sec-layout-seg" id="entityLayoutSeg-${attr(scope)}" role="group" aria-label="${attr(labelText)}">
+    <span class="at-view-glide" aria-hidden="true"></span>
+    <button type="button" class="at-view-btn${mode === "cards" ? " active" : ""}" data-section-layout="cards" data-scope="${attr(scope)}" data-action="set-section-layout" data-id="cards" title="卡片视图" aria-pressed="${mode === "cards"}">
+      <svg class="ui-svg-icon sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+      <span>卡片</span>
+    </button>
+    <button type="button" class="at-view-btn${mode === "rows" ? " active" : ""}" data-section-layout="rows" data-scope="${attr(scope)}" data-action="set-section-layout" data-id="rows" title="列表视图" aria-pressed="${mode === "rows"}">
+      <svg class="ui-svg-icon sm" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/></svg>
+      <span>列表</span>
+    </button>
+  </div>`;
+}
+
+function entityFilterBar(scope, rows) {
+  const isSub = scope === "subscriber";
   const platformKey = `${scope}Platform`;
   const stateKey = `${scope}State`;
-  const stateDefaults = scope === "subscriber" ? ["ACTIVE", "DELIVERY_PAUSED", "BLOCKED"] : ["ACTIVE", "DISABLED"];
-  const stateText = scope === "subscriber" ? subscriberStateText : entityStateText;
-  const disabled = entityFilters[platformKey] || entityFilters[stateKey] ? "" : " disabled";
-  return `<div class="entity-filter-bar">
+  const queryKey = `${scope}Query`;
+  const stateDefaults = isSub ? ["ACTIVE", "DELIVERY_PAUSED", "BLOCKED"] : ["ACTIVE", "DISABLED"];
+  const stateText = isSub ? subscriberStateText : entityStateText;
+  const placeholder = isSub ? "搜索目标名称 / 群号 / 频道 ID" : "搜索发布者名称 / UID";
+  const disabled = entityFilterActive(scope) ? "" : " disabled";
+  const secTitle = isSub ? "消息目标" : "发布者";
+  const secIcon = isSub
+    ? `<svg class="ui-svg-icon sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`
+    : `<svg class="ui-svg-icon sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/></svg>`;
+  return `<div class="entity-filter-bar at-section-topbar${isSub ? " is-target" : " is-publisher"}" data-entity-filter-bar="${attr(scope)}">
+    <div class="at-sec-bar-brand">
+      <span class="at-sec-bar-icon" aria-hidden="true">${secIcon}</span>
+      <h2>${esc(secTitle)}</h2>
+      <span class="at-sec-bar-count mono">${rows.length}</span>
+    </div>
     <span class="entity-filter-title">筛选</span>
     <div class="entity-filter-controls">
-      <select data-entity-filter="${attr(platformKey)}">${filterOptions("全部平台", uniqueValues(rows, "platformId"), entityFilters[platformKey])}</select>
-      <select data-entity-filter="${attr(stateKey)}">${filterOptions("全部状态", uniqueValues(rows, "state", stateDefaults), entityFilters[stateKey], stateText)}</select>
-      <button type="button" class="entity-filter-clear" data-entity-filter-reset="${attr(scope)}"${disabled}>清除</button>
+      <div class="at-af-group is-focal">
+        <input data-af-focal="true" data-af-label="${isSub ? "搜索目标" : "搜索发布者"}" data-entity-search="${attr(queryKey)}" data-entity-scope="${attr(scope)}" value="${attr(entityFilters[queryKey])}" placeholder="${attr(placeholder)}" autocomplete="off">
+      </div>
+      <div class="at-af-group is-selects">
+        <span class="at-af-group-tag">下拉筛选</span>
+        <select data-af-label="平台" data-entity-filter="${attr(platformKey)}" data-entity-scope="${attr(scope)}">${filterOptions("全部平台", uniqueValues(rows, "platformId"), entityFilters[platformKey])}</select>
+        <select data-af-label="状态" data-entity-filter="${attr(stateKey)}" data-entity-scope="${attr(scope)}">${filterOptions("全部状态", uniqueValues(rows, "state", stateDefaults), entityFilters[stateKey], stateText)}</select>
+      </div>
     </div>
-    <span class="entity-filter-summary">显示 ${filteredRows.length} / ${rows.length}</span>
+    <div class="entity-filter-tools">
+      <span class="entity-filter-summary" data-entity-summary="${attr(scope)}"></span>
+      <button type="button" class="entity-filter-clear" data-entity-filter-reset="${attr(scope)}"${disabled}>清除</button>
+      <span class="at-sec-tools-sep" aria-hidden="true"></span>
+      ${sectionLayoutSwitchHtml(scope)}
+      <button type="button" class="${isSub ? "primary" : "secondary"} compact at-sec-add-btn" data-action="${isSub ? "create-subscriber" : "create-publisher"}">${isSub ? "+ 消息目标" : "+ 发布者"}</button>
+    </div>
   </div>`;
+}
+
+function fmtShortDate(epochSec) {
+  if (!epochSec) return "-";
+  const d = new Date(Number(epochSec) * 1000);
+  if (Number.isNaN(d.getTime())) return "-";
+  return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
+}
+
+function entityCopyIdChip(externalId, kindLabel) {
+  const idText = externalId || "-";
+  return `<button type="button" class="at-inline-id" data-action="copy-entity-id" data-copy-value="${attr(externalId || "")}" title="${attr(`点击复制 ID：${idText}`)}">
+    <span>${esc(kindLabel)}</span>
+    <span class="mono">${esc(idText)}</span>
+    <svg class="ui-svg-icon sm at-inline-copy-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+  </button>`;
+}
+
+function priorityAccountChip(accountId) {
+  return accountId
+    ? `<span class="at-priority-chip mono" title="${attr(`优先发送账号：${accountId}`)}">优先 ${esc(accountId)}</span>`
+    : "";
+}
+
+function publisherActionsHtml(p) {
+  return `<button type="button" class="entity-subscribe-btn compact" data-action="quick-subscribe-publisher" data-id="${p.id}" title="为此发布者添加订阅">+ 订阅</button>
+    <div class="at-card-icon-actions">
+      <button type="button" class="entity-refresh-button at-ghost-act" data-action="refresh-publisher-profile" data-id="${p.id}" title="刷新资料" aria-label="刷新资料"><svg class="ui-svg-icon sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg></button>
+      <button type="button" class="at-ghost-act" data-action="publisher-detail" data-id="${p.id}">详情</button>
+      <button type="button" class="at-ghost-act" data-action="edit-publisher" data-id="${p.id}">编辑</button>
+      <button type="button" class="at-ghost-act is-danger" data-action="delete-publisher" data-id="${p.id}">删除</button>
+    </div>`;
+}
+
+function subscriberActionsHtml(s) {
+  return `<button type="button" class="entity-subscribe-btn compact" data-action="quick-subscribe-subscriber" data-id="${s.id}" title="为此目标添加订阅">+ 订阅</button>
+    <div class="at-card-icon-actions">
+      <button type="button" class="entity-refresh-button at-ghost-act" data-action="refresh-subscriber-profile" data-id="${s.id}" title="刷新资料" aria-label="刷新资料"><svg class="ui-svg-icon sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg></button>
+      <button type="button" class="at-ghost-act" data-action="subscriber-detail" data-id="${s.id}">详情</button>
+      <button type="button" class="at-ghost-act" data-action="edit-subscriber" data-id="${s.id}">编辑</button>
+      <button type="button" class="at-ghost-act is-danger" data-action="delete-subscriber" data-id="${s.id}">删除</button>
+    </div>`;
+}
+
+function publisherDirectoryCardsHtml(filteredPublishers) {
+  if (!filteredPublishers.length) {
+    return `<div class="at-dir-empty">
+      <p>没有匹配的发布者</p>
+      <button type="button" class="secondary compact" data-action="create-publisher">+ 添加发布者</button>
+    </div>`;
+  }
+  return `<div class="at-pub-grid">${filteredPublishers.map((p, idx) => {
+    const info = platformLabelInfo(p.platformId);
+    const isDisabled = p.state !== "ACTIVE";
+    const isLive = (p.liveStatuses || []).some(s => String(s.status || "").toUpperCase() === "OPEN");
+    return `<article class="at-pub-card${isDisabled ? " is-disabled" : ""}${isLive ? " is-live-now" : ""}" data-entity-card="publisher:${p.id}" style="--stagger:${Math.min(idx, 10)};--plat-tone:${attr(info.tone)}">
+      <div class="at-pub-cover">
+        ${p.bannerUri
+          ? mediaImage(p.bannerUri, "at-pub-cover-img", p.platformId, "COVER")
+          : `<div class="at-pub-cover-fallback"></div>`}
+        <div class="at-pub-cover-scrim"></div>
+        <div class="at-pub-cover-top">
+          ${platformTag(p.platformId, p.platformId)}
+          <div class="at-pub-cover-badges">
+            ${isDisabled ? `<span class="pill bad">已停用</span>` : ""}
+            ${publisherLiveStatusCell(p)}
+          </div>
+        </div>
+      </div>
+      <div class="at-pub-body">
+        <div class="at-pub-head">
+          <div class="at-pub-avatar-wrap">
+            ${mediaImage(p.avatarUri, "avatar at-pub-avatar", p.platformId, "AVATAR")}
+          </div>
+          <div class="at-pub-id-copy">
+            <strong class="at-pub-name" title="${attr(p.name || p.externalId)}">${esc(p.name || p.externalId || "-")}</strong>
+            ${entityCopyIdChip(p.externalId, label(p.kind))}
+          </div>
+          ${subscriptionCountButton("publisher-subscriptions", p.id, p.subscriptionCount, "查看关联订阅")}
+        </div>
+        <div class="at-pub-theme-row">
+          <span class="at-pub-theme-label">卡片主题</span>
+          <div class="at-pub-theme-slot">${themeSwatch(p.drawTheme)}</div>
+          <span class="at-pub-date mono" title="创建时间 ${attr(fmtTime(p.createTime))}">${esc(fmtShortDate(p.createTime))}</span>
+        </div>
+      </div>
+      <footer class="at-card-foot">
+        ${publisherActionsHtml(p)}
+      </footer>
+    </article>`;
+  }).join("")}</div>`;
+}
+
+function publisherDirectoryRowsHtml(filteredPublishers) {
+  if (!filteredPublishers.length) {
+    return `<div class="at-dir-empty"><p>没有匹配的发布者</p></div>`;
+  }
+  return `<div class="at-dir-list">${filteredPublishers.map((p, idx) => {
+    const isDisabled = p.state !== "ACTIVE";
+    const isLive = (p.liveStatuses || []).some(s => String(s.status || "").toUpperCase() === "OPEN");
+    return `<article class="at-dir-row at-pub-row${isDisabled ? " is-disabled" : ""}${isLive ? " is-live-now" : ""}" data-entity-card="publisher:${p.id}" style="--stagger:${Math.min(idx, 10)}">
+      <div class="at-row-identity">
+        ${mediaImage(p.avatarUri, "avatar at-row-avatar", p.platformId, "AVATAR")}
+        <div class="at-row-id-copy">
+          <div class="at-row-title-line">
+            <strong>${esc(p.name || p.externalId || "-")}</strong>
+            ${platformTag(p.platformId, p.platformId)}
+            ${isDisabled ? `<span class="pill bad">已停用</span>` : ""}
+          </div>
+          ${entityCopyIdChip(p.externalId, label(p.kind))}
+        </div>
+      </div>
+      <div class="at-row-visual">
+        ${p.bannerUri ? mediaImage(p.bannerUri, "header-image at-row-banner", p.platformId, "COVER") : `<span class="at-row-muted">无头图</span>`}
+        ${themeSwatch(p.drawTheme)}
+      </div>
+      <div class="at-row-meta">
+        ${publisherLiveStatusCell(p)}
+        ${subscriptionCountButton("publisher-subscriptions", p.id, p.subscriptionCount, "查看关联订阅")}
+      </div>
+      <div class="at-row-actions-dock">
+        ${publisherActionsHtml(p)}
+      </div>
+    </article>`;
+  }).join("")}</div>`;
+}
+
+function subscriberStatusBadgeHtml(stateValue) {
+  const normalized = stateValue === "DISABLED" ? "DELIVERY_PAUSED" : String(stateValue || "ACTIVE");
+  const tone = normalized === "ACTIVE" ? "ok" : normalized === "DELIVERY_PAUSED" ? "warn" : "bad";
+  const text = subscriberStateText(normalized);
+  return `<span class="at-tgt-state-pill is-${tone}" title="投递状态：${attr(text)}">
+    <i class="at-tgt-state-dot" aria-hidden="true"></i>
+    <span>${esc(text)}</span>
+  </span>`;
+}
+
+function linkParseBadgeHtml(target) {
+  const modeText = linkParseModeLabel(target.effectiveLinkParseTriggerMode);
+  const custom = target.linkParseConfigSource === "CUSTOM";
+  const modeCode = String(target.effectiveLinkParseTriggerMode || "DISABLED");
+  const tone = modeCode === "ALWAYS" ? "is-always" : modeCode === "MENTION_ONLY" ? "is-mention" : "is-off";
+  return `<span class="at-lp-chip ${tone}" title="链接解析策略：${attr(modeText)}（${custom ? "自定义" : "全局回退"}）">
+    <svg class="ui-svg-icon sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+    <b>${esc(modeText)}</b>
+    <small>${custom ? "自定义" : "全局"}</small>
+  </span>`;
+}
+
+function subscriberDirectoryCardsHtml(filteredSubscribers) {
+  if (!filteredSubscribers.length) {
+    return `<div class="at-dir-empty">
+      <p>没有匹配的消息目标</p>
+      <button type="button" class="secondary compact" data-action="create-subscriber">+ 添加消息目标</button>
+    </div>`;
+  }
+  return `<div class="at-tgt-grid">${filteredSubscribers.map((s, idx) => {
+    const info = platformLabelInfo(s.platformId);
+    const normalizedState = s.state === "DISABLED" ? "DELIVERY_PAUSED" : String(s.state || "ACTIVE");
+    const stateCls = normalizedState === "ACTIVE" ? "is-active" : normalizedState === "DELIVERY_PAUSED" ? "is-paused" : "is-blocked";
+    return `<article class="at-tgt-card at-tgt-tile ${stateCls}" data-entity-card="subscriber:${s.id}" style="--stagger:${Math.min(idx, 10)};--plat-tone:${attr(info.tone)}">
+      <div class="at-tgt-tile-top">
+        ${mediaImage(s.avatarUri, "avatar at-tgt-tile-avatar", s.platformId, "AVATAR")}
+        <div class="at-tgt-id-copy">
+          <div class="at-tgt-title-line">
+            <strong title="${attr(s.name || s.externalId)}">${esc(s.name || s.externalId || "-")}</strong>
+            ${platformTag(s.platformId, s.platformId)}
+            ${subscriberStatusBadgeHtml(s.state)}
+          </div>
+          <div class="at-tgt-sub-line">
+            ${entityCopyIdChip(s.externalId, label(s.targetKind))}
+            ${priorityAccountChip(s.accountId)}
+          </div>
+        </div>
+      </div>
+      <div class="at-tgt-status-strip">
+        ${linkParseBadgeHtml(s)}
+        ${subscriptionCountButton("subscriber-subscriptions", s.id, s.subscriptionCount, "查看订阅发布者")}
+      </div>
+      <footer class="at-card-foot at-tgt-tile-foot">
+        ${subscriberActionsHtml(s)}
+      </footer>
+    </article>`;
+  }).join("")}</div>`;
+}
+
+function subscriberDirectoryRowsHtml(filteredSubscribers) {
+  if (!filteredSubscribers.length) {
+    return `<div class="at-dir-empty"><p>没有匹配的消息目标</p></div>`;
+  }
+  return `<div class="at-dir-list">${filteredSubscribers.map((s, idx) => {
+    const normalizedState = s.state === "DISABLED" ? "DELIVERY_PAUSED" : String(s.state || "ACTIVE");
+    const stateCls = normalizedState === "ACTIVE" ? "is-active" : normalizedState === "DELIVERY_PAUSED" ? "is-paused" : "is-blocked";
+    return `<article class="at-dir-row at-tgt-row ${stateCls}" data-entity-card="subscriber:${s.id}" style="--stagger:${Math.min(idx, 10)}">
+      <div class="at-row-identity">
+        ${mediaImage(s.avatarUri, "avatar at-row-avatar", s.platformId, "AVATAR")}
+        <div class="at-row-id-copy">
+          <div class="at-row-title-line">
+            <strong>${esc(s.name || s.externalId || "-")}</strong>
+            ${platformTag(s.platformId, s.platformId)}
+          </div>
+          <div class="at-tgt-sub-line">
+            ${entityCopyIdChip(s.externalId, label(s.targetKind))}
+            ${priorityAccountChip(s.accountId)}
+          </div>
+        </div>
+      </div>
+      <div class="at-row-status-col">
+        ${subscriberStatusBadgeHtml(s.state)}
+        ${linkParseBadgeHtml(s)}
+      </div>
+      <div class="at-row-meta">
+        ${subscriptionCountButton("subscriber-subscriptions", s.id, s.subscriptionCount, "查看订阅发布者")}
+        <span class="at-pub-date mono">${esc(fmtShortDate(s.createTime))}</span>
+      </div>
+      <div class="at-row-actions-dock">
+        ${subscriberActionsHtml(s)}
+      </div>
+    </article>`;
+  }).join("")}</div>`;
+}
+
+function publishersTableHtml(filteredPublishers) {
+  if (isAtelierStyle()) {
+    return activeSectionLayout("publisher") === "rows"
+      ? publisherDirectoryRowsHtml(filteredPublishers)
+      : publisherDirectoryCardsHtml(filteredPublishers);
+  }
+  return renderTable(filteredPublishers, [
+    { title: "平台", render: p => platformTag(p.platformId, p.platformId) },
+    { title: "发布者", render: p => entityPublisherCell(p) },
+    { title: "头图", render: p => p.bannerUri ? mediaImage(p.bannerUri, "header-image", p.platformId, "COVER") : `<span class="sub-line">-</span>` },
+    { title: "主题", render: p => themeSwatch(p.drawTheme) },
+    { title: "直播状态", render: p => publisherLiveStatusCell(p) },
+    { title: "订阅", render: p => subscriptionCountButton("publisher-subscriptions", p.id, p.subscriptionCount, "查看订阅用户") },
+    { title: "状态", render: p => entityStatePill(p.state) },
+    { title: "创建时间", render: p => `<span class="sub-line">${fmtTime(p.createTime)}</span>` },
+    { title: "操作", render: p => `<div class="row-actions entity-row-actions">
+      <button type="button" class="entity-refresh-button icon-button" data-action="refresh-publisher-profile" data-id="${p.id}" title="刷新资料" aria-label="刷新资料"><svg class="ui-svg-icon sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg></button>
+      <button type="button" class="entity-subscribe-btn compact" data-action="quick-subscribe-publisher" data-id="${p.id}" title="为此发布者添加订阅">+ 订阅</button>
+      <button type="button" class="entity-detail-button" data-action="publisher-detail" data-id="${p.id}">详情</button>
+      <button type="button" class="secondary compact" data-action="edit-publisher" data-id="${p.id}">编辑</button>
+      <button type="button" class="danger compact" data-action="delete-publisher" data-id="${p.id}">删除</button>
+    </div>` },
+  ]);
+}
+
+function subscribersTableHtml(filteredSubscribers) {
+  if (isAtelierStyle()) {
+    return activeSectionLayout("subscriber") === "rows"
+      ? subscriberDirectoryRowsHtml(filteredSubscribers)
+      : subscriberDirectoryCardsHtml(filteredSubscribers);
+  }
+  return renderTable(filteredSubscribers, [
+    { title: "平台", render: s => platformTag(s.platformId, s.platformId) },
+    { title: "目标", render: s => entitySubscriberCell(s) },
+    { title: "链接解析", render: s => linkParseCell(s) },
+    { title: "订阅", render: s => subscriptionCountButton("subscriber-subscriptions", s.id, s.subscriptionCount, "查看订阅发布者") },
+    { title: "状态", render: s => subscriberStatePill(s.state) },
+    { title: "创建时间", render: s => `<span class="sub-line">${fmtTime(s.createTime)}</span>` },
+    { title: "操作", render: s => `<div class="row-actions entity-row-actions">
+      <button type="button" class="entity-refresh-button icon-button" data-action="refresh-subscriber-profile" data-id="${s.id}" title="刷新资料" aria-label="刷新资料"><svg class="ui-svg-icon sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg></button>
+      <button type="button" class="entity-subscribe-btn compact" data-action="quick-subscribe-subscriber" data-id="${s.id}" title="为此目标添加订阅">+ 订阅</button>
+      <button type="button" class="entity-detail-button" data-action="subscriber-detail" data-id="${s.id}">详情</button>
+      <button type="button" class="secondary compact" data-action="edit-subscriber" data-id="${s.id}">编辑</button>
+      <button type="button" class="danger compact" data-action="delete-subscriber" data-id="${s.id}">删除</button>
+    </div>` },
+  ]);
+}
+
+function disconnectEntityMedia() {
+  for (const observer of entityMediaObservers.values()) observer.disconnect();
+  entityMediaObservers.clear();
+}
+
+function loadEntitySectionMedia(host) {
+  entityMediaObservers.get(host)?.disconnect();
+  entityMediaObservers.delete(host);
+  const rows = host.querySelectorAll("article[data-entity-card], tbody tr");
+  if (rows.length < 24 || typeof IntersectionObserver === "undefined") {
+    hydrateMediaImages(host).catch(handleError);
+    return;
+  }
+  const observer = new IntersectionObserver(entries => {
+    for (const { target, isIntersecting } of entries) {
+      if (!isIntersecting || !target.isConnected) continue;
+      observer.unobserve(target);
+      hydrateMediaImages(target).catch(handleError);
+    }
+  }, { root: $("content"), rootMargin: "240px 0px" });
+  entityMediaObservers.set(host, observer);
+  for (const row of rows) observer.observe(row);
+}
+
+function refreshEntitySectionTable(scope, animate = true) {
+  const isSub = scope === "subscriber";
+  const host = pageRoot().querySelector(isSub ? "#entitySubscriberTableHost" : "#entityPublisherTableHost");
+  if (!host || host.closest("[hidden]")) return;
+  const allRows = isSub ? (state.cache.subscribers || []) : (state.cache.publishers || []);
+  const platform = entityFilters[`${scope}Platform`];
+  const stateValue = entityFilters[`${scope}State`];
+  const keyword = entityFilters[`${scope}Query`];
+  const layout = isAtelierStyle() ? activeSectionLayout(scope) : "classic";
+  const signature = JSON.stringify([layout, platform, stateValue, keyword]);
+  const previous = renderedSections.get(host);
+  if (previous?.rows === allRows && previous.signature === signature) return;
+
+  const filtered = filterEntityRows(allRows, platform, stateValue, keyword);
+  host.innerHTML = isSub ? subscribersTableHtml(filtered) : publishersTableHtml(filtered);
+  renderedSections.set(host, { rows: allRows, signature });
+  if (animate) animateFilterResults(host);
+  loadEntitySectionMedia(host);
+  const summary = pageRoot().querySelector(`[data-entity-summary="${scope}"]`);
+  if (summary) summary.textContent = `${filtered.length} / ${allRows.length}`;
+  const reset = pageRoot().querySelector(`[data-entity-filter-reset="${scope}"]`);
+  if (reset) reset.disabled = !entityFilterActive(scope);
 }
 
 function bindEntityFilters() {
   pageRoot().querySelectorAll("[data-entity-filter]").forEach(select => {
     select.onchange = () => {
       entityFilters[select.dataset.entityFilter] = select.value;
-      loadEntities(false).catch(handleError);
+      refreshEntitySectionTable(select.dataset.entityScope);
+    };
+  });
+  pageRoot().querySelectorAll("[data-entity-search]").forEach(input => {
+    const scope = input.dataset.entityScope;
+    const apply = () => {
+      if (!input.isConnected) return;
+      entityFilters[input.dataset.entitySearch] = input.value.trim();
+      refreshEntitySectionTable(scope);
+    };
+    input.oninput = () => {
+      clearTimeout(entityFilterTimers[scope]);
+      entityFilterTimers[scope] = setTimeout(apply, 150);
+    };
+    input.onkeydown = event => {
+      if (event.key !== "Enter") return;
+      clearTimeout(entityFilterTimers[scope]);
+      apply();
     };
   });
   pageRoot().querySelectorAll("[data-entity-filter-reset]").forEach(button => {
     button.onclick = () => {
       const scope = button.dataset.entityFilterReset;
+      clearTimeout(entityFilterTimers[scope]);
       entityFilters[`${scope}Platform`] = "";
       entityFilters[`${scope}State`] = "";
-      loadEntities(false).catch(handleError);
+      entityFilters[`${scope}Query`] = "";
+      const bar = pageRoot().querySelector(`[data-entity-filter-bar="${scope}"]`);
+      if (bar) {
+        bar.querySelectorAll("select, input").forEach(ctrl => { ctrl.value = ""; });
+        if (ctx.ui.syncAdaptiveFilters) ctx.ui.syncAdaptiveFilters(bar);
+      }
+      refreshEntitySectionTable(scope);
     };
   });
 }
 
 async function loadEntities(force) {
   const request = beginPageRequest("entities");
-  releaseMediaObjectUrls();
-  if (force || !state.cache.publishers) state.cache.publishers = await api("/publishers");
-  if (force || !state.cache.subscribers) state.cache.subscribers = await api("/subscribers");
+  const [publishers, subscribers] = await Promise.all([
+    force || !state.cache.publishers ? api("/publishers") : state.cache.publishers,
+    force || !state.cache.subscribers ? api("/subscribers") : state.cache.subscribers,
+  ]);
   if (!isCurrentPageRequest(request)) return;
-  const publishers = state.cache.publishers;
-  const subscribers = state.cache.subscribers;
+  state.cache.publishers = publishers;
+  state.cache.subscribers = subscribers;
   normalizeEntityFilters("publisher", publishers);
   normalizeEntityFilters("subscriber", subscribers);
-  const filteredPublishers = filterEntityRows(publishers, entityFilters.publisherPlatform, entityFilters.publisherState);
-  const filteredSubscribers = filterEntityRows(subscribers, entityFilters.subscriberPlatform, entityFilters.subscriberState);
+  const liveCount = publishers.filter(p => (p.liveStatuses || []).some(s => String(s.status || "").toUpperCase() === "OPEN")).length;
+  const activeTargets = subscribers.filter(s => s.state === "ACTIVE").length;
+  const viewTab = activeEntityTab();
+  const activePct = Math.round((activeTargets / Math.max(1, subscribers.length)) * 100);
+  const islandMode = ctx.ui.getIslandMode ? ctx.ui.getIslandMode("entities", "island") : "island";
+  if (ctx.ui.setTopbarContext) {
+    ctx.ui.setTopbarContext({
+      tone: liveCount > 0 ? "ok" : "info",
+      badgeHtml: `<span class="live-pulse-dot${liveCount > 0 ? "" : " is-idle"}" aria-hidden="true"></span><b>${liveCount} 直播</b>`,
+      controlsHtml: `
+        <div class="entities-seg-bar at-topbar-seg" role="tablist" aria-label="显示区域">
+          <div class="atelier-seg-glide" id="entityTabGlide" aria-hidden="true"></div>
+          <button type="button" class="entities-seg-btn${viewTab === "all" ? " active" : ""}" data-entity-tab="all" data-action="set-entity-tab" data-id="all" aria-selected="${viewTab === "all"}">全部</button>
+          <button type="button" class="entities-seg-btn${viewTab === "publishers" ? " active" : ""}" data-entity-tab="publishers" data-action="set-entity-tab" data-id="publishers" aria-selected="${viewTab === "publishers"}">发布者 <small>${publishers.length}</small></button>
+          <button type="button" class="entities-seg-btn${viewTab === "subscribers" ? " active" : ""}" data-entity-tab="subscribers" data-action="set-entity-tab" data-id="subscribers" aria-selected="${viewTab === "subscribers"}">消息目标 <small>${subscribers.length}</small></button>
+        </div>`,
+    });
+  }
+  entityTabGlideReady = false;
+  sectionLayoutGlideReady.publisher = false;
+  sectionLayoutGlideReady.subscriber = false;
+  disconnectEntityMedia();
   pageRoot().innerHTML = `
-    <section class="page">
-      <section class="panel full">
-        <div class="panel-head"><h2>发布者</h2><button class="add-button" data-action="create-publisher">添加</button></div>
-        ${entityFilterBar("publisher", publishers, filteredPublishers)}
-        <div class="entity-table entity-publisher-table">
-        ${renderTable(filteredPublishers, [
-          { title: "平台", render: p => platformTag(p.platformId, p.platformId) },
-          { title: "发布者", render: p => entityPublisherCell(p) },
-          { title: "头图", render: p => p.bannerUri ? mediaImage(p.bannerUri, "header-image", p.platformId, "COVER") : `<span class="sub-line">-</span>` },
-          { title: "主题", render: p => themeSwatch(p.drawTheme) },
-          { title: "直播状态", render: p => publisherLiveStatusCell(p) },
-          { title: "订阅", render: p => subscriptionCountButton("publisher-subscriptions", p.id, p.subscriptionCount, "查看订阅用户") },
-          { title: "状态", render: p => entityStatePill(p.state) },
-          { title: "创建时间", render: p => `<span class="sub-line">${fmtTime(p.createTime)}</span>` },
-          { title: "操作", render: p => `<div class="row-actions"><button class="entity-refresh-button" data-action="refresh-publisher-profile" data-id="${p.id}" title="刷新资料">↻</button><button class="entity-detail-button" data-action="publisher-detail" data-id="${p.id}">详情</button><button data-action="edit-publisher" data-id="${p.id}">编辑</button><button class="danger" data-action="delete-publisher" data-id="${p.id}">删除</button></div>` }
-        ])}
+    <section class="page entities-page">
+      <section class="panel full atelier-only at-island at-dock-eliminated entities-hero tone-ok" data-island-key="entities" data-island-mode="${attr(islandMode)}">
+        <div class="at-island-main">
+          <div class="at-island-id">
+            <span class="at-island-icon" aria-hidden="true">
+              <svg class="ui-svg-icon" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/></svg>
+            </span>
+            <div class="at-island-head">
+              <div class="at-island-title-row">
+                <h2>发布者与目标</h2>
+                <span class="at-island-stat">
+                  <span class="live-pulse-dot" aria-hidden="true"></span>
+                  <b>${liveCount} 直播</b>
+                </span>
+              </div>
+              <span class="at-island-progress" aria-hidden="true"><i style="width:${activePct}%"></i></span>
+            </div>
+          </div>
+          <div class="at-dock-tags" aria-label="发布者与目标摘要">
+            <span class="at-dock-tag info" title="已收录内容源"><span>发布者</span><b>${publishers.length}</b></span>
+            <span class="at-dock-tag info" title="群组 / 频道 / 私聊"><span>目标</span><b>${subscribers.length}</b></span>
+            <span class="at-dock-tag ok" title="正常接收推送目标"><span>活跃</span><b>${activeTargets}</b></span>
+          </div>
+          <div class="at-island-seg">
+            <div class="entities-seg-bar" role="tablist" aria-label="视图切换">
+              <div class="atelier-seg-glide" aria-hidden="true"></div>
+              <button type="button" class="entities-seg-btn${viewTab === "all" ? " active" : ""}" data-entity-tab="all" data-action="set-entity-tab" data-id="all">全部</button>
+              <button type="button" class="entities-seg-btn${viewTab === "publishers" ? " active" : ""}" data-entity-tab="publishers" data-action="set-entity-tab" data-id="publishers">发布者 <small>${publishers.length}</small></button>
+              <button type="button" class="entities-seg-btn${viewTab === "subscribers" ? " active" : ""}" data-entity-tab="subscribers" data-action="set-entity-tab" data-id="subscribers">消息目标 <small>${subscribers.length}</small></button>
+            </div>
+          </div>
+          <div class="at-island-actions">
+            <button type="button" class="secondary compact" data-action="create-publisher">+ 发布者</button>
+            <button type="button" class="primary compact" data-action="create-subscriber">+ 消息目标</button>
+          </div>
         </div>
       </section>
-      <section class="panel full">
-        <div class="panel-head"><h2>消息目标</h2><button class="add-button" data-action="create-subscriber">添加</button></div>
-        ${entityFilterBar("subscriber", subscribers, filteredSubscribers)}
-        <div class="entity-table entity-subscriber-table">
-        ${renderTable(filteredSubscribers, [
-          { title: "平台", render: s => platformTag(s.platformId, s.platformId) },
-          { title: "目标", render: s => entitySubscriberCell(s) },
-          { title: "链接解析", render: s => linkParseCell(s) },
-          { title: "订阅", render: s => subscriptionCountButton("subscriber-subscriptions", s.id, s.subscriptionCount, "查看订阅发布者") },
-          { title: "状态", render: s => subscriberStatePill(s.state) },
-          { title: "创建时间", render: s => `<span class="sub-line">${fmtTime(s.createTime)}</span>` },
-          { title: "操作", render: s => `<div class="row-actions"><button class="entity-refresh-button" data-action="refresh-subscriber-profile" data-id="${s.id}" title="刷新资料">↻</button><button class="entity-detail-button" data-action="subscriber-detail" data-id="${s.id}">详情</button><button data-action="edit-subscriber" data-id="${s.id}">编辑</button><button class="danger" data-action="delete-subscriber" data-id="${s.id}">删除</button></div>` }
-        ])}
+      <section id="entitiesPublishersSection" class="panel full at-dir-section"${isAtelierStyle() && viewTab === "subscribers" ? " hidden" : ""}>
+        <div class="panel-head at-dir-section-head">
+          <div class="at-dir-heading">
+            <h2>发布者</h2>
+            <span class="at-dir-count">${publishers.length}</span>
+          </div>
+          <button class="add-button at-classic-only-add" data-action="create-publisher">添加</button>
         </div>
+        ${entityFilterBar("publisher", publishers)}
+        <div id="entityPublisherTableHost" class="entity-table entity-publisher-table"></div>
+      </section>
+      <section id="entitiesSubscribersSection" class="panel full at-dir-section"${isAtelierStyle() && viewTab === "publishers" ? " hidden" : ""}>
+        <div class="panel-head at-dir-section-head">
+          <div class="at-dir-heading">
+            <h2>消息目标</h2>
+            <span class="at-dir-count">${subscribers.length}</span>
+          </div>
+          <button class="add-button at-classic-only-add" data-action="create-subscriber">添加</button>
+        </div>
+        ${entityFilterBar("subscriber", subscribers)}
+        <div id="entitySubscriberTableHost" class="entity-table entity-subscriber-table"></div>
       </section>
     </section>`;
   bindEntityFilters();
-  await hydrateMediaImages($("content"));
+  refreshEntitySectionTable("publisher", false);
+  refreshEntitySectionTable("subscriber", false);
+  if (ctx.ui.enhanceAdaptiveFilters) ctx.ui.enhanceAdaptiveFilters(pageRoot());
+  requestAnimationFrame(() => {
+    syncEntityTabGlide(true);
+    syncAllSectionLayoutGlides(true);
+  });
+  if (lastHighlightedEntity) {
+    const marker = lastHighlightedEntity;
+    lastHighlightedEntity = null;
+    const card = pageRoot().querySelector(`[data-entity-card="${marker.scope}:${marker.id}"]`);
+    const selector = marker.scope === "publisher"
+      ? `[data-action="edit-publisher"][data-id="${marker.id}"]`
+      : `[data-action="edit-subscriber"][data-id="${marker.id}"]`;
+    const targetNode = card || pageRoot().querySelector(selector)?.closest("tr");
+    if (targetNode) {
+      targetNode.classList.add("at-row-flash");
+      setTimeout(() => targetNode.classList.remove("at-row-flash"), 1400);
+    }
+  }
 }
 
 function entityPublisherCell(publisher) {
@@ -446,6 +1076,29 @@ function entitySubscriberCell(target) {
   );
 }
 
+function modalEntityBannerHtml(item, kind = "publisher") {
+  const isSub = kind === "subscriber";
+  const typeLabel = label(isSub ? item.targetKind : item.kind);
+  const statusPill = isSub ? subscriberStatePill(item.state) : entityStatePill(item.state);
+  return `<div class="at-dlg-identity">
+    ${mediaImage(item.avatarUri, "avatar at-dlg-identity-avatar", item.platformId, "AVATAR")}
+    <div class="at-dlg-identity-main">
+      <div class="at-dlg-identity-top">
+        <strong>${esc(item.name || item.externalId || "-")}</strong>
+        ${platformTag(item.platformId, item.platformId)}
+        ${statusPill}
+      </div>
+      <div class="at-dlg-identity-meta">
+        <span>${esc(typeLabel)}</span>
+        <button type="button" class="at-copy-chip" data-action="copy-entity-id" data-copy-value="${attr(item.externalId || "")}" title="点击复制 ID">
+          <span class="mono">${esc(item.externalId || "-")}</span>
+          <svg class="ui-svg-icon sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+        </button>
+      </div>
+    </div>
+  </div>`;
+}
+
 async function openPublisherDetail(id) {
   state.cache.publishers = await api("/publishers");
   const item = state.cache.publishers.find(row => Number(row.id) === Number(id));
@@ -453,6 +1106,7 @@ async function openPublisherDetail(id) {
   const cursors = item.cursors || [];
   openModal("发布者详情", `
     <div class="entity-detail">
+      ${modalEntityBannerHtml(item, "publisher")}
       <div class="plugin-detail-grid">
         ${detailItem("数据库 ID", item.id)}
         ${detailItem("平台", item.platformId)}
@@ -474,7 +1128,8 @@ async function openPublisherDetail(id) {
       </section>
     </div>
   `, null, {
-    size: "wide",
+    size: "drawer-wide",
+    drawer: true,
     cancelText: "关闭",
   });
   await hydrateMediaImages($("modalBody"));
@@ -505,7 +1160,8 @@ async function openPublisherLive(id) {
       </section>
     </div>
   `, null, {
-    size: "wide",
+    size: "drawer-wide",
+    drawer: true,
     cancelText: "关闭",
   });
   await hydrateMediaImages($("modalBody"));
@@ -518,13 +1174,17 @@ async function openPublisherSubscriptions(id) {
   const relatedSubscriptions = (await loadEntitySubscriptions())
     .filter(row => Number(row.publisherId) === Number(id))
     .sort((a, b) => Number(b.updatedAtEpochSeconds || 0) - Number(a.updatedAtEpochSeconds || 0));
-  openModal("订阅用户", `
+  openModal("关联订阅目标", `
     <div class="entity-relation-modal">
-      ${relationModalSummary(entityPublisherCell(item), relatedSubscriptions.length, "正在接收这个发布者动态或直播事件的消息目标")}
+      <div class="at-relation-head-bar">
+        ${relationModalSummary(entityPublisherCell(item), relatedSubscriptions.length, "正在接收这个发布者动态或直播事件的消息目标")}
+        <button type="button" class="primary compact" data-action="quick-subscribe-publisher" data-id="${item.id}">+ 新增订阅目标</button>
+      </div>
       ${renderPublisherSubscriberRelations(relatedSubscriptions)}
     </div>
   `, null, {
-    size: "wide",
+    size: "drawer-wide",
+    drawer: true,
     cancelText: "关闭",
   });
   await hydrateMediaImages($("modalBody"));
@@ -537,13 +1197,17 @@ async function openSubscriberSubscriptions(id) {
   const relatedSubscriptions = (await loadEntitySubscriptions())
     .filter(row => Number(row.subscriberId) === Number(id))
     .sort((a, b) => Number(b.updatedAtEpochSeconds || 0) - Number(a.updatedAtEpochSeconds || 0));
-  openModal("订阅发布者", `
+  openModal("已订阅的发布者", `
     <div class="entity-relation-modal">
-      ${relationModalSummary(entitySubscriberCell(item), relatedSubscriptions.length, "这个消息目标当前订阅的发布者")}
+      <div class="at-relation-head-bar">
+        ${relationModalSummary(entitySubscriberCell(item), relatedSubscriptions.length, "这个消息目标当前订阅的发布者")}
+        <button type="button" class="primary compact" data-action="quick-subscribe-subscriber" data-id="${item.id}">+ 新增订阅发布者</button>
+      </div>
       ${renderSubscriberPublisherRelations(relatedSubscriptions)}
     </div>
   `, null, {
-    size: "wide",
+    size: "drawer-wide",
+    drawer: true,
     cancelText: "关闭",
   });
   await hydrateMediaImages($("modalBody"));
@@ -580,7 +1244,7 @@ function liveModalSummary(publisher, statusCount, recordCount) {
 function renderPublisherSubscriberRelations(rows) {
   if (!rows.length) return entityDetailEmpty(
     "暂无订阅用户",
-    "这个发布者还没有绑定任何消息目标，可以在订阅管理中添加订阅关系。"
+    "这个发布者还没有绑定任何消息目标，点击右上角「+ 新增订阅目标」即可快速创建。"
   );
   return `<div class="entity-detail-table-wrap">
     <table class="entity-detail-table subscription-relations">
@@ -600,7 +1264,7 @@ function renderPublisherSubscriberRelations(rows) {
 function renderSubscriberPublisherRelations(rows) {
   if (!rows.length) return entityDetailEmpty(
     "暂无订阅发布者",
-    "这个消息目标还没有绑定任何发布者，可以在订阅管理中添加订阅关系。"
+    "这个消息目标还没有绑定任何发布者，点击右上角「+ 新增订阅发布者」即可快速创建。"
   );
   return `<div class="entity-detail-table-wrap">
     <table class="entity-detail-table subscription-relations">
@@ -706,6 +1370,7 @@ async function openSubscriberDetail(id) {
   const linkParseSource = item.linkParseConfigSource === "CUSTOM" ? "当前目标配置" : "全局回退";
   openModal("消息目标详情", `
     <div class="entity-detail">
+      ${modalEntityBannerHtml(item, "subscriber")}
       <div class="plugin-detail-grid">
         ${detailItem("数据库 ID", item.id)}
         ${detailItem("平台", item.platformId)}
@@ -724,9 +1389,11 @@ async function openSubscriberDetail(id) {
       </div>
     </div>
   `, null, {
-    size: "medium",
+    size: "drawer",
+    drawer: true,
     cancelText: "关闭",
   });
+  await hydrateMediaImages($("modalBody"));
 }
 
 function entityDetailEmpty(title, description) {
@@ -736,74 +1403,160 @@ function entityDetailEmpty(title, description) {
   </div>`;
 }
 
+function syncDialogGlide(bar, instant = false) {
+  if (!bar || !ctx?.ui?.syncGlidePill) return;
+  const glide = bar.querySelector(":scope > .at-dlg-glide");
+  const active = bar.querySelector(":scope > .at-dlg-pill.active, :scope > .at-seg-opt.active");
+  if (!glide || !active) return;
+  ctx.ui.syncGlidePill(glide, bar, active, { axis: "x", instant });
+}
+
+function platformLabelInfo(platformId, fallbackName) {
+  const meta = PLATFORM_META[String(platformId || "").toLowerCase()];
+  return {
+    name: meta ? meta.name : (platformId || fallbackName || "未知平台"),
+    tone: meta ? meta.tone : "#0ea5e9",
+    hint: meta ? meta.hint : (fallbackName || ""),
+  };
+}
+
 async function openCreatePublisher() {
   const modalSeq = ++createPublisherModalSeq;
+  const origin = pageRoot();
   let modalClosed = false;
   const isModalActive = () => !modalClosed && createPublisherModalSeq === modalSeq && !!$("newPublisherResultList");
   const platforms = await api("/publisher-platforms").catch(() => []);
+  if (!origin.isConnected || state.page !== "entities" || createPublisherModalSeq !== modalSeq) return;
+  const platformRows = platforms.length ? platforms : [{ platformId: "bilibili", pluginName: "Bilibili", supportsLive: true }];
   let publisherCandidates = [];
+  let searchController = null;
+  let autoSearchTimer = null;
+
+  const cancelSearch = () => {
+    clearTimeout(autoSearchTimer);
+    if (!searchController) return;
+    searchController.abort();
+    searchController = null;
+    const button = $("newPublisherSearch");
+    if (button) {
+      button.disabled = false;
+      button.textContent = "搜索";
+    }
+  };
+
+  const platformPillsHtml = platformRows.map((p, idx) => {
+    const info = platformLabelInfo(p.platformId, p.pluginName);
+    const liveBadge = p.supportsLive ? `<em class="at-live-tag">支持直播</em>` : "";
+    return `<button type="button" class="at-dlg-pill${idx === 0 ? " active" : ""}" data-pub-platform="${attr(p.platformId)}" aria-pressed="${idx === 0 ? "true" : "false"}">
+      <i class="at-plat-dot" style="--dot:${attr(info.tone)}" aria-hidden="true"></i>
+      <span>${esc(info.name)}</span>
+      ${liveBadge}
+    </button>`;
+  }).join("");
+
   openModal("添加发布者", `
-    <div class="subscription-create publisher-create-modal">
-      <section class="panel subscription-card">
-        <div class="panel-head">
-          <div><h2>发布者</h2></div>
+    <div class="subscription-create publisher-create-modal at-sheet-flow">
+      <div class="at-sheet-section">
+        <div class="at-dlg-label-row">
+          <label for="newPublisherPlatform">选择平台</label>
+          <span class="at-dlg-subhint" id="newPublisherPlatHint">选择要监测的内容源平台</span>
         </div>
-        <div class="form-grid single publisher-create-form">
-          <div class="field"><label>发布者平台</label><select id="newPublisherPlatform">${platforms.length
-            ? platforms.map(p => `<option value="${attr(p.platformId)}">${esc(p.platformId)} · ${esc(p.pluginName || p.pluginId || "")}</option>`).join("")
-            : `<option value="">无可用发布者平台</option>`}</select></div>
-          <div class="field">
-            <label>发布者 UID / 用户名<span class="required-mark">*</span></label>
-            <div class="publisher-search-row">
-              <input id="newPublisherId" placeholder="填写 UID 可直接添加；填写用户名需搜索选择">
-              <button type="button" class="publisher-search-button" id="newPublisherSearch">搜索</button>
-            </div>
-          </div>
-          <div class="field full">
-            <div class="publisher-follow-option">
-              <div class="publisher-follow-copy">
-                <strong>添加后关注</strong>
-                <span>只关注平台账号，不会创建订阅</span>
-              </div>
-              <label class="config-switch-control publisher-follow-switch" for="newPublisherAutoFollow">
-                <input id="newPublisherAutoFollow" type="checkbox">
-                <span class="config-switch-track" aria-hidden="true"><span class="config-switch-thumb"></span></span>
-              </label>
-            </div>
-          </div>
-          <div class="field full" id="newPublisherResultWrap" hidden>
-            <div class="field-head"><label>搜索结果</label></div>
-            <div id="newPublisherResultList" class="target-choice-list"></div>
-          </div>
-          <div class="field full"><div id="newPublisherFeedback" class="batch-result publisher-create-feedback" hidden></div></div>
+        <select id="newPublisherPlatform" class="at-dlg-native-sync">${platformRows.map(p => `<option value="${attr(p.platformId)}">${esc(p.platformId)} · ${esc(p.pluginName || p.pluginId || "")}</option>`).join("")}</select>
+        <div class="at-dlg-pills" id="newPublisherPlatformPills" role="group" aria-label="发布者平台">
+          <span class="at-dlg-glide" aria-hidden="true"></span>
+          ${platformPillsHtml}
         </div>
-      </section>
+      </div>
+
+      <div class="at-sheet-section">
+        <div class="at-dlg-label-row">
+          <label for="newPublisherId">查找发布者 <span class="required-mark">*</span></label>
+          <span class="at-input-mode-pill" id="newPublisherInputMode">UID 直达 / 昵称搜索</span>
+        </div>
+        <div class="at-spotlight-search publisher-search-row">
+          <span class="at-omni-ico" aria-hidden="true">
+            <svg class="ui-svg-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          </span>
+          <input id="newPublisherId" placeholder="输入 UID 直接添加，或输入用户名实时检索…" autocomplete="off">
+          <button type="button" class="at-omni-clear" id="newPublisherIdClear" title="清空输入" hidden aria-label="清空输入">
+            <svg class="ui-svg-icon sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+          <button type="button" class="publisher-search-button at-omni-btn" id="newPublisherSearch">搜索</button>
+        </div>
+        <div class="at-quick-samples" id="newPublisherQuickSamples"></div>
+      </div>
+
+      <div class="at-sheet-section" id="newPublisherResultWrap" hidden>
+        <div class="at-dlg-label-row">
+          <label>候选结果</label>
+          <span class="at-dlg-count-badge" id="newPublisherResultCount"></span>
+        </div>
+        <div id="newPublisherResultList" class="target-choice-list at-pick-grid"></div>
+      </div>
+
+      <div class="at-dlg-preview" id="newPublisherPreview" hidden></div>
+
+      <div class="at-sheet-toggles">
+        <div class="publisher-follow-option at-toggle-card" id="newPublisherFollowCard">
+          <div class="publisher-follow-copy">
+            <strong>添加后自动关注</strong>
+            <span>在源平台同步关注该账号</span>
+          </div>
+          <label class="config-switch-control publisher-follow-switch" for="newPublisherAutoFollow">
+            <input id="newPublisherAutoFollow" type="checkbox">
+            <span class="config-switch-track" aria-hidden="true"><span class="config-switch-thumb"></span></span>
+          </label>
+        </div>
+        <div class="at-toggle-card" id="newPublisherChainCard">
+          <div class="publisher-follow-copy">
+            <strong>添加后立即配置订阅</strong>
+            <span>保存后直接打开添加订阅窗口</span>
+          </div>
+          <label class="config-switch-control" for="newPublisherChainSub">
+            <input id="newPublisherChainSub" type="checkbox">
+            <span class="config-switch-track" aria-hidden="true"><span class="config-switch-thumb"></span></span>
+          </label>
+        </div>
+      </div>
+
+      <div id="newPublisherFeedback" class="batch-result publisher-create-feedback" hidden></div>
     </div>
   `, async () => {
     const selected = collectCreatePublisherCandidate(publisherCandidates);
     const platformId = $("newPublisherPlatform").value.trim();
     const inputExternalId = $("newPublisherId").value.trim();
     if (!selected && inputExternalId && !isLikelyPublisherUid(inputExternalId)) {
-      throw new Error("请选择发布者；如果填写的是用户名，请先搜索并选择结果");
+      throw new Error("请先按 Enter 或点击搜索，并选择一个发布者结果");
     }
     const externalId = selected ? selected.externalId : inputExternalId;
     if (!platformId || !externalId) throw new Error("请选择平台并填写发布者 UID 或用户名");
     const autoFollow = $("newPublisherAutoFollow").checked;
+    const chainSub = Boolean($("newPublisherChainSub")?.checked);
     setCreatePublisherBusy(true, autoFollow ? "正在获取发布者资料并关注..." : "正在获取发布者资料...");
     try {
       const result = await api("/publishers", {
         method: "POST",
-        body: JSON.stringify({ platformId, externalId, autoFollow })
+        body: JSON.stringify({ platformId, externalId, autoFollow }),
       });
+      const createdId = result?.publisher?.id ? Number(result.publisher.id) : null;
+      lastHighlightedEntity = createdId ? { scope: "publisher", id: createdId } : null;
       invalidate("dashboard", "publishers", "subscriptions");
-      await loadEntities(true);
       const warnings = result && Array.isArray(result.warnings) ? result.warnings.filter(Boolean) : [];
       if (warnings.length) {
+        await loadEntities(true);
         setCreatePublisherBusy(false);
         setCreatePublisherFeedback("发布者已添加，但存在提示", warnings, "warning");
         notify("发布者已添加，存在提示", false);
         return;
       }
+      if (chainSub && createdId) {
+        closeModal(true);
+        state.pendingSubscriptionDraft = { publisherId: createdId };
+        notify("发布者已添加，正在进入订阅配置", false);
+        await setPage("subscriptions");
+        return;
+      }
+      await loadEntities(true);
       closeModal();
       notify(result && result.autoFollowed ? "发布者已添加并关注" : "发布者已添加", false);
     } catch (error) {
@@ -814,62 +1567,230 @@ async function openCreatePublisher() {
       throw error;
     }
   }, {
-    size: "narrow",
-    confirmText: "添加",
+    size: "medium at-spotlight-modal",
+    confirmText: "添加发布者",
     cleanup: () => {
       modalClosed = true;
+      cancelSearch();
       setCreatePublisherBusy(false, "", true);
     },
   });
 
-  const search = async () => {
+  const renderQuickSamples = () => {
+    const host = $("newPublisherQuickSamples");
+    if (host) {
+      host.innerHTML = "";
+      host.hidden = true;
+    }
+  };
+
+  const syncPreview = () => {
+    const preview = $("newPublisherPreview");
+    if (!preview) return;
+    const plat = $("newPublisherPlatform").value.trim();
+    const selected = collectCreatePublisherCandidate(publisherCandidates);
+    const raw = $("newPublisherId").value.trim();
+    const autoFollow = $("newPublisherAutoFollow").checked;
+    const chainSub = Boolean($("newPublisherChainSub")?.checked);
+    const confirmBtn = $("modalConfirm");
+    const ctaText = chainSub ? "添加并去订阅 →" : (autoFollow ? "添加并关注" : "添加发布者");
+    if (selected) {
+      preview.hidden = false;
+      preview.innerHTML = `
+        <span class="at-dlg-preview-tag">即将添加</span>
+        <div class="at-dlg-preview-body">
+          ${mediaImage(selected.avatarUri, "target-choice-avatar", selected.platformId, "AVATAR")}
+          <div class="at-dlg-preview-info">
+            <strong>${esc(selected.name || selected.externalId)}</strong>
+            <span class="mono">${esc(selected.platformId)} · UID ${esc(selected.externalId)}</span>
+          </div>
+          ${autoFollow ? `<span class="pill ok">自动关注</span>` : ""}
+          ${chainSub ? `<span class="pill info">去配置订阅</span>` : ""}
+        </div>`;
+      hydrateMediaImages(preview).catch(() => {});
+      if (confirmBtn && !state.modalBusy) confirmBtn.textContent = ctaText;
+      return;
+    }
+    if (raw && isLikelyPublisherUid(raw)) {
+      preview.hidden = false;
+      preview.innerHTML = `
+        <span class="at-dlg-preview-tag">UID 直达</span>
+        <div class="at-dlg-preview-body">
+          <div class="at-dlg-preview-info">
+            <strong>${esc(platformLabelInfo(plat).name)} · UID <span class="mono">${esc(raw)}</span></strong>
+            <span>提交时自动拉取昵称、头像与主题色</span>
+          </div>
+          ${autoFollow ? `<span class="pill ok">自动关注</span>` : ""}
+          ${chainSub ? `<span class="pill info">去配置订阅</span>` : ""}
+        </div>`;
+      if (confirmBtn && !state.modalBusy) confirmBtn.textContent = ctaText;
+      return;
+    }
+    preview.hidden = true;
+    preview.innerHTML = "";
+    if (confirmBtn && !state.modalBusy) confirmBtn.textContent = chainSub ? "添加并去订阅 →" : "添加发布者";
+  };
+
+  const syncInputHints = () => {
+    const val = $("newPublisherId").value.trim();
+    const modePill = $("newPublisherInputMode");
+    const clearBtn = $("newPublisherIdClear");
+    if (clearBtn) clearBtn.hidden = !val;
+    if (modePill) {
+      if (!val) {
+        modePill.textContent = "UID 直达 / 昵称搜索";
+        modePill.className = "at-input-mode-pill";
+      } else if (isLikelyPublisherUid(val)) {
+        modePill.textContent = "UID 直达 · 可直接添加或搜索校验";
+        modePill.className = "at-input-mode-pill is-uid";
+      } else {
+        modePill.textContent = "用户名模式 · 按 Enter 搜索结果";
+        modePill.className = "at-input-mode-pill is-search";
+      }
+    }
+    syncPreview();
+  };
+
+  const handleSearchError = error => {
     if (!isModalActive()) return;
+    $("newPublisherResultWrap").hidden = true;
+    setCreatePublisherFeedback("搜索发布者失败", [error.message || String(error)], "error");
+  };
+
+  const search = async () => {
+    if (!isModalActive() || searchController) return;
+    clearTimeout(autoSearchTimer);
     const platformId = $("newPublisherPlatform").value.trim();
     const queryText = $("newPublisherId").value.trim();
     if (!platformId) throw new Error("没有可用的发布者平台");
     if (!queryText) throw new Error("请填写发布者 UID 或用户名");
+    const controller = new AbortController();
+    searchController = controller;
+    const isCurrentSearch = () => isModalActive() && searchController === controller;
+    const searchBtn = $("newPublisherSearch");
+    if (searchBtn) {
+      searchBtn.disabled = true;
+      searchBtn.innerHTML = `<span class="loading-spinner" aria-hidden="true"></span><span>搜索中</span>`;
+    }
     publisherCandidates = [];
-    setCreatePublisherFeedback("正在搜索发布者...", [], "loading");
+    setCreatePublisherFeedback("正在向平台检索发布者...", [], "loading");
     $("newPublisherResultWrap").hidden = true;
-    const result = await api(`/publisher-search?platformId=${encodeURIComponent(platformId)}&q=${encodeURIComponent(queryText)}`);
-    if (!isModalActive()) return;
-    publisherCandidates = result;
-    if (publisherCandidates.length) {
-      $("newPublisherResultWrap").hidden = false;
-      $("newPublisherResultList").innerHTML = publisherCandidates.map((publisher, index) => publisherCandidateHtml(publisher, index, index === 0)).join("");
-      await hydrateMediaImages($("newPublisherResultList"));
-      if (!isModalActive()) return;
-      setCreatePublisherFeedback(`已找到 ${publisherCandidates.length} 个发布者，已默认选择第一个`, [], "info");
-    } else {
-      $("newPublisherResultWrap").hidden = false;
-      $("newPublisherResultList").innerHTML = `<div class="empty">未找到发布者</div>`;
-      setCreatePublisherFeedback("未找到发布者；如果填写的是 UID，可以直接添加", [], "warning");
+    try {
+      const result = await api(`/publisher-search?platformId=${encodeURIComponent(platformId)}&q=${encodeURIComponent(queryText)}`, { signal: controller.signal });
+      if (!isCurrentSearch()) return;
+      publisherCandidates = Array.isArray(result) ? result : [];
+      const countEl = $("newPublisherResultCount");
+      if (publisherCandidates.length) {
+        $("newPublisherResultWrap").hidden = false;
+        if (countEl) countEl.textContent = `找到 ${publisherCandidates.length} 位`;
+        $("newPublisherResultList").innerHTML = publisherCandidates
+          .map((publisher, index) => publisherCandidateHtml(publisher, index, index === 0))
+          .join("");
+        $("newPublisherResultList").querySelectorAll(`input[name="newPublisherCandidate"]`).forEach(radio => {
+          radio.onchange = () => {
+            $("newPublisherResultList").querySelectorAll(".at-pick-card").forEach(card => {
+              card.classList.toggle("is-selected", card.contains(radio) && radio.checked);
+            });
+            syncPreview();
+          };
+        });
+        await hydrateMediaImages($("newPublisherResultList"));
+        if (!isCurrentSearch()) return;
+        setCreatePublisherFeedback(`已找到 ${publisherCandidates.length} 个候选发布者，已自动选中首位`, [], "success");
+      } else {
+        $("newPublisherResultWrap").hidden = false;
+        if (countEl) countEl.textContent = "0 位";
+        $("newPublisherResultList").innerHTML = `<div class="empty">未找到匹配发布者</div>`;
+        setCreatePublisherFeedback("未找到匹配结果；若填写的是 UID，仍可直接添加", [], "warning");
+      }
+      syncPreview();
+    } catch (error) {
+      if (isCurrentSearch()) throw error;
+    } finally {
+      if (searchController === controller) {
+        searchController = null;
+        if (searchBtn && searchBtn.isConnected) {
+          searchBtn.disabled = false;
+          searchBtn.textContent = "搜索";
+        }
+      }
     }
   };
-  $("newPublisherSearch").onclick = () => search().catch(error => {
-    if (!isModalActive()) return;
-    $("newPublisherResultWrap").hidden = true;
-    setCreatePublisherFeedback("搜索发布者失败", [error.message || String(error)], "error");
-  });
-  $("newPublisherId").onkeydown = event => {
-    if (event.key !== "Enter") return;
-    event.preventDefault();
-    search().catch(error => {
-      if (!isModalActive()) return;
-      $("newPublisherResultWrap").hidden = true;
-      setCreatePublisherFeedback("搜索发布者失败", [error.message || String(error)], "error");
+
+  const pillsBar = $("newPublisherPlatformPills");
+  const selectPlatform = (platId, animate = true) => {
+    cancelSearch();
+    $("newPublisherPlatform").value = platId;
+    const platObj = platformRows.find(p => p.platformId === platId);
+    const hint = $("newPublisherPlatHint");
+    if (hint) hint.textContent = platObj?.supportsLive ? "支持动态推送与直播开/下播监测" : "支持动态内容监测与卡片渲染";
+    pillsBar.querySelectorAll("[data-pub-platform]").forEach(btn => {
+      const active = btn.dataset.pubPlatform === platId;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
     });
+    syncDialogGlide(pillsBar, !animate);
+    publisherCandidates = [];
+    $("newPublisherResultWrap").hidden = true;
+    setCreatePublisherFeedback("", [], "info");
+    renderQuickSamples();
+    syncInputHints();
+  };
+
+  pillsBar.querySelectorAll("[data-pub-platform]").forEach(btn => {
+    btn.onclick = () => selectPlatform(btn.dataset.pubPlatform, true);
+  });
+  $("newPublisherPlatform").onchange = () => selectPlatform($("newPublisherPlatform").value, true);
+  $("newPublisherSearch").onclick = () => search().catch(handleSearchError);
+  $("newPublisherIdClear").onclick = () => {
+    cancelSearch();
+    $("newPublisherId").value = "";
+    publisherCandidates = [];
+    $("newPublisherResultWrap").hidden = true;
+    setCreatePublisherFeedback("", [], "info");
+    syncInputHints();
+    $("newPublisherId").focus();
+  };
+  $("newPublisherId").onkeydown = event => {
+    if (event.key === "Enter" && !event.ctrlKey && !event.metaKey) {
+      event.preventDefault();
+      search().catch(handleSearchError);
+    } else if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      $("modalConfirm")?.click();
+    }
   };
   $("newPublisherId").oninput = () => {
+    cancelSearch();
     publisherCandidates = [];
     $("newPublisherResultWrap").hidden = true;
     setCreatePublisherFeedback("", [], "info");
+    syncInputHints();
+    const raw = $("newPublisherId").value.trim();
+    if (raw.length >= 2 && !isLikelyPublisherUid(raw)) {
+      autoSearchTimer = setTimeout(() => {
+        if (isModalActive() && $("newPublisherId").value.trim() === raw) {
+          search().catch(handleSearchError);
+        }
+      }, 360);
+    }
   };
-  $("newPublisherPlatform").onchange = () => {
-    publisherCandidates = [];
-    $("newPublisherResultWrap").hidden = true;
-    setCreatePublisherFeedback("", [], "info");
+  $("newPublisherAutoFollow").onchange = () => {
+    $("newPublisherFollowCard")?.classList.toggle("is-active", $("newPublisherAutoFollow").checked);
+    syncPreview();
   };
+  if ($("newPublisherChainSub")) {
+    $("newPublisherChainSub").onchange = () => {
+      $("newPublisherChainCard")?.classList.toggle("is-active", $("newPublisherChainSub").checked);
+      syncPreview();
+    };
+  }
+
+  selectPlatform(platformRows[0].platformId, false);
+  requestAnimationFrame(() => {
+    syncDialogGlide(pillsBar, true);
+    $("newPublisherId")?.focus();
+  });
 }
 
 function setCreatePublisherBusy(busy, text = "", force = false) {
@@ -901,7 +1822,7 @@ function setCreatePublisherFeedback(message, details = [], type = "info") {
     return;
   }
   node.hidden = false;
-  node.className = `batch-result publisher-create-feedback ${type === "error" ? "error" : type === "success" ? "success" : ""}`;
+  node.className = `batch-result publisher-create-feedback ${type === "error" ? "error" : type === "success" ? "success" : type === "warning" ? "warn" : ""}`;
   const prefix = type === "loading" ? `<span class="loading-spinner" aria-hidden="true"></span>` : "";
   node.innerHTML = `${prefix}<span>${esc(message || "")}</span>${normalizedDetails.length
     ? `<ul>${normalizedDetails.map(item => `<li>${esc(item)}</li>`).join("")}</ul>`
@@ -910,15 +1831,23 @@ function setCreatePublisherFeedback(message, details = [], type = "info") {
 
 function publisherCandidateHtml(publisher, index, checked) {
   const title = publisher.name || publisher.externalId;
-  const parts = [
-    title,
-    label(publisher.kind),
-    publisher.externalId,
+  const bioLine = [
+    publisher.followers ? `${publisher.followers} 粉丝` : "",
+    publisher.bio || "",
   ].filter(Boolean).join(" · ");
-  return `<label class="target-choice">
+  return `<label class="target-choice at-pick-card${checked ? " is-selected" : ""}" style="--stagger:${Math.min(index, 8)}">
     <input type="radio" name="newPublisherCandidate" value="${attr(publisher.externalId)}" data-index="${attr(index)}"${checked ? " checked" : ""}>
     ${mediaImage(publisher.avatarUri, "target-choice-avatar", publisher.platformId, "AVATAR")}
-    <span class="target-choice-text" title="${attr(parts)}">${esc(parts)}</span>
+    <span class="at-pick-body">
+      <span class="at-pick-top">
+        <strong class="at-pick-name">${esc(title)}</strong>
+        <span class="at-pick-uid mono" title="${attr(publisher.externalId)}">${esc(publisher.externalId)}</span>
+      </span>
+      ${bioLine ? `<span class="at-pick-bio">${esc(bioLine)}</span>` : `<span class="at-pick-bio">${esc(label(publisher.kind))}</span>`}
+    </span>
+    <span class="at-pick-check" aria-hidden="true">
+      <svg class="ui-svg-icon sm" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
+    </span>
   </label>`;
 }
 
@@ -932,6 +1861,21 @@ function isLikelyPublisherUid(value) {
   return /^\d+$/.test((value || "").trim());
 }
 
+function parseManualTargetIds(raw) {
+  const seen = new Set();
+  const ids = [];
+  String(raw || "")
+    .split(/[\s,，、;；]+/)
+    .map(s => s.trim())
+    .filter(Boolean)
+    .forEach(id => {
+      if (seen.has(id)) return;
+      seen.add(id);
+      ids.push(id);
+    });
+  return ids;
+}
+
 async function openCreateSubscriber() {
   const modalSeq = ++createSubscriberModalSeq;
   let modalClosed = false;
@@ -941,80 +1885,224 @@ async function openCreateSubscriber() {
   const fallbackTargets = targetPlatforms.length ? targetPlatforms : [{ platformId: "qq", pluginName: "手动", supportedTypes: ["GROUP", "USER"] }];
   let targetController;
 
+  const platformPillsHtml = fallbackTargets.map((p, idx) => {
+    const info = platformLabelInfo(p.platformId, p.pluginName);
+    return `<button type="button" class="at-dlg-pill${idx === 0 ? " active" : ""}" data-tgt-platform="${attr(p.platformId)}" aria-pressed="${idx === 0 ? "true" : "false"}">
+      <i class="at-plat-dot" style="--dot:${attr(info.tone)}" aria-hidden="true"></i>
+      <span>${esc(info.name)}</span>
+    </button>`;
+  }).join("");
+
+  const linkModes = ["INHERIT", "DISABLED", "MENTION_ONLY", "ALWAYS"];
+
   openModal("添加消息目标", `
-    <div class="subscription-create">
-      <section class="panel subscription-card">
-        <div class="panel-head">
-          <div>
-            <h2>消息目标</h2>
-            <p>选择即时通讯平台目标，可一次添加多个。</p>
+    <div class="subscription-create at-sheet-flow">
+      <div class="at-dlg-dual-row">
+        <div class="at-dlg-field">
+          <div class="at-dlg-label-row"><label for="newTargetPlatform">目标平台</label></div>
+          <select id="newTargetPlatform" class="at-dlg-native-sync">${fallbackTargets.map(p => `<option value="${attr(p.platformId)}">${esc(p.platformId)} · ${esc(p.pluginName || p.pluginId || "")}</option>`).join("")}</select>
+          <div class="at-dlg-pills" id="newTargetPlatformPills" role="group" aria-label="目标平台">
+            <span class="at-dlg-glide" aria-hidden="true"></span>
+            ${platformPillsHtml}
           </div>
         </div>
-        <div class="form-grid">
-          <div class="field"><label>目标平台</label><select id="newTargetPlatform">${fallbackTargets.map(p => `<option value="${attr(p.platformId)}">${esc(p.platformId)} · ${esc(p.pluginName || p.pluginId || "")}</option>`).join("")}</select></div>
-          <div class="field"><label>目标类型</label><select id="newTargetKind"></select></div>
-          <div class="field full" id="newTargetCandidateWrap">
-            <div class="field-head">
-              <div class="field-title-line">
-                <label>可用目标</label>
-                <span id="newTargetStatus" class="field-inline-status"></span>
-              </div>
-              ${messageTargetSearchHtml("newTargetSearch", "", "搜索目标名称或 ID", { compact: true })}
-              <div class="row-actions" id="newTargetCandidateActions">
-                <button type="button" class="secondary compact choice-tool-button choice-refresh-button" id="newTargetRefresh" hidden>获取</button>
-                <button type="button" class="secondary compact choice-tool-button" id="newTargetSelectAll" hidden>全选</button>
-                <button type="button" class="secondary compact choice-tool-button choice-clear-button" id="newTargetClearAll" hidden>清空</button>
-                <button type="button" class="secondary compact choice-tool-button" id="newTargetManualToggle">手动填写</button>
-              </div>
+        <div class="at-dlg-field">
+          <div class="at-dlg-label-row"><label for="newTargetKind">目标类型</label></div>
+          <select id="newTargetKind" class="at-dlg-native-sync"></select>
+          <div class="at-dlg-pills" id="newTargetKindPills" role="group" aria-label="目标类型">
+            <span class="at-dlg-glide" aria-hidden="true"></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="at-sheet-section" id="newTargetCandidateWrap">
+        <div class="at-picker-bar">
+          <div class="at-picker-bar-left">
+            <div class="at-dlg-pills at-compact-pills" id="newTargetSourcePills" role="group" aria-label="目标获取方式">
+              <span class="at-dlg-glide" aria-hidden="true"></span>
+              <button type="button" class="at-dlg-pill active" data-tgt-src="online" aria-pressed="true">在线 Bot 选取</button>
+              <button type="button" class="at-dlg-pill" data-tgt-src="manual" aria-pressed="false">手动批量填写</button>
             </div>
-            <div id="newTargetCandidateList" class="target-choice-list"></div>
+            <span id="newTargetSelectedPill" class="at-selected-pill" hidden>已选 0</span>
+            <span id="newTargetStatus" class="field-inline-status"></span>
           </div>
-          <div class="field full"><label>链接解析</label><select id="newTargetLinkParse">${linkParseModeOptions("INHERIT")}</select><span class="inline-note">使用全局回退时，会跟随主配置里的回退触发方式。</span></div>
+          <div class="at-picker-bar-right">
+            <div class="row-actions" id="newTargetCandidateActions">
+              <button type="button" class="secondary compact choice-tool-button choice-refresh-button" id="newTargetRefresh" hidden>刷新</button>
+              <button type="button" class="secondary compact choice-tool-button" id="newTargetSelectAll" hidden>全选</button>
+              <button type="button" class="secondary compact choice-tool-button choice-clear-button" id="newTargetClearAll" hidden>清空</button>
+              <button type="button" class="secondary compact choice-tool-button at-dlg-native-sync" id="newTargetManualToggle">手动填写</button>
+            </div>
+          </div>
         </div>
-      </section>
+        <div class="at-pane-search at-target-search-row" id="newTargetSearchWrap" hidden>
+          <svg class="ui-svg-icon sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="newTargetSearch" placeholder="按名称或 ID 快速筛选已拉取的目标…" autocomplete="off">
+        </div>
+        <div id="newTargetCandidateList" class="target-choice-list at-target-scroll"></div>
+        <div id="newTargetManualChips" class="at-manual-chips" hidden></div>
+      </div>
+
+      <div class="at-sheet-section">
+        <div class="at-dlg-label-row">
+          <label for="newTargetLinkParse">链接解析触发方式</label>
+          <span class="at-dlg-subhint" id="newTargetLinkParseDesc">${esc(LINK_PARSE_DESCS.INHERIT)}</span>
+        </div>
+        <select id="newTargetLinkParse" class="at-dlg-native-sync">${linkParseModeOptions("INHERIT")}</select>
+        <div class="at-dlg-pills at-dlg-pills-wrap" id="newTargetLinkParsePills" role="group" aria-label="链接解析方式">
+          <span class="at-dlg-glide" aria-hidden="true"></span>
+          ${linkModes.map((mode, idx) => `<button type="button" class="at-dlg-pill${idx === 0 ? " active" : ""}" data-lp-mode="${attr(mode)}" aria-pressed="${idx === 0 ? "true" : "false"}">${esc(linkParseModeLabel(mode))}</button>`).join("")}
+        </div>
+      </div>
+
+      <div class="at-toggle-card" id="newTargetChainCard">
+        <div class="publisher-follow-copy">
+          <strong>添加后立即配置订阅</strong>
+          <span>保存后直接打开添加订阅窗口并预选新目标</span>
+        </div>
+        <label class="config-switch-control" for="newTargetChainSub">
+          <input id="newTargetChainSub" type="checkbox">
+          <span class="config-switch-track" aria-hidden="true"><span class="config-switch-thumb"></span></span>
+        </label>
+      </div>
     </div>
   `, async () => {
     const selectedTargets = collectCreateSubscriberTargets(targetController);
     const platformId = $("newTargetPlatform").value.trim();
     const targetKind = $("newTargetKind").value;
     const mode = $("newTargetLinkParse").value;
-    if (!platformId || !targetKind || selectedTargets.length === 0) throw new Error("请选择或填写消息目标");
+    const chainSub = Boolean($("newTargetChainSub")?.checked);
+    if (!platformId || !targetKind || selectedTargets.length === 0) throw new Error("请选择或填写至少一个消息目标");
+    let lastCreatedId = null;
     for (const target of selectedTargets) {
       const payload = {
         platformId,
         targetKind,
-        externalId: target.externalId
+        externalId: target.externalId,
       };
       if (target.scopeId) payload.scopeId = target.scopeId;
       if (target.threadId) payload.threadId = target.threadId;
       if (target.accountId) payload.accountId = target.accountId;
       if (target.name) payload.name = target.name;
       if (mode !== "INHERIT") payload.linkParseTriggerMode = mode;
-      await api("/subscribers", { method: "POST", body: JSON.stringify(payload) });
+      const res = await api("/subscribers", { method: "POST", body: JSON.stringify(payload) });
+      if (res?.id) lastCreatedId = Number(res.id);
+    }
+    if (lastCreatedId) lastHighlightedEntity = { scope: "subscriber", id: lastCreatedId };
+    invalidate("dashboard", "subscribers", "subscriptions");
+    if (chainSub && lastCreatedId) {
+      closeModal(true);
+      state.pendingSubscriptionDraft = { subscriberId: lastCreatedId };
+      notify(selectedTargets.length === 1 ? "目标已添加，正在进入订阅配置" : `已添加 ${selectedTargets.length} 个目标，正在进入订阅配置`, false);
+      await setPage("subscriptions");
+      return;
     }
     closeModal();
-    invalidate("dashboard", "subscribers", "subscriptions");
     await loadEntities(true);
-    notify(selectedTargets.length === 1 ? "消息目标已添加" : `已添加 ${selectedTargets.length} 个消息目标`, false);
+    notify(selectedTargets.length === 1 ? "消息目标已添加" : `已批量添加 ${selectedTargets.length} 个消息目标`, false);
   }, {
-    size: "medium",
-    confirmText: "添加",
+    size: "wide at-discovery-modal",
+    confirmText: "添加目标",
     cleanup: () => {
       modalClosed = true;
     },
   });
 
-  const refreshTargetKinds = async () => {
+  const syncSelectedCounter = () => {
+    if (!isModalActive()) return;
+    const selected = collectCreateSubscriberTargets(targetController);
+    const count = selected.length;
+    const badge = $("newTargetSelectedPill");
+    if (badge) {
+      badge.hidden = count === 0;
+      if (count > 0) {
+        const nextText = `已选 ${count} 个`;
+        if (badge.textContent !== nextText) {
+          badge.textContent = nextText;
+          badge.classList.remove("at-pop");
+          badge.getBoundingClientRect();
+          badge.classList.add("at-pop");
+        }
+      }
+    }
+    const chips = $("newTargetManualChips");
+    if (chips) {
+      if (targetController?.mode() === "manual" && count > 0) {
+        chips.hidden = false;
+        chips.innerHTML = `<span class="at-quick-label">识别到 ${count} 个目标</span>` +
+          selected.slice(0, 8).map(t => `<span class="at-id-chip mono">${esc(t.externalId)}</span>`).join("") +
+          (count > 8 ? `<span class="at-id-chip">+${count - 8}</span>` : "");
+      } else {
+        chips.hidden = true;
+        chips.innerHTML = "";
+      }
+    }
+    const chainSub = Boolean($("newTargetChainSub")?.checked);
+    const confirmBtn = $("modalConfirm");
+    if (confirmBtn && !state.modalBusy) {
+      if (chainSub) {
+        confirmBtn.textContent = count > 1 ? `批量添加 (${count}) 并去订阅 →` : "添加并去订阅 →";
+      } else {
+        confirmBtn.textContent = count > 1 ? `批量添加 (${count} 个)` : "添加目标";
+      }
+    }
+  };
+
+  const platPillsBar = $("newTargetPlatformPills");
+  const kindPillsBar = $("newTargetKindPills");
+  const lpPillsBar = $("newTargetLinkParsePills");
+  const srcPillsBar = $("newTargetSourcePills");
+
+  const syncSourcePills = (modeName, animate = true) => {
+    const val = modeName === "manual" ? "manual" : "online";
+    srcPillsBar?.querySelectorAll("[data-tgt-src]").forEach(b => {
+      const active = b.dataset.tgtSrc === val;
+      b.classList.toggle("active", active);
+      b.setAttribute("aria-pressed", active ? "true" : "false");
+    });
+    syncDialogGlide(srcPillsBar, !animate);
+  };
+
+  const renderKindPills = (kinds, activeKind) => {
+    if (!kindPillsBar) return;
+    kindPillsBar.innerHTML = `<span class="at-dlg-glide" aria-hidden="true"></span>` +
+      kinds.map(kind => `<button type="button" class="at-dlg-pill${kind === activeKind ? " active" : ""}" data-tgt-kind="${attr(kind)}" aria-pressed="${kind === activeKind ? "true" : "false"}">${esc(label(kind))}</button>`).join("");
+    kindPillsBar.querySelectorAll("[data-tgt-kind]").forEach(btn => {
+      btn.onclick = () => {
+        const nextKind = btn.dataset.tgtKind;
+        $("newTargetKind").value = nextKind;
+        kindPillsBar.querySelectorAll("[data-tgt-kind]").forEach(b => {
+          const active = b.dataset.tgtKind === nextKind;
+          b.classList.toggle("active", active);
+          b.setAttribute("aria-pressed", active ? "true" : "false");
+        });
+        syncDialogGlide(kindPillsBar, false);
+        targetController.showCachedOrPrompt().catch(handleError);
+      };
+    });
+    requestAnimationFrame(() => syncDialogGlide(kindPillsBar, true));
+  };
+
+  const refreshTargetKinds = async (animate = true) => {
     if (!isModalActive()) return;
     const platformId = $("newTargetPlatform").value;
+    platPillsBar?.querySelectorAll("[data-tgt-platform]").forEach(b => {
+      const active = b.dataset.tgtPlatform === platformId;
+      b.classList.toggle("active", active);
+      b.setAttribute("aria-pressed", active ? "true" : "false");
+    });
+    syncDialogGlide(platPillsBar, !animate);
     const platform = fallbackTargets.find(item => item.platformId === platformId);
     const kinds = platform && platform.supportedTypes && platform.supportedTypes.length
       ? platform.supportedTypes
       : ["GROUP", "USER", "CHANNEL", "OTHER"];
     if (!isModalActive()) return;
     $("newTargetKind").innerHTML = kinds.map(kind => `<option value="${attr(kind)}">${esc(label(kind))}</option>`).join("");
-    targetController.showPrompt();
+    renderKindPills(kinds, kinds[0]);
+    await targetController.showCachedOrPrompt();
+    syncSelectedCounter();
   };
+
   targetController = createMessageTargetCandidateController({
     isActive: isModalActive,
     wrapId: "newTargetCandidateWrap",
@@ -1033,33 +2121,105 @@ async function openCreateSubscriber() {
     platformId: () => $("newTargetPlatform").value,
     targetKind: () => $("newTargetKind").value,
     filterCandidates: items => filterExistingMessageTargets(items, existingSubscribers),
-    emptyText: "暂无可添加目标",
+    emptyText: "该分类下所有在线目标都已添加",
     noMatchText: "没有匹配的可添加目标",
     cachedEmptyStatus: items => items.length ? "无可添加目标" : "无目标",
     loadedEmptyStatus: items => items.length ? "无可添加目标" : "未获取到目标",
     filteredEmptyStatus: "无可添加目标",
     manualOptions: {
-      placeholder: "填写目标 ID",
-      note: "手动目标不指定优先账号，发送时使用全局路由。",
+      label: "目标 ID（支持多个，用空格、逗号或换行分隔）",
+      placeholder: "例如：784512903, 901245678",
+      textarea: true,
+      note: "手动填写的目标不会绑定优先 Bot 账号，推送时将按全局路由分发。",
     },
     setStatus: setTargetInlineStatus,
     renderCandidate: subscriberTargetChoiceHtml,
+    onSelectionChange: syncSelectedCounter,
+    onManual: () => {
+      syncSourcePills("manual", true);
+      if ($("newTargetSearchWrap")) $("newTargetSearchWrap").hidden = true;
+      syncSelectedCounter();
+    },
+    onManualInput: syncSelectedCounter,
+    onPrompt: () => {
+      syncSourcePills("online", true);
+      if ($("newTargetSearchWrap")) $("newTargetSearchWrap").hidden = true;
+      syncSelectedCounter();
+    },
+    onRender: () => {
+      syncSourcePills("online", true);
+      if ($("newTargetSearchWrap")) $("newTargetSearchWrap").hidden = !(targetController?.candidates()?.length > 0);
+      syncSelectedCounter();
+    },
+    onEmpty: () => {
+      syncSourcePills("online", true);
+      if ($("newTargetSearchWrap")) $("newTargetSearchWrap").hidden = true;
+      syncSelectedCounter();
+    },
     handleError,
   });
-  $("newTargetPlatform").onchange = refreshTargetKinds;
+
+  srcPillsBar?.querySelectorAll("[data-tgt-src]").forEach(btn => {
+    btn.onclick = () => {
+      const val = btn.dataset.tgtSrc;
+      if (val === "manual") {
+        targetController.showManual();
+      } else {
+        if (targetController.candidates().length) targetController.renderCandidates().catch(handleError);
+        else targetController.showPrompt();
+      }
+      syncSourcePills(val, true);
+    };
+  });
+  if ($("newTargetChainSub")) {
+    $("newTargetChainSub").onchange = () => {
+      $("newTargetChainCard")?.classList.toggle("is-active", $("newTargetChainSub").checked);
+      syncSelectedCounter();
+    };
+  }
+
+  platPillsBar.querySelectorAll("[data-tgt-platform]").forEach(btn => {
+    btn.onclick = () => {
+      $("newTargetPlatform").value = btn.dataset.tgtPlatform;
+      refreshTargetKinds(true).catch(handleError);
+    };
+  });
+  lpPillsBar.querySelectorAll("[data-lp-mode]").forEach(btn => {
+    btn.onclick = () => {
+      const mode = btn.dataset.lpMode;
+      $("newTargetLinkParse").value = mode;
+      lpPillsBar.querySelectorAll("[data-lp-mode]").forEach(b => {
+        const active = b.dataset.lpMode === mode;
+        b.classList.toggle("active", active);
+        b.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+      syncDialogGlide(lpPillsBar, false);
+      const desc = $("newTargetLinkParseDesc");
+      if (desc) desc.textContent = LINK_PARSE_DESCS[mode] || "";
+    };
+  });
+
+  $("newTargetPlatform").onchange = () => refreshTargetKinds(true).catch(handleError);
   $("newTargetKind").onchange = () => targetController.showCachedOrPrompt().catch(handleError);
   $("newTargetRefresh").onclick = () => targetController.refresh(targetController.mode() !== "prompt").catch(handleError);
   $("newTargetManualToggle").onclick = () => {
     if (targetController.mode() === "manual") {
       if (targetController.candidates().length) targetController.renderCandidates().catch(handleError);
       else targetController.showPrompt();
+    } else {
+      targetController.showManual();
     }
-    else targetController.showManual();
   };
   $("newTargetSearch").oninput = () => targetController.search();
   $("newTargetSelectAll").onclick = () => targetController.setChecked(true);
   $("newTargetClearAll").onclick = () => targetController.setChecked(false);
-  await refreshTargetKinds();
+
+  await refreshTargetKinds(false);
+  requestAnimationFrame(() => {
+    syncDialogGlide(platPillsBar, true);
+    syncDialogGlide(lpPillsBar, true);
+    syncDialogGlide(srcPillsBar, true);
+  });
 }
 
 function setTargetInlineStatus(text) {
@@ -1078,65 +2238,194 @@ function subscriberTargetChoiceHtml(target, index, checked) {
 
 function collectCreateSubscriberTargets(targetController) {
   if ($("newTargetManual")) {
-    const manual = $("newTargetManual").value.trim();
-    return manual ? [{ externalId: manual, name: manual }] : [];
+    return parseManualTargetIds($("newTargetManual").value).map(externalId => ({ externalId, name: externalId }));
   }
   if (!targetController || targetController.candidates().length === 0 || $("newTargetCandidateWrap").hidden) return [];
   return targetController.selectedTargets();
 }
 
+function renderThemeColorDots(rawColors) {
+  const colors = String(rawColors || "")
+    .split(";")
+    .map(c => c.trim())
+    .filter(c => /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(c));
+  if (!colors.length) return `<span class="at-swatch-empty">跟随自动取色</span>`;
+  return colors.slice(0, 4).map(c => `<span class="at-color-chip"><i style="background:${attr(c)}"></i><code class="mono">${esc(c)}</code></span>`).join("");
+}
+
 async function openEditPublisher(id) {
   if (!state.cache.publishers) state.cache.publishers = await api("/publishers");
   const item = state.cache.publishers.find(row => Number(row.id) === Number(id));
+  if (!item) throw new Error("发布者不存在");
   const initialThemeColors = Array.isArray(item.drawTheme?.backgroundColors)
     ? item.drawTheme.backgroundColors.filter(Boolean).join(";")
     : "";
+
   openModal("编辑发布者", `
-    <div class="form-grid">
-      <div class="field"><label>状态</label><select id="entityState">${entityStateOptions(item.state)}</select></div>
-      <div class="field full"><label>头图</label><input id="entityHeader" value="${attr(item.bannerUri || "")}"></div>
-      <div class="field full"><label>主题色</label><div class="command-permission-toolbar"><input id="entityThemeColors" value="${attr(initialThemeColors)}" placeholder="#FE65A6;#BFFAFF"><button type="button" class="secondary" id="entityClearThemeButton"${item.drawTheme ? "" : " disabled"}>清除主题色</button></div><span class="inline-note">多个颜色用英文分号分隔；留空表示不修改。</span></div>
+    <div class="at-sheet-flow">
+      ${modalEntityBannerHtml(item, "publisher")}
+      <div class="at-sheet-section">
+        <div class="at-dlg-label-row"><label for="entityState">运行状态</label></div>
+        <select id="entityState" class="at-dlg-native-sync">${entityStateOptions(item.state)}</select>
+        <div class="at-dlg-pills" id="editPubStatePills" role="group" aria-label="发布者状态">
+          <span class="at-dlg-glide" aria-hidden="true"></span>
+          <button type="button" class="at-dlg-pill tone-ok${item.state === "ACTIVE" ? " active" : ""}" data-state-val="ACTIVE" aria-pressed="${item.state === "ACTIVE"}">启用监测</button>
+          <button type="button" class="at-dlg-pill tone-bad${item.state !== "ACTIVE" ? " active" : ""}" data-state-val="DISABLED" aria-pressed="${item.state !== "ACTIVE"}">停用</button>
+        </div>
+      </div>
+
+      <div class="at-sheet-section">
+        <div class="at-dlg-label-row"><label for="entityHeader">头图 URI</label></div>
+        <input id="entityHeader" value="${attr(item.bannerUri || "")}" placeholder="图片链接或本地资源 URI">
+      </div>
+
+      <div class="at-sheet-section">
+        <div class="at-dlg-label-row">
+          <label for="entityThemeColors">绘图主题色</label>
+          <div class="at-swatch-live" id="entityThemeDots">${renderThemeColorDots(initialThemeColors)}</div>
+        </div>
+        <div class="command-permission-toolbar">
+          <input id="entityThemeColors" value="${attr(initialThemeColors)}" placeholder="#FE65A6;#BFFAFF">
+          <button type="button" class="secondary compact" id="entityClearThemeButton"${item.drawTheme ? "" : " disabled"}>清除主题色</button>
+        </div>
+        <div class="at-quick-samples">
+          <span class="at-quick-label">推荐配色</span>
+          ${THEME_PRESETS.map(preset => {
+            const [c1, c2] = preset.colors.split(";");
+            return `<button type="button" class="at-quick-chip at-preset-color-chip" data-theme-preset="${attr(preset.colors)}">
+              <i class="at-preset-grad" style="background:linear-gradient(135deg,${attr(c1)},${attr(c2)})"></i>
+              <span>${esc(preset.name)}</span>
+            </button>`;
+          }).join("")}
+        </div>
+        <span class="inline-note">多个颜色使用英文分号分隔；留空表示保持原有配色。</span>
+      </div>
     </div>
   `, async () => {
     const body = { headerUri: $("entityHeader").value, state: $("entityState").value };
     const themeColors = $("entityThemeColors").value.trim();
     if (themeColors && themeColors !== initialThemeColors) body.themeColors = themeColors;
     await api(`/publishers/${id}`, { method: "PATCH", body: JSON.stringify(body) });
+    lastHighlightedEntity = { scope: "publisher", id: Number(id) };
     closeModal();
     invalidate("publishers", "subscriptions", "dashboard");
     await loadEntities(true);
     notify("发布者已保存", false);
-  }, { size: "medium" });
+  }, { size: "drawer", drawer: true, confirmText: "保存修改" });
+
+  await hydrateMediaImages($("modalBody"));
+  const stateBar = $("editPubStatePills");
+  stateBar.querySelectorAll("[data-state-val]").forEach(btn => {
+    btn.onclick = () => {
+      const val = btn.dataset.stateVal;
+      $("entityState").value = val;
+      stateBar.querySelectorAll("[data-state-val]").forEach(b => {
+        const active = b.dataset.stateVal === val;
+        b.classList.toggle("active", active);
+        b.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+      syncDialogGlide(stateBar, false);
+    };
+  });
+  $("entityThemeColors").oninput = () => {
+    $("entityThemeDots").innerHTML = renderThemeColorDots($("entityThemeColors").value);
+  };
+  document.querySelectorAll("[data-theme-preset]").forEach(btn => {
+    btn.onclick = () => {
+      $("entityThemeColors").value = btn.dataset.themePreset;
+      $("entityThemeDots").innerHTML = renderThemeColorDots($("entityThemeColors").value);
+    };
+  });
   $("entityClearThemeButton").onclick = async () => {
     await api(`/publishers/${id}`, { method: "PATCH", body: JSON.stringify({ clearTheme: true }) });
+    lastHighlightedEntity = { scope: "publisher", id: Number(id) };
     closeModal();
     invalidate("publishers", "subscriptions", "dashboard");
     await loadEntities(true);
     notify("发布者主题色已清除", false);
   };
+  requestAnimationFrame(() => syncDialogGlide(stateBar, true));
 }
 
 async function openEditSubscriber(id) {
   if (!state.cache.subscribers) state.cache.subscribers = await api("/subscribers");
   const item = state.cache.subscribers.find(row => Number(row.id) === Number(id));
+  if (!item) throw new Error("消息目标不存在");
+  const normalizedState = item.state === "DISABLED" ? "DELIVERY_PAUSED" : item.state;
   const currentLinkParse = item.linkParseConfigSource === "CUSTOM" ? item.linkParseTriggerMode : "INHERIT";
+  const linkModes = ["INHERIT", "DISABLED", "MENTION_ONLY", "ALWAYS"];
+
   openModal("编辑消息目标", `
-    <div class="form-grid single">
-      <div class="field"><label>状态</label><select id="entityState">${subscriberStateOptions(item.state)}</select></div>
-      <div class="field"><label>链接解析</label><select id="subscriberLinkParse">${linkParseModeOptions(currentLinkParse)}</select></div>
-      <div class="field full"><span class="inline-note">选择“使用全局回退”会删除当前消息目标的单独链接解析配置。当前生效：${esc(linkParseModeLabel(item.effectiveLinkParseTriggerMode))}</span></div>
+    <div class="at-sheet-flow">
+      ${modalEntityBannerHtml(item, "subscriber")}
+      <div class="at-sheet-section">
+        <div class="at-dlg-label-row"><label for="entityState">投递状态</label></div>
+        <select id="entityState" class="at-dlg-native-sync">${subscriberStateOptions(normalizedState)}</select>
+        <div class="at-dlg-pills" id="editSubStatePills" role="group" aria-label="目标状态">
+          <span class="at-dlg-glide" aria-hidden="true"></span>
+          <button type="button" class="at-dlg-pill tone-ok${normalizedState === "ACTIVE" ? " active" : ""}" data-state-val="ACTIVE" aria-pressed="${normalizedState === "ACTIVE"}">正常投递</button>
+          <button type="button" class="at-dlg-pill tone-warn${normalizedState === "DELIVERY_PAUSED" ? " active" : ""}" data-state-val="DELIVERY_PAUSED" aria-pressed="${normalizedState === "DELIVERY_PAUSED"}">暂停投递</button>
+          <button type="button" class="at-dlg-pill tone-bad${normalizedState === "BLOCKED" ? " active" : ""}" data-state-val="BLOCKED" aria-pressed="${normalizedState === "BLOCKED"}">黑名单</button>
+        </div>
+      </div>
+
+      <div class="at-sheet-section">
+        <div class="at-dlg-label-row">
+          <label for="subscriberLinkParse">链接解析触发方式</label>
+          <span class="at-dlg-subhint" id="editSubLpDesc">${esc(LINK_PARSE_DESCS[currentLinkParse] || "")}</span>
+        </div>
+        <select id="subscriberLinkParse" class="at-dlg-native-sync">${linkParseModeOptions(currentLinkParse)}</select>
+        <div class="at-dlg-pills at-dlg-pills-wrap" id="editSubLpPills" role="group" aria-label="链接解析方式">
+          <span class="at-dlg-glide" aria-hidden="true"></span>
+          ${linkModes.map(mode => `<button type="button" class="at-dlg-pill${mode === currentLinkParse ? " active" : ""}" data-lp-mode="${attr(mode)}" aria-pressed="${mode === currentLinkParse}">${esc(linkParseModeLabel(mode))}</button>`).join("")}
+        </div>
+        <span class="inline-note">选择「使用全局回退」会清除当前目标的单独覆盖配置。当前生效：<strong>${esc(linkParseModeLabel(item.effectiveLinkParseTriggerMode))}</strong></span>
+      </div>
     </div>
   `, async () => {
-    const body = {
-      state: $("entityState").value
-    };
+    const body = { state: $("entityState").value };
     const mode = $("subscriberLinkParse").value;
     if (mode === "INHERIT") body.clearLinkParseTrigger = true;
     else body.linkParseTriggerMode = mode;
     await api(`/subscribers/${id}`, { method: "PATCH", body: JSON.stringify(body) });
+    lastHighlightedEntity = { scope: "subscriber", id: Number(id) };
     closeModal();
     invalidate("subscribers", "subscriptions", "dashboard");
     await loadEntities(true);
     notify("消息目标已保存", false);
-  }, { size: "small" });
+  }, { size: "drawer", drawer: true, confirmText: "保存修改" });
+
+  await hydrateMediaImages($("modalBody"));
+  const stateBar = $("editSubStatePills");
+  const lpBar = $("editSubLpPills");
+  stateBar.querySelectorAll("[data-state-val]").forEach(btn => {
+    btn.onclick = () => {
+      const val = btn.dataset.stateVal;
+      $("entityState").value = val;
+      stateBar.querySelectorAll("[data-state-val]").forEach(b => {
+        const active = b.dataset.stateVal === val;
+        b.classList.toggle("active", active);
+        b.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+      syncDialogGlide(stateBar, false);
+    };
+  });
+  lpBar.querySelectorAll("[data-lp-mode]").forEach(btn => {
+    btn.onclick = () => {
+      const mode = btn.dataset.lpMode;
+      $("subscriberLinkParse").value = mode;
+      lpBar.querySelectorAll("[data-lp-mode]").forEach(b => {
+        const active = b.dataset.lpMode === mode;
+        b.classList.toggle("active", active);
+        b.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+      syncDialogGlide(lpBar, false);
+      const desc = $("editSubLpDesc");
+      if (desc) desc.textContent = LINK_PARSE_DESCS[mode] || "";
+    };
+  });
+  requestAnimationFrame(() => {
+    syncDialogGlide(stateBar, true);
+    syncDialogGlide(lpBar, true);
+  });
 }

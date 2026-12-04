@@ -1,3 +1,5 @@
+import { enhanceAdaptiveFilters, enterPageWhenReady, getIslandMode, islandControlHtml, syncAdaptiveFilters, syncGlidePill, updateActiveNav } from "./atelier-layout.js";
+
 const $ = id => document.getElementById(id);
     const tokenKey = "dynamicBotAdminToken";
     const pages = {
@@ -50,6 +52,8 @@ const $ = id => document.getElementById(id);
         root.removeAttribute("data-theme");
       }
       state.theme = theme;
+      const themeLabel = $("themeLabel");
+      if (themeLabel) themeLabel.textContent = theme === "dark" ? "暗色" : "亮色";
       localStorage.setItem(themeKey, theme);
     }
 
@@ -58,7 +62,27 @@ const $ = id => document.getElementById(id);
       applyTheme(newTheme);
       notify(newTheme === "dark" ? "已切换到暗色模式" : "已切换到亮色模式", false);
     }
+
+    function updateUiStyleButton() {
+      const atelier = document.documentElement.dataset.uiStyle === "atelier";
+      const label = atelier ? "风格：澄境" : "风格：经典";
+      const action = atelier ? "切换到经典风格" : "切换到澄境风格";
+      const button = $("toggleUiStyle");
+      $("uiStyleLabel").textContent = label;
+      button.title = action;
+      button.setAttribute("aria-label", `${label}，${action}`);
+    }
     const pageModuleCache = {};
+    const layoutGroup = {
+      subscriptions: "content", entities: "content", messages: "content", login: "content",
+      testing: "operations", tasks: "operations", logs: "operations",
+      configs: "config-plugins", plugins: "config-plugins",
+    };
+    const layoutSheets = new Map();
+    const pendingMedia = new Map();
+    const avatarUrls = new Map();
+    const avatarCacheLimit = 128;
+    let cancelPageEntrance;
     const targetCandidateCacheTtlMillis = 180 * 1000;
 
     const eventTypes = [
@@ -176,17 +200,28 @@ const $ = id => document.getElementById(id);
       return dataBlock(title, prettyJson(value), open, className);
     }
     async function withButtonLoading(button, loadingText, task) {
+      const iconOnly = !!button?.classList?.contains("at-island-icon-btn");
       const originalHtml = button?.innerHTML;
       if (button) {
         button.disabled = true;
-        button.textContent = loadingText;
+        if (iconOnly) {
+          button.classList.add("is-loading");
+          button.setAttribute("aria-busy", "true");
+        } else {
+          button.textContent = loadingText;
+        }
       }
       try {
         return await task();
       } finally {
         if (button?.isConnected) {
           button.disabled = false;
-          if (originalHtml !== undefined) button.innerHTML = originalHtml;
+          if (iconOnly) {
+            button.classList.remove("is-loading");
+            button.removeAttribute("aria-busy");
+          } else if (originalHtml !== undefined) {
+            button.innerHTML = originalHtml;
+          }
         }
       }
     }
@@ -322,8 +357,40 @@ const $ = id => document.getElementById(id);
       $("loginMessage").classList.toggle("error", !!isError);
     }
     function setModalMessage(text, isError) {
-      $("modalMessage").textContent = text || "";
-      $("modalMessage").classList.toggle("error", !!isError);
+      const node = $("modalMessage");
+      if (!node) return;
+      node.textContent = text || "";
+      node.classList.toggle("error", !!isError);
+      if (isError && text) {
+        node.classList.remove("at-shake");
+        node.getBoundingClientRect();
+        node.classList.add("at-shake");
+      } else {
+        node.classList.remove("at-shake");
+      }
+    }
+    async function copyToClipboard(text, successMsg = "已复制到剪贴板") {
+      const value = String(text ?? "");
+      if (!value) return false;
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(value);
+        } else {
+          const area = document.createElement("textarea");
+          area.value = value;
+          area.style.position = "fixed";
+          area.style.left = "-9999px";
+          document.body.appendChild(area);
+          area.select();
+          document.execCommand("copy");
+          area.remove();
+        }
+        if (successMsg) notify(successMsg, false);
+        return true;
+      } catch (_) {
+        notify("复制失败，请手动选中复制", true);
+        return false;
+      }
     }
     function query(params) {
       const out = new URLSearchParams();
@@ -482,9 +549,12 @@ const $ = id => document.getElementById(id);
         ${options.actionsHtml ? `<div class="row-actions message-target-picker-actions">${options.actionsHtml}</div>` : ""}
       </div>`;
     }
-    function messageTargetFetchPromptHtml(buttonId, text = "点击获取可用目标", description = "") {
+    function messageTargetFetchPromptHtml(buttonId, text = "点击获取可用目标", description = "从当前在线 Bot 通道拉取可订阅的群组、频道或好友列表") {
       return `<button type="button" class="target-fetch-empty" id="${attr(buttonId)}">
-        <span>${esc(text)}</span>
+        <span class="target-fetch-ico atelier-only" aria-hidden="true">
+          <svg class="ui-svg-icon" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+        </span>
+        <span class="target-fetch-title">${esc(text)}</span>
         ${description ? `<small>${esc(description)}</small>` : ""}
       </button>`;
     }
@@ -861,6 +931,7 @@ const $ = id => document.getElementById(id);
           if (!panel) return;
           const open = panel.hidden;
           panel.hidden = !open;
+          panel.classList.toggle("is-open", open);
           button.setAttribute("aria-expanded", open ? "true" : "false");
           button.textContent = `${button.dataset.targetSourceLabel || "来源"} ${open ? "▼" : "▶"}`;
         };
@@ -878,11 +949,18 @@ const $ = id => document.getElementById(id);
               item.setAttribute("aria-pressed", "false");
               item.textContent = "优先";
             });
+          const choiceCard = button.closest(".target-choice");
           if (!selected) {
             button.classList.add("active");
             button.setAttribute("aria-pressed", "true");
             button.textContent = "取消优先";
+            const checkbox = choiceCard?.querySelector('input[type="checkbox"]');
+            if (checkbox && !checkbox.checked && !checkbox.disabled) {
+              checkbox.checked = true;
+              checkbox.dispatchEvent(new Event("change", { bubbles: true }));
+            }
           }
+          choiceCard?.classList.toggle("has-priority", !selected);
         };
       });
     }
@@ -954,37 +1032,62 @@ const $ = id => document.getElementById(id);
     }
     function releaseMediaObjectUrls() {
       state.mediaGeneration += 1;
+      pendingMedia.clear();
+      avatarUrls.clear();
       state.mediaObjectUrls.forEach(url => URL.revokeObjectURL(url));
       state.mediaObjectUrls = [];
     }
+    function loadMediaObjectUrl(path, generation, cacheAvatar) {
+      if (cacheAvatar && avatarUrls.has(path)) {
+        const url = avatarUrls.get(path);
+        avatarUrls.delete(path);
+        avatarUrls.set(path, url);
+        return url;
+      }
+      if (pendingMedia.has(path)) return pendingMedia.get(path);
+      const request = apiBlob(path).then(blob => {
+        if (generation !== state.mediaGeneration) return null;
+        const url = URL.createObjectURL(blob);
+        state.mediaObjectUrls.push(url);
+        if (cacheAvatar) {
+          avatarUrls.set(path, url);
+          if (avatarUrls.size > avatarCacheLimit) avatarUrls.delete(avatarUrls.keys().next().value);
+        }
+        return url;
+      }).finally(() => {
+        if (pendingMedia.get(path) === request) pendingMedia.delete(path);
+      });
+      pendingMedia.set(path, request);
+      return request;
+    }
     async function hydrateMediaImages(root = document) {
+      if (!root) return;
       const generation = state.mediaGeneration;
       const images = Array.from(root.querySelectorAll("img[data-media-uri]"));
       await Promise.all(images.map(async image => {
         const uri = image.dataset.mediaUri;
         if (!uri) return;
+        const kind = image.dataset.mediaKind || "OTHER";
+        const path = "/media/image" + query({
+          uri,
+          platformId: image.dataset.mediaPlatform || "admin",
+          kind,
+          v: image.dataset.mediaVersion || ""
+        });
         try {
-          const blob = await apiBlob("/media/image" + query({
-            uri,
-            platformId: image.dataset.mediaPlatform || "admin",
-            kind: image.dataset.mediaKind || "OTHER",
-            v: image.dataset.mediaVersion || ""
-          }));
-          const url = URL.createObjectURL(blob);
-          if (generation !== state.mediaGeneration || !image.isConnected) {
-            URL.revokeObjectURL(url);
-            return;
-          }
-          state.mediaObjectUrls.push(url);
+          const url = await loadMediaObjectUrl(path, generation, kind === "AVATAR");
+          if (!url || generation !== state.mediaGeneration || !image.isConnected) return;
           image.src = url;
           image.style.visibility = "";
         } catch (_) {
+          if (generation !== state.mediaGeneration || !image.isConnected) return;
           image.style.visibility = "hidden";
           image.title = "图片加载失败";
         }
       }));
     }
     function invalidate(...keys) {
+      if (!keys.length || keys.includes("publishers") || keys.includes("subscribers")) avatarUrls.clear();
       if (keys.length === 0) {
         state.cache = {};
         return;
@@ -999,6 +1102,8 @@ const $ = id => document.getElementById(id);
     }
 
     function showLogin(message, isError) {
+      ++state.pageLoadSeq;
+      cancelPageEntrance?.();
       unmountActivePage().catch(handleError);
       releaseMediaObjectUrls();
       $("appView").hidden = true;
@@ -1026,15 +1131,16 @@ const $ = id => document.getElementById(id);
       return true;
     }
 
-    function setPage(page) {
-      return setPageAsync(page).catch(handleError);
+    function setPage(page, options) {
+      return setPageAsync(page, options).catch(handleError);
     }
-    async function setPageAsync(page) {
+    async function setPageAsync(page, configTarget) {
       const nextPage = pages[page] ? page : "dashboard";
       if (nextPage !== state.page && !(await canLeaveActivePage())) {
         restoreCurrentHash();
         return false;
       }
+      const entering = nextPage !== state.page || !state.activePageModule;
       if (nextPage !== state.page) closeModal();
       state.page = nextPage;
       if (location.hash.replace("#", "") !== state.page) {
@@ -1042,13 +1148,54 @@ const $ = id => document.getElementById(id);
         location.hash = state.page;
       }
       document.body.classList.remove("sidebar-open");
-      document.querySelectorAll("[data-nav]").forEach(button => {
-        button.classList.toggle("active", button.dataset.nav === state.page);
-      });
-      $("pageTitle").textContent = pages[state.page][0];
-      $("pageSubtitle").textContent = pages[state.page][1];
-      await loadPage(state.page, false);
+      updateActiveNav(document.querySelector(".nav"), nextPage, entering && !!$("content").firstElementChild);
+      syncTopbarHeading(state.page, pages[state.page][0], pages[state.page][1]);
+      await loadPage(state.page, false, { entering, configTarget });
       return true;
+    }
+
+    function syncTopbarHeading(pageKey, title, subtitle) {
+      const titleEl = $("pageTitle");
+      const subEl = $("pageSubtitle");
+      const iconHost = $("topbarPageIcon");
+      if (titleEl) titleEl.textContent = title || "";
+      if (subEl) subEl.textContent = subtitle || "";
+      if (iconHost) {
+        const navBtn = document.querySelector(`[data-nav="${CSS.escape(pageKey)}"]`);
+        const navIcon = navBtn?.querySelector(".nav-icon");
+        const svg = navIcon?.querySelector("svg");
+        iconHost.innerHTML = svg ? svg.outerHTML : (navIcon ? esc(navIcon.textContent.trim()) : "");
+        iconHost.hidden = !iconHost.innerHTML.trim();
+        iconHost.classList.remove("is-pop");
+        iconHost.getBoundingClientRect();
+        iconHost.classList.add("is-pop");
+      }
+      setTopbarContext(null);
+    }
+
+    function setTopbarContext(options) {
+      const meta = $("topbarMeta");
+      const topbar = $("appTopbar") || document.querySelector(".topbar");
+      if (topbar) {
+        if (options && options.tone) topbar.setAttribute("data-topbar-tone", options.tone);
+        else topbar.removeAttribute("data-topbar-tone");
+        topbar.classList.toggle("has-topbar-controls", !!(options && options.controlsHtml));
+      }
+      if (!meta) return;
+      if (!options || (!options.badgeHtml && !options.tagsHtml && !options.controlsHtml)) {
+        meta.innerHTML = "";
+        meta.hidden = true;
+        return;
+      }
+      const parts = [];
+      if (options.badgeHtml) parts.push(`<span class="topbar-meta-badge">${options.badgeHtml}</span>`);
+      if (options.controlsHtml) parts.push(`<div class="topbar-meta-controls">${options.controlsHtml}</div>`);
+      if (options.tagsHtml) parts.push(`<div class="topbar-meta-tags">${options.tagsHtml}</div>`);
+      meta.innerHTML = parts.join("");
+      meta.hidden = false;
+      meta.classList.remove("is-entering");
+      meta.getBoundingClientRect();
+      meta.classList.add("is-entering");
     }
 
     async function loadPluginAdminPages(force = false) {
@@ -1096,6 +1243,7 @@ const $ = id => document.getElementById(id);
       document.querySelectorAll("[data-plugin-admin-nav] [data-nav]").forEach(button => {
         button.onclick = () => setPage(button.dataset.nav);
       });
+      updateActiveNav(nav, state.page);
     }
 
     function restoreCurrentHash() {
@@ -1116,18 +1264,47 @@ const $ = id => document.getElementById(id);
         await Promise.resolve(pageModule.unmount(pageContext(false))).catch(handleError);
       }
     }
-    async function loadPage(page, force) {
+    async function loadPage(page, force, { entering = false, configTarget } = {}) {
       const loadSeq = ++state.pageLoadSeq;
+      cancelPageEntrance?.();
       await unmountActivePage();
       releaseMediaObjectUrls();
       const pageSpec = pages[page] || pages.dashboard;
-      const html = await fetchText(pageSpec[2]);
+      const pluginPage = page.startsWith("plugin:");
+      const [html, builtinModule] = await Promise.all([
+        fetchText(pageSpec[2]), pluginPage ? null : loadPageModule(pageSpec[3]), loadLayoutSheet(page),
+      ]);
       if (loadSeq !== state.pageLoadSeq) return;
-      $("content").innerHTML = html;
-      const pageModule = await loadPageModule(pageSpec[3]);
+      const content = $("content");
+      content.innerHTML = html;
+      // 插件模块初始化时可能访问页面元素，沿用先挂载 HTML 的顺序。
+      const pageModule = pluginPage ? await loadPageModule(pageSpec[3]) : builtinModule;
       if (loadSeq !== state.pageLoadSeq) return;
+      cancelPageEntrance = entering ? enterPageWhenReady(content) : undefined;
       state.activePageModule = pageModule;
-      if (pageModule?.mount) await pageModule.mount(pageContext(force));
+      if (pageModule?.mount) {
+        await pageModule.mount({ ...pageContext(force), configTarget });
+      }
+    }
+
+    function loadLayoutSheet(page) {
+      const group = layoutGroup[page];
+      if (!group) return;
+      if (!layoutSheets.has(group)) {
+        const link = document.createElement("link");
+        link.rel = "stylesheet";
+        link.href = `/admin/assets/atelier-${group}.css`;
+        layoutSheets.set(group, new Promise(resolve => {
+          link.onload = resolve;
+          link.onerror = () => {
+            layoutSheets.delete(group);
+            link.remove();
+            resolve(); // 下次进入时重试加载样式。
+          };
+        }));
+        document.head.append(link);
+      }
+      return layoutSheets.get(group);
     }
     function handleError(error) {
       notify(error.message || String(error), true);
@@ -1168,6 +1345,10 @@ const $ = id => document.getElementById(id);
       };
     }
     const ui = {
+      enhanceAdaptiveFilters,
+      getIslandMode,
+      islandControlHtml,
+      syncAdaptiveFilters,
       esc,
       attr,
       fmtTime,
@@ -1194,9 +1375,12 @@ const $ = id => document.getElementById(id);
       themeSwatch,
       renderTable,
       notify,
+      copyToClipboard,
       openModal,
       closeModal,
       confirmDanger,
+      syncGlidePill,
+      setTopbarContext,
       uniqueValues,
       filterOptions,
       matchesExact,
@@ -1279,33 +1463,75 @@ const $ = id => document.getElementById(id);
 
 
 
+    let modalCloseTimer = null;
+    let modalVersion = 0;
+    let modalLockedControls = [];
     function openModal(title, body, onSubmit, options = {}) {
+      if (modalCloseTimer) {
+        clearTimeout(modalCloseTimer);
+        modalCloseTimer = null;
+      }
+      modalVersion += 1;
+      setModalBusy(false);
       if (state.modalCleanup) state.modalCleanup();
       state.modalCleanup = options.cleanup || null;
       state.modalSubmit = onSubmit || null;
       state.modalBusy = false;
       state.modalConfirmHtml = null;
       state.modalLoadingText = options.loadingText || "处理中...";
+      const backdrop = $("modalBackdrop");
+      const box = $("modalBox");
+      const actionsBar = box.querySelector(".modal-actions");
+      const isDrawer = Boolean(options.drawer);
+      backdrop.classList.remove("is-closing");
+      backdrop.classList.toggle("is-drawer", isDrawer);
       $("modalTitle").textContent = title;
       $("modalBody").innerHTML = body;
-      $("modalBox").className = "modal " + (options.size || "");
+      box.className = "modal " + (options.size || "") + (isDrawer ? " is-drawer" : "");
+      if (actionsBar) actionsBar.hidden = Boolean(options.hideFooter);
       $("modalConfirm").hidden = options.confirmHidden || !onSubmit;
       $("modalConfirm").className = options.confirmClass || "";
       $("modalConfirm").textContent = options.confirmText || "保存";
       $("modalCancel").textContent = options.cancelText || "取消";
       setModalMessage("", false);
-      $("modalBackdrop").hidden = false;
+      backdrop.hidden = false;
+      box.classList.remove("is-entering");
+      box.getBoundingClientRect();
+      box.classList.add("is-entering");
     }
-    function closeModal() {
+    function closeModal(immediate = false) {
+      if (modalCloseTimer) {
+        clearTimeout(modalCloseTimer);
+        modalCloseTimer = null;
+      }
+      modalVersion += 1;
+      setModalBusy(false);
       if (state.modalCleanup) state.modalCleanup();
       state.modalCleanup = null;
       state.modalSubmit = null;
       state.modalBusy = false;
       state.modalConfirmHtml = null;
       state.modalLoadingText = "处理中...";
-      $("modalBackdrop").hidden = true;
-      $("modalBody").innerHTML = "";
-      setModalMessage("", false);
+      const backdrop = $("modalBackdrop");
+      const isAtelier = document.documentElement.dataset.uiStyle === "atelier";
+      const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const finish = () => {
+        backdrop.classList.remove("is-closing", "is-drawer");
+        const actionsBar = $("modalBox")?.querySelector(".modal-actions");
+        if (actionsBar) actionsBar.hidden = false;
+        backdrop.hidden = true;
+        $("modalBody").innerHTML = "";
+        setModalMessage("", false);
+      };
+      if (immediate === true || !isAtelier || reduced || backdrop.hidden) {
+        finish();
+        return;
+      }
+      backdrop.classList.add("is-closing");
+      modalCloseTimer = setTimeout(() => {
+        modalCloseTimer = null;
+        finish();
+      }, 145);
     }
     function confirmDanger(title, message, options = {}) {
       return new Promise(resolve => {
@@ -1334,42 +1560,37 @@ const $ = id => document.getElementById(id);
       });
     }
     async function submitModal() {
+      if (state.modalBusy) return;
       if (!state.modalSubmit) return closeModal();
+      const version = modalVersion;
       try {
         const result = state.modalSubmit();
         if (result && typeof result.then === "function") {
-          setModalBusy(true, state.modalLoadingText);
+          if (version === modalVersion) setModalBusy(true, state.modalLoadingText);
           await result;
         }
       } catch (error) {
-        setModalMessage(error.message || String(error), true);
+        if (version === modalVersion) setModalMessage(error.message || String(error), true);
       } finally {
-        setModalBusy(false);
+        if (version === modalVersion) setModalBusy(false);
       }
     }
 
     function setModalBusy(busy, text = "处理中...") {
-      state.modalBusy = !!busy;
+      if (state.modalBusy === busy) return;
+      state.modalBusy = busy;
       const modalBox = $("modalBox");
-      const modalBody = $("modalBody");
       const confirm = $("modalConfirm");
-      modalBox.classList.toggle("modal-busy", !!busy);
-      if (modalBody) {
-        modalBody.querySelectorAll("input, select, textarea, button").forEach(control => {
-          control.disabled = !!busy;
-        });
-      }
-      ["modalCancel", "modalClose"].forEach(id => {
-        const control = $(id);
-        if (control) control.disabled = !!busy;
-      });
-      if (!confirm) return;
-      confirm.disabled = !!busy;
+      modalBox.classList.toggle("modal-busy", busy);
       if (busy) {
+        modalLockedControls = Array.from(modalBox.querySelectorAll("input:enabled, select:enabled, textarea:enabled, button:enabled"));
+        modalLockedControls.forEach(control => { control.disabled = true; });
         state.modalConfirmHtml = confirm.innerHTML;
         confirm.innerHTML = `<span class="loading-spinner" aria-hidden="true"></span>${esc(text)}`;
-      } else if (state.modalConfirmHtml !== null) {
-        confirm.innerHTML = state.modalConfirmHtml;
+      } else {
+        modalLockedControls.forEach(control => { control.disabled = false; });
+        modalLockedControls = [];
+        if (state.modalConfirmHtml !== null) confirm.innerHTML = state.modalConfirmHtml;
         state.modalConfirmHtml = null;
       }
     }
@@ -1440,6 +1661,15 @@ const $ = id => document.getElementById(id);
       }
     });
     document.addEventListener("keydown", event => {
+      if (event.key === "Escape") {
+        const hadOpenFilter = !!document.querySelector(".at-af-slot.is-open");
+        const backdrop = $("modalBackdrop");
+        if (!hadOpenFilter && backdrop && !backdrop.hidden && !backdrop.classList.contains("is-closing") && !state.modalBusy) {
+          event.preventDefault();
+          closeModal();
+          return;
+        }
+      }
       if (event.key !== "Enter" && event.key !== " ") return;
       const previewImage = event.target.closest?.("img[data-preview-image]");
       if (!previewImage) return;
@@ -1480,6 +1710,18 @@ const $ = id => document.getElementById(id);
       await loadPage(state.page, true).catch(handleError);
     };
     $("toggleTheme").onclick = toggleTheme;
+    $("toggleUiStyle").onclick = () => {
+      const root = document.documentElement;
+      const style = root.dataset.uiStyle === "atelier" ? "classic" : "atelier";
+      root.dataset.uiStyle = style;
+      updateUiStyleButton();
+      window.dispatchEvent(new CustomEvent("atelier-style-change", { detail: { style } }));
+      try {
+        localStorage.setItem("dynamicBotAdminUiStyle", style);
+      } catch {
+        notify("风格已切换，浏览器未能保存偏好", true);
+      }
+    };
     $("mobileMenu").onclick = () => document.body.classList.toggle("sidebar-open");
     $("modalClose").onclick = closeModal;
     $("modalCancel").onclick = closeModal;
@@ -1492,6 +1734,7 @@ const $ = id => document.getElementById(id);
     });
 
     applyTheme(state.theme);
+    updateUiStyleButton();
 
     if (state.token) {
       api("/dashboard").then(showApp).catch(() => showLogin("已保存的 token 无效", true));
