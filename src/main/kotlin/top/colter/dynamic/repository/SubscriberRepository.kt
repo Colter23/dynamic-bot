@@ -85,6 +85,26 @@ public object SubscriberRepository {
         }
     }
 
+    public fun updateStates(ids: Collection<Int>, state: SubscriberState): List<Subscriber> {
+        val distinctIds = ids.distinct()
+        if (distinctIds.isEmpty()) return emptyList()
+        val changed = transaction {
+            val existing = SubscriberTable.selectAll().where { SubscriberTable.id inList distinctIds }
+                .map { it.toSubscriber() }
+            val missing = distinctIds.toSet() - existing.map { it.id }.toSet()
+            require(missing.isEmpty()) { "消息目标不存在：${missing.sorted().joinToString(", ")}" }
+            val changedIds = existing.filter { it.state != state }.map { it.id }
+            if (changedIds.isNotEmpty()) {
+                SubscriberTable.update({ SubscriberTable.id inList changedIds }) {
+                    it[SubscriberTable.state] = state
+                }
+            }
+            existing.filter { it.id in changedIds }.map { it.copy(state = state) }
+        }
+        changed.forEach { SubscriberStateCache.update(it.address, it.state) }
+        return changed
+    }
+
     public fun deleteById(id: Int): Boolean {
         val existing = findById(id)
         val deleted = transaction {

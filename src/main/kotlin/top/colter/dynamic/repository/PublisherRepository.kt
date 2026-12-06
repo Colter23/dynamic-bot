@@ -4,6 +4,7 @@ import kotlin.time.Instant
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.insertAndGetId
@@ -13,6 +14,7 @@ import org.jetbrains.exposed.v1.jdbc.update
 import top.colter.dynamic.core.data.Publisher
 import top.colter.dynamic.core.data.PublisherKey
 import top.colter.dynamic.core.data.PublisherInfo
+import top.colter.dynamic.core.data.EntityState
 import top.colter.dynamic.table.PublisherTable
 import top.colter.dynamic.core.tools.nowInstant
 
@@ -65,6 +67,33 @@ public object PublisherRepository {
         return transaction {
             PublisherTable.selectAll().where { PublisherTable.id eq id }.firstOrNull()?.toPublisher()
         }
+    }
+
+    public fun findByIds(ids: Collection<Int>): List<Publisher> {
+        if (ids.isEmpty()) return emptyList()
+        return transaction {
+            PublisherTable.selectAll().where { PublisherTable.id inList ids.distinct() }
+                .map { it.toPublisher() }
+        }
+    }
+
+    public fun updateStates(ids: Collection<Int>, state: EntityState): List<Publisher> {
+        val distinctIds = ids.distinct()
+        if (distinctIds.isEmpty()) return emptyList()
+        val changedPublishers = transaction {
+            val existing = PublisherTable.selectAll().where { PublisherTable.id inList distinctIds }
+                .map { it.toPublisher() }
+            val missing = distinctIds.toSet() - existing.map { it.id }.toSet()
+            require(missing.isEmpty()) { "发布者不存在：${missing.sorted().joinToString(", ")}" }
+            val changed = existing.filter { it.state != state }
+            if (changed.isNotEmpty()) {
+                PublisherTable.update({ PublisherTable.id inList changed.map { it.id } }) {
+                    it[PublisherTable.state] = state
+                }
+            }
+            changed.map { it.copy(state = state) }
+        }
+        return changedPublishers
     }
 
     public fun deleteById(id: Int): Boolean {

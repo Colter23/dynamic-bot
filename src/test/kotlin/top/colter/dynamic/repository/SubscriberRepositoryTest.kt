@@ -2,6 +2,7 @@
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import top.colter.dynamic.core.data.MediaKind
@@ -144,6 +145,23 @@ class SubscriberRepositoryTest {
 
         SubscriberRepository.deleteById(SubscriberRepository.findByAddress(address)!!.id)
         assertEquals(SubscriberState.ACTIVE, SubscriberStateCache.stateOf(address))
+    }
+
+    @Test
+    fun updateStatesShouldSynchronizeCacheAndRejectMissingIds() {
+        initTestDatabase("dynamic-bot-core-subscriber-bulk-state-cache-db")
+        val address = testTargetAddress(platformId = "onebot", kind = TargetKind.GROUP, externalId = "10002")
+        val subscriber = SubscriberRepository.upsert(address, "目标名称").value
+
+        val changed = SubscriberRepository.updateStates(listOf(subscriber.id, subscriber.id), SubscriberState.BLOCKED)
+
+        assertEquals(listOf(subscriber.id), changed.map { it.id })
+        assertEquals("目标名称", SubscriberRepository.findById(subscriber.id)?.name)
+        assertEquals(SubscriberState.BLOCKED, SubscriberStateCache.stateOf(address))
+        assertFailsWith<IllegalArgumentException> {
+            SubscriberRepository.updateStates(listOf(subscriber.id, 9999), SubscriberState.ACTIVE)
+        }
+        assertEquals(SubscriberState.BLOCKED, SubscriberStateCache.stateOf(address))
     }
 
     @Test

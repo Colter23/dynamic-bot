@@ -40,6 +40,67 @@
   --at-shadow-pill: 0 2px 8px rgba(0, 0, 0, .28), inset 0 1px 0 var(--atelier-rim);
 }
 
+[data-ui-style="atelier"] select:not([multiple]):not([size]),
+[data-ui-style="atelier"] select:not([multiple])[size="1"] {
+  appearance: none;
+  color-scheme: inherit;
+  color: var(--text);
+  background-color: var(--panel);
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: right 12px center, right 8px center;
+  background-repeat: no-repeat;
+  background-size: 4px 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  padding-right: 30px;
+  transition: border-color .16s ease, box-shadow .16s ease, background-color .16s ease;
+}
+
+[data-ui-style="atelier"] select:not([multiple]):not([size]):hover,
+[data-ui-style="atelier"] select:not([multiple])[size="1"]:hover {
+  border-color: var(--accent);
+}
+
+[data-ui-style="atelier"] select:not([multiple]):not([size]):focus,
+[data-ui-style="atelier"] select:not([multiple])[size="1"]:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+[data-ui-style="atelier"] select:not([multiple]):not([size]):disabled,
+[data-ui-style="atelier"] select:not([multiple])[size="1"]:disabled {
+  color: var(--muted);
+  background-color: var(--panel-soft);
+  border-color: var(--line);
+  cursor: not-allowed;
+}
+
+[data-ui-style="atelier"] .readonly-field select:disabled {
+  color: var(--muted);
+  background-color: var(--panel-soft);
+  border-color: var(--line);
+  opacity: 1;
+  cursor: default;
+}
+
+@media (forced-colors: active) {
+  [data-ui-style="atelier"] select:not([multiple]):not([size]),
+  [data-ui-style="atelier"] select:not([multiple])[size="1"] {
+    appearance: auto;
+    background-image: none;
+  }
+
+  [data-ui-style="atelier"] select:not([multiple]):not([size]):focus,
+  [data-ui-style="atelier"] select:not([multiple])[size="1"]:focus {
+    outline: 1px solid Highlight;
+    outline-offset: 1px;
+    box-shadow: none;
+  }
+}
+
 /* 页面标题栏 */
 [data-ui-style="atelier"] .at-island {
   position: relative;
@@ -730,7 +791,7 @@
   min-width: 0;
   max-width: min(18ch, 100%);
   min-height: 28px;
-  padding: 3px 5px;
+  padding: 3px 27px 3px 8px;
   font-size: 12px;
   color: var(--text);
   background-color: var(--panel);

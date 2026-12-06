@@ -11,6 +11,9 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import top.colter.dynamic.core.data.SubscriptionEventKind
 import top.colter.dynamic.core.data.SubscriptionPolicy
+import top.colter.dynamic.core.data.EntityState
+import top.colter.dynamic.core.data.DynamicFilterAction
+import top.colter.dynamic.core.data.FilterCondition
 import top.colter.dynamic.core.data.TargetKind
 import top.colter.dynamic.event.EventBus
 import top.colter.dynamic.event.Listener
@@ -83,6 +86,62 @@ class SubscriptionRepositoryTest {
         val updated = SubscriptionRepository.updatePolicy(created.id, updatedPolicy)
         assertEquals(updatedPolicy, updated.policy)
         assertEquals(updatedPolicy, SubscriptionRepository.findAll().single().policy)
+    }
+
+    @Test
+    fun shouldUpdateSubscriptionStatesAtomicallyAndReturnOnlyChangedRows() {
+        initTestDatabase("dynamic-bot-core-subscription-bulk-state-db")
+        seedPublisher(id = 1, platformId = "bilibili", externalId = "10001")
+        seedPublisher(id = 2, platformId = "bilibili", externalId = "10002")
+        val subscriber = SubscriberRepository.upsert(
+            address = testTargetAddress(platformId = "onebot", kind = TargetKind.GROUP, externalId = "group-1"),
+            name = "group-1",
+        ).value
+        val first = SubscriptionRepository.subscribe(subscriber.id, 1).event!!.subscription
+        val second = SubscriptionRepository.subscribe(subscriber.id, 2).event!!.subscription
+
+        val (changed, updated) = SubscriptionRepository.updateStatesAndRead(
+            listOf(first.id, second.id, first.id),
+            EntityState.DISABLED,
+        )
+        assertEquals(setOf(first.id, second.id), changed.map { it.id }.toSet())
+        assertEquals(setOf(first.id, second.id), updated.map { it.id }.toSet())
+        assertTrue(updated.all { it.state == EntityState.DISABLED })
+
+        val (unchanged, current) = SubscriptionRepository.updateStatesAndRead(
+            listOf(first.id, second.id),
+            EntityState.DISABLED,
+        )
+        assertTrue(unchanged.isEmpty())
+        assertTrue(current.all { it.state == EntityState.DISABLED })
+
+        assertFailsWith<IllegalArgumentException> {
+            SubscriptionRepository.updateStatesAndRead(listOf(first.id, 9999), EntityState.ACTIVE)
+        }
+        assertTrue(SubscriptionRepository.findAll().all { it.state == EntityState.DISABLED })
+    }
+
+    @Test
+    fun shouldDeleteSubscriptionsAndTheirFilterRulesAtomically() {
+        initTestDatabase("dynamic-bot-core-subscription-bulk-delete-db")
+        seedPublisher(id = 1, platformId = "bilibili", externalId = "10001")
+        seedPublisher(id = 2, platformId = "bilibili", externalId = "10002")
+        val subscriber = SubscriberRepository.upsert(
+            address = testTargetAddress(platformId = "onebot", kind = TargetKind.GROUP, externalId = "group-1"),
+            name = "group-1",
+        ).value
+        val first = SubscriptionRepository.subscribe(subscriber.id, 1).event!!.subscription
+        val second = SubscriptionRepository.subscribe(subscriber.id, 2).event!!.subscription
+        DynamicFilterRuleRepository.addRule(first.id, FilterCondition.TextMatch("spoiler"), DynamicFilterAction.BLOCK)
+        DynamicFilterRuleRepository.addRule(second.id, FilterCondition.TextMatch("release"), DynamicFilterAction.ALLOW)
+
+        val deleted = SubscriptionRepository.deleteByIds(listOf(first.id, second.id, first.id))
+
+        assertEquals(setOf(first.id, second.id), deleted.map { it.id }.toSet())
+        assertTrue(SubscriptionRepository.findAll().isEmpty())
+        assertTrue(DynamicFilterRuleRepository.findBySubscriptionId(first.id).isEmpty())
+        assertTrue(DynamicFilterRuleRepository.findBySubscriptionId(second.id).isEmpty())
+        assertFailsWith<IllegalArgumentException> { SubscriptionRepository.deleteByIds(listOf(first.id, 9999)) }
     }
 
     @Test

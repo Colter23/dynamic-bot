@@ -5,13 +5,17 @@ import vm from "node:vm";
 
 async function loadAdminScript(path, globals, bootstrapMarker) {
   let source = await readFile(new URL(`../../main/resources/admin/${path}`, import.meta.url), "utf8");
+  if (path.endsWith("pages/subscriptions.js")) {
+    const bulkSource = await readFile(new URL("../../main/resources/admin/assets/bulk-selection.js", import.meta.url), "utf8");
+    source = bulkSource.replace(/^export /gm, "") + source;
+  }
   if (bootstrapMarker) {
     const index = source.indexOf(bootstrapMarker);
     assert.notEqual(index, -1);
     source = source.slice(0, index);
   }
   const context = vm.createContext(globals);
-  vm.runInContext(source.replace(/^import .+;\r?$/gm, "").replace(/^export /gm, ""), context, { filename: path });
+  vm.runInContext(source.replace(/^import\s[\s\S]*?from\s+["'][^"']+["'];?\r?$/gm, "").replace(/^export /gm, ""), context, { filename: path });
   return context;
 }
 
@@ -65,6 +69,117 @@ test("Changing to manual targets preserves the input and reuses completed fetche
   await picker.showCachedOrPrompt();
   assert.equal(requests.length, 1);
   assert.equal(nodes.list.innerHTML, "Online group");
+});
+
+test("Bulk selection preserves hidden ids, enforces limits, and clears on mode exit", async () => {
+  const source = await readFile(new URL("../../main/resources/admin/assets/bulk-selection.js", import.meta.url), "utf8");
+  const page = vm.createContext({ CSS: { escape: String } });
+  vm.runInContext(source.replace(/^export /gm, ""), page);
+  vm.runInContext(`
+    selection = createBulkSelection();
+    selection.setVisible([1, 2, 3]);
+    selection.toggle(2, true);
+  `, page);
+  assert.equal(vm.runInContext("selection.count", page), 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(vm.runInContext("selection.ids()", page))), ["2"]);
+  assert.equal(vm.runInContext("selection.select('1', true, 1)", page), false, "manual selection honors the batch limit");
+  vm.runInContext("selection.selectVisible(true, 100)", page);
+  assert.deepEqual(JSON.parse(JSON.stringify(vm.runInContext("selection.ids()", page))).sort(), ["1", "2", "3"]);
+  vm.runInContext("selection.setVisible([2, 3])", page);
+  assert.deepEqual(JSON.parse(JSON.stringify(vm.runInContext("selection.ids()", page))).sort(), ["1", "2", "3"]);
+  vm.runInContext("selection.selectVisible(false)", page);
+  assert.deepEqual(JSON.parse(JSON.stringify(vm.runInContext("selection.ids()", page))), ["1"], "deselecting visible rows preserves hidden selections");
+  vm.runInContext("selection.setVisible([3])", page);
+  assert.deepEqual(JSON.parse(JSON.stringify(vm.runInContext("selection.ids()", page))), ["1"], "selection remains available when filters change");
+  vm.runInContext("selection.reconcileAvailable([2, 3, 4])", page);
+  assert.deepEqual(JSON.parse(JSON.stringify(vm.runInContext("selection.ids()", page))), [], "removed records are pruned after list refresh");
+  vm.runInContext("selection.activate(); selection.selectVisible(true, 100); selection.deactivate()", page);
+  assert.equal(vm.runInContext("selection.active", page), false, "exiting mode clears and hides selection mode");
+  assert.equal(vm.runInContext("selection.count", page), 0);
+  vm.runInContext(`selection.setVisible(Array.from({ length: 120 }, (_, index) => index)); selection.selectVisible(true, 100)`, page);
+  assert.equal(vm.runInContext("selection.count", page), 100, "select all honors the batch request limit");
+});
+
+test("Bulk toolbar starts hidden and reports current visible selection", async () => {
+  const source = await readFile(new URL("../../main/resources/admin/assets/bulk-selection.js", import.meta.url), "utf8");
+  const page = vm.createContext({ CSS: { escape: String } });
+  vm.runInContext(source.replace(/^export /gm, ""), page);
+  vm.runInContext(`selection = createBulkSelection(); selection.setVisible([1, 2])`, page);
+  const markup = vm.runInContext('selectionToolbarHtml("items", selection, {}, value => value, value => value)', page);
+  assert.match(markup, /data-bulk-toolbar="items" hidden/);
+  assert.match(markup, /data-action="bulk-select-visible"[^>]* hidden/);
+  assert.match(markup, /当前筛选 0\/2/);
+});
+
+test("Atelier styles single selects while preserving native menus and high-contrast modes", async () => {
+  const layout = await readFile(new URL("../../main/resources/admin/assets/atelier-layout.css", import.meta.url), "utf8");
+  const operations = await readFile(new URL("../../main/resources/admin/assets/atelier-operations.css", import.meta.url), "utf8");
+
+  assert.match(layout, /select:not\(\[multiple\]\):not\(\[size\]\)/);
+  assert.match(layout, /appearance:\s*none/);
+  assert.match(layout, /background-color:\s*var\(--panel\)/);
+  assert.match(layout, /background-image:[\s\S]*linear-gradient\(45deg/);
+  assert.match(layout, /box-shadow:\s*0 0 0 3px color-mix\(in srgb, var\(--accent\) 22%, transparent\)/);
+  assert.match(layout, /:disabled\s*\{\s*color:\s*var\(--muted\);\s*background-color:\s*var\(--panel-soft\)/);
+  assert.match(layout, /\.readonly-field select:disabled\s*\{[\s\S]*opacity:\s*1;\s*cursor:\s*default/);
+  assert.match(layout, /@media\s*\(forced-colors:\s*active\)[\s\S]*appearance:\s*auto/);
+  assert.match(operations, /\.testing-form select:not\(\[multiple\]\):not\(\[size\]\)[\s\S]*padding-right:\s*30px/);
+});
+
+test("Route selection stays on the publisher's leading edge", async () => {
+  const styles = await readFile(new URL("../../main/resources/admin/assets/atelier-content.css", import.meta.url), "utf8");
+
+  assert.match(styles, /\.at-route-end\.is-pub > \.bulk-row-check\s*\{\s*order:\s*-1/);
+  assert.doesNotMatch(styles, /\.is-bulk-mode \.at-route-end\.is-pub \.bulk-row-check/);
+  assert.match(styles, /\.is-bulk-mode \.at-group-peer \.bulk-row-check\s*\{\s*margin-inline-start:\s*auto/);
+});
+
+test("Subscription editor exposes and binds the single-route state control", async () => {
+  const state = { value: "DISABLED" };
+  const attributes = new Map();
+  const buttons = ["ACTIVE", "DISABLED"].map(value => ({
+    dataset: { subscriptionState: value },
+    classList: { toggle(_name, enabled) { this.active = enabled; } },
+    setAttribute(name, value) { attributes.set(`${this.dataset.subscriptionState}:${name}`, value); },
+  }));
+  const glide = {};
+  const bar = {
+    querySelectorAll: () => buttons,
+    querySelector(selector) {
+      if (selector === ":scope > .at-dlg-glide") return glide;
+      if (selector === ":scope > .at-dlg-pill.active") return buttons.find(button => button.classList.active) || null;
+      return null;
+    },
+  };
+  const nodes = { editSubscriptionState: state, editSubscriptionStatePills: bar };
+  const page = await loadAdminScript("pages/subscriptions.js", {
+    document: {
+      getElementById: id => nodes[id] || null,
+      querySelectorAll: selector => selector === 'input[name="editPolicy-event"]:checked'
+        ? [{ value: "DYNAMIC", disabled: false }]
+        : [],
+    },
+  });
+  vm.runInContext("synced = 0; ctx = { ui: { syncGlidePill() { synced += 1; } } };", page);
+
+  const draft = vm.runInContext("captureSubscriptionEditDraft()", page);
+  assert.deepEqual(JSON.parse(JSON.stringify(draft)), {
+    policy: { enabledEvents: ["DYNAMIC"], mentionAllEvents: [] },
+    state: "DISABLED",
+  });
+  const markup = vm.runInContext('subscriptionStateEditorHtml("DISABLED")', page);
+  assert.match(markup, /<option value="ACTIVE">启用订阅<\/option>\s*<option value="DISABLED" selected>停用订阅<\/option>/);
+  assert.match(markup, /data-subscription-state="ACTIVE"/);
+  assert.match(markup, /class="[^"]*active" data-subscription-state="DISABLED"/);
+  const source = await readFile(new URL("../../main/resources/admin/pages/subscriptions.js", import.meta.url), "utf8");
+  assert.match(source, /const editDraft = captureSubscriptionEditDraft\(\)[\s\S]*await openSubscriptionDetail\(subscriptionId, editDraft\)/);
+  vm.runInContext("bindSubscriptionStatePills()", page);
+  buttons[0].onclick();
+
+  assert.equal(state.value, "ACTIVE");
+  assert.equal(attributes.get("ACTIVE:aria-pressed"), "true");
+  assert.equal(attributes.get("DISABLED:aria-pressed"), "false");
+  assert.equal(vm.runInContext("synced", page), 1);
 });
 
 test("An obsolete target error cannot replace a newer type or re-enable its loading button", async () => {

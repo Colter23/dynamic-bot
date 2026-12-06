@@ -21,6 +21,7 @@ import top.colter.dynamic.core.event.SubscriptionChangedEvent
 import top.colter.dynamic.core.event.SubscriptionChangeType
 import top.colter.dynamic.table.PublisherTable
 import top.colter.dynamic.table.SubscriberTable
+import top.colter.dynamic.table.DynamicFilterRuleTable
 import top.colter.dynamic.table.SubscriptionTable
 import top.colter.dynamic.core.tools.nowInstant
 
@@ -37,6 +38,35 @@ public object SubscriptionRepository {
                 .where { SubscriptionTable.id eq id }
                 .firstOrNull()
                 ?.toSubscription()
+        }
+    }
+
+    public fun findByIds(subscriptionIds: Collection<Int>): List<Subscription> {
+        val ids = subscriptionIds.distinct()
+        if (ids.isEmpty()) return emptyList()
+        return transaction {
+            SubscriptionTable.selectAll().where { SubscriptionTable.id inList ids }
+                .map { it.toSubscription() }
+        }
+    }
+
+    public fun findByPublisherIds(publisherIds: Collection<Int>): List<Subscription> {
+        val ids = publisherIds.distinct()
+        if (ids.isEmpty()) return emptyList()
+        val entityIds = ids.map { EntityID(it, PublisherTable) }
+        return transaction {
+            SubscriptionTable.selectAll().where { SubscriptionTable.publisherId inList entityIds }
+                .map { it.toSubscription() }
+        }
+    }
+
+    public fun findBySubscriberIds(subscriberIds: Collection<Int>): List<Subscription> {
+        val ids = subscriberIds.distinct()
+        if (ids.isEmpty()) return emptyList()
+        val entityIds = ids.map { EntityID(it, SubscriberTable) }
+        return transaction {
+            SubscriptionTable.selectAll().where { SubscriptionTable.subscriberId inList entityIds }
+                .map { it.toSubscription() }
         }
     }
 
@@ -140,14 +170,59 @@ public object SubscriptionRepository {
     }
 
     public fun updatePolicy(subscriptionId: Int, policy: SubscriptionPolicy): Subscription {
+        return update(subscriptionId, policy, null)
+    }
+
+    public fun update(subscriptionId: Int, policy: SubscriptionPolicy, state: EntityState?): Subscription {
         require(findById(subscriptionId) != null) { "订阅不存在：subscriptionId=$subscriptionId" }
         transaction {
             SubscriptionTable.update({ SubscriptionTable.id eq subscriptionId }) {
                 it[SubscriptionTable.policy] = policy
+                state?.let { value -> it[SubscriptionTable.state] = value }
                 it[updatedAt] = nowInstant()
             }
         }
         return findById(subscriptionId) ?: error("subscription disappeared after update: $subscriptionId")
+    }
+
+    public fun updateStatesAndRead(subscriptionIds: Collection<Int>, state: EntityState): Pair<List<Subscription>, List<Subscription>> {
+        val ids = subscriptionIds.distinct()
+        if (ids.isEmpty()) return emptyList<Subscription>() to emptyList()
+        return transaction {
+            val existing = SubscriptionTable.selectAll()
+                .where { SubscriptionTable.id inList ids }
+                .map { it.toSubscription() }
+            val missing = ids.toSet() - existing.map { it.id }.toSet()
+            require(missing.isEmpty()) { "订阅不存在：${missing.sorted().joinToString(", ")}" }
+            val changedIds = existing.filter { it.state != state }.map { it.id }
+            if (changedIds.isNotEmpty()) {
+                SubscriptionTable.update({ SubscriptionTable.id inList changedIds }) {
+                    it[SubscriptionTable.state] = state
+                    it[updatedAt] = nowInstant()
+                }
+            }
+            val updated = SubscriptionTable.selectAll()
+                .where { SubscriptionTable.id inList ids }
+                .map { it.toSubscription() }
+            changedIds.map { changedId -> updated.first { it.id == changedId } } to updated
+        }
+    }
+
+    public fun deleteByIds(subscriptionIds: Collection<Int>): List<Subscription> {
+        val ids = subscriptionIds.distinct()
+        if (ids.isEmpty()) return emptyList()
+        return transaction {
+            val existing = SubscriptionTable.selectAll()
+                .where { SubscriptionTable.id inList ids }
+                .map { it.toSubscription() }
+            val missing = ids.toSet() - existing.map { it.id }.toSet()
+            require(missing.isEmpty()) { "订阅不存在：${missing.sorted().joinToString(", ")}" }
+            DynamicFilterRuleTable.deleteWhere {
+                DynamicFilterRuleTable.subscriptionId inList ids.map { EntityID(it, SubscriptionTable) }
+            }
+            SubscriptionTable.deleteWhere { SubscriptionTable.id inList ids }
+            existing
+        }
     }
 
     public fun unsubscribe(subscriberId: Int, publisherId: Int): SubscriptionMutationResult {

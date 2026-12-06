@@ -120,6 +120,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import top.colter.dynamic.core.tools.nowInstant
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.encodeToJsonElement
 import top.colter.dynamic.plugin.PluginCapability
@@ -1123,14 +1124,19 @@ public class AdminService(
         return (PublisherRepository.findById(id) ?: updated).toDto(drawTheme = drawTheme)
     }
 
-    public fun deletePublisher(id: Int): ActionResultResponse {
+    public fun deletePublisher(id: Int): ActionResultResponse = deletePublisher(id, null)
+
+    private fun deletePublisher(
+        id: Int,
+        deferredEvents: MutableMap<Int, SubscriptionChangedEvent>?,
+    ): ActionResultResponse {
         val publisher = PublisherRepository.findById(id) ?: throw NoSuchElementException("未找到发布者：$id")
-        val removedSubscriptions = SubscriptionRepository.findAll()
-            .filter { it.publisherId == publisher.id }
+        val removedSubscriptions = SubscriptionRepository.findByPublisherIds(listOf(publisher.id))
             .count { subscription ->
-                applySubscriptionMutation(
-                    SubscriptionRepository.unsubscribe(subscription.subscriberId, subscription.publisherId),
-                )
+                val mutation = SubscriptionRepository.unsubscribe(subscription.subscriberId, subscription.publisherId)
+                if (deferredEvents == null) applySubscriptionMutation(mutation)
+                else mutation.event?.let { deferredEvents.putIfAbsent(subscription.publisherId, it) }
+                mutation.changed
             }
         SourceCursorRepository.deleteByPublisherId(publisher.id)
         PublisherLiveStatusRepository.deleteByPublisherId(publisher.id)
@@ -1149,6 +1155,132 @@ public class AdminService(
             } else {
                 "发布者未变化"
             },
+        )
+    }
+
+    public suspend fun batchPublishers(request: BatchAdminActionRequest): BatchActionResponse {
+        val ids = validatedBatchIds(request.ids, "发布者")
+        val action = request.action.trim().uppercase()
+        val targetState = if (action == "SET_STATE") {
+            request.state?.let { parseEnum<EntityState>(it, "state") }
+                ?: throw IllegalArgumentException("批量设置发布者状态时必须指定 state")
+        } else null
+        require(action in setOf("SET_STATE", "DELETE")) { "不支持的发布者批量操作：${request.action}" }
+        if (action == "SET_STATE") {
+            val changed = PublisherRepository.updateStates(ids, targetState!!)
+            broadcastPublisherStateChanges(changed.map { it.id })
+            return BatchActionResponse(
+                requested = ids.size,
+                succeeded = ids.size,
+                message = "已${if (targetState == EntityState.ACTIVE) "启用" else "停用"} ${ids.size} 个发布者",
+            )
+        }
+        val deferredEvents = linkedMapOf<Int, SubscriptionChangedEvent>()
+        val result = runBatchAction(ids) { id -> deletePublisher(id, deferredEvents) }
+        deferredEvents.values.forEach { eventBus.broadcast(it) }
+        return result
+    }
+
+    public suspend fun batchSubscribers(request: BatchAdminActionRequest): BatchActionResponse {
+        val ids = validatedBatchIds(request.ids, "消息目标")
+        val action = request.action.trim().uppercase()
+        val targetState = if (action == "SET_STATE") {
+            request.state?.let(::parseSubscriberState)
+                ?: throw IllegalArgumentException("批量设置消息目标状态时必须指定 state")
+        } else null
+        val mode = if (action == "SET_LINK_PARSE") {
+            val requested = request.linkParseTriggerMode?.trim()?.uppercase()
+                ?: throw IllegalArgumentException("批量设置链接解析时必须指定模式")
+            require(requested in setOf("INHERIT", "DISABLED", "MENTION_ONLY", "ALWAYS")) {
+                "无效的链接解析模式：$requested"
+            }
+            requested
+        } else null
+        require(action in setOf("SET_STATE", "SET_LINK_PARSE", "DELETE")) { "不支持的消息目标批量操作：${request.action}" }
+        if (action == "DELETE") {
+            val deferredEvents = linkedMapOf<Int, SubscriptionChangedEvent>()
+            val result = runBatchAction(ids) { id -> deleteSubscriber(id, deferredEvents) }
+            deferredEvents.values.forEach { eventBus.broadcast(it) }
+            return result
+        }
+        if (action == "SET_STATE") {
+            val changed = SubscriberRepository.updateStates(ids, targetState!!)
+            val changedIds = changed.map { it.id }.toSet()
+            val changedSubscriptions = SubscriptionRepository.findBySubscriberIds(changedIds)
+            broadcastSubscriptionSnapshots(changedSubscriptions)
+            return BatchActionResponse(
+                requested = ids.size,
+                succeeded = ids.size,
+                message = "已更新 ${ids.size} 个消息目标的投递状态",
+            )
+        }
+        return runBatchAction(ids) { id ->
+            updateSubscriber(
+                id,
+                UpdateSubscriberRequest(
+                    linkParseTriggerMode = mode,
+                    clearLinkParseTrigger = mode == "INHERIT",
+                ),
+            )
+        }
+    }
+
+    private fun broadcastPublisherStateChanges(publisherIds: List<Int>) {
+        if (publisherIds.isEmpty()) return
+        val changedIds = publisherIds.toSet()
+        val publishers = PublisherRepository.findByIds(changedIds).associateBy { it.id }
+        val subscriptions = SubscriptionRepository.findByPublisherIds(changedIds)
+            .groupBy { it.publisherId }
+        val subscribers = SubscriberRepository.findByIds(subscriptions.values.flatten().map { it.subscriberId }.distinct())
+            .associateBy { it.id }
+        publisherIds.distinct().forEach { publisherId ->
+            val publisher = publishers[publisherId] ?: return@forEach
+            val subscription = subscriptions[publisherId]?.firstOrNull() ?: return@forEach
+            val subscriber = subscribers[subscription.subscriberId] ?: return@forEach
+            broadcastSubscriptionUpdated(subscription, publisher, subscriber)
+        }
+    }
+
+    private fun broadcastSubscriptionSnapshots(changedSubscriptions: List<Subscription>) {
+        val changedByPublisher = changedSubscriptions.distinctBy { it.publisherId }
+        if (changedByPublisher.isEmpty()) return
+        val publisherIds = changedByPublisher.map { it.publisherId }.distinct()
+        val publishers = PublisherRepository.findByIds(publisherIds)
+            .associateBy { it.id }
+        val subscribers = SubscriberRepository.findByIds(changedByPublisher.map { it.subscriberId }.distinct())
+            .associateBy { it.id }
+        changedByPublisher.forEach { subscription ->
+            val publisher = publishers[subscription.publisherId] ?: return@forEach
+            val subscriber = subscribers[subscription.subscriberId] ?: return@forEach
+            broadcastSubscriptionUpdated(subscription, publisher, subscriber)
+        }
+    }
+
+    private fun validatedBatchIds(requested: List<Int>, label: String): List<Int> {
+        val ids = requested.distinct()
+        require(ids.isNotEmpty()) { "请至少选择一条$label" }
+        require(ids.size <= ADMIN_BATCH_ACTION_LIMIT) { "单次最多操作 $ADMIN_BATCH_ACTION_LIMIT 条$label" }
+        return ids
+    }
+
+    private suspend fun runBatchAction(ids: List<Int>, action: suspend (Int) -> Any): BatchActionResponse {
+        val failures = mutableListOf<BatchActionFailureDto>()
+        var succeeded = 0
+        for (id in ids) {
+            try {
+                action(id)
+                succeeded += 1
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                failures += BatchActionFailureDto(id, error.message ?: "操作失败")
+            }
+        }
+        return BatchActionResponse(
+            requested = ids.size,
+            succeeded = succeeded,
+            failures = failures,
+            message = "已完成 $succeeded/${ids.size} 项${if (failures.isNotEmpty()) "，${failures.size} 项失败" else ""}",
         )
     }
 
@@ -1326,14 +1458,19 @@ public class AdminService(
         )
     }
 
-    public fun deleteSubscriber(id: Int): ActionResultResponse {
+    public fun deleteSubscriber(id: Int): ActionResultResponse = deleteSubscriber(id, null)
+
+    private fun deleteSubscriber(
+        id: Int,
+        deferredEvents: MutableMap<Int, SubscriptionChangedEvent>?,
+    ): ActionResultResponse {
         val subscriber = SubscriberRepository.findById(id) ?: throw NoSuchElementException("未找到消息目标：$id")
-        val removedSubscriptions = SubscriptionRepository.findAll()
-            .filter { it.subscriberId == subscriber.id }
+        val removedSubscriptions = SubscriptionRepository.findBySubscriberIds(listOf(subscriber.id))
             .count { subscription ->
-                applySubscriptionMutation(
-                    SubscriptionRepository.unsubscribe(subscription.subscriberId, subscription.publisherId),
-                )
+                val mutation = SubscriptionRepository.unsubscribe(subscription.subscriberId, subscription.publisherId)
+                if (deferredEvents == null) applySubscriptionMutation(mutation)
+                else mutation.event?.let { deferredEvents.putIfAbsent(subscription.publisherId, it) }
+                mutation.changed
         }
         LinkParseTargetConfigRepository.deleteByAddress(subscriber.address)
         val removed = SubscriberRepository.deleteById(subscriber.id)
@@ -1792,14 +1929,16 @@ public class AdminService(
             ?: throw NoSuchElementException("未找到消息目标：${subscription.subscriberId}")
         val publisher = PublisherRepository.findById(subscription.publisherId)
             ?: throw NoSuchElementException("未找到发布者：${subscription.publisherId}")
+        val policy = request.policy ?: subscription.policy
         requireSubscriptionPolicyAllowed(
             subscriber = subscriber,
             publisher = publisher,
-            policy = request.policy,
+            policy = policy,
             liveSupport = publisherPlatformLiveSupport(publisher.platformId.value),
             previousPolicy = subscription.policy,
         )
-        val updated = SubscriptionRepository.updatePolicy(subscription.id, request.policy)
+        val targetState = request.state?.let { parseEnum<EntityState>(it, "state") }
+        val updated = SubscriptionRepository.update(subscription.id, policy, targetState)
         broadcastSubscriptionUpdated(updated, publisher, subscriber)
         logger.info {
             "后台订阅规则已更新：subscriptionId=${updated.id}，publisherId=${updated.publisherId}，subscriberId=${updated.subscriberId}"
@@ -1829,6 +1968,78 @@ public class AdminService(
             }
         }
         return ActionResultResponse(removed, if (removed) "订阅已删除" else "订阅未变化")
+    }
+
+    public suspend fun batchSubscriptions(request: BatchSubscriptionRequest): BatchActionResponse {
+        val ids = request.subscriptionIds.distinct()
+        require(ids.isNotEmpty()) { "请至少选择一条订阅" }
+        require(ids.size <= ADMIN_BATCH_ACTION_LIMIT) { "单次最多操作 $ADMIN_BATCH_ACTION_LIMIT 条订阅" }
+        val subscriptionsById = SubscriptionRepository.findByIds(ids).associateBy { it.id }
+        val missing = ids.filterNot(subscriptionsById::containsKey)
+        require(missing.isEmpty()) { "部分订阅已不存在，请刷新列表后重试：${missing.joinToString(", ")}" }
+        return when (request.action.trim().uppercase()) {
+            "SET_STATE" -> {
+                val targetState = request.state?.let { parseEnum<EntityState>(it, "state") }
+                    ?: throw IllegalArgumentException("批量设置订阅状态时必须指定 state")
+                val (changed, _) = SubscriptionRepository.updateStatesAndRead(ids, targetState)
+                broadcastSubscriptionSnapshots(changed)
+                BatchActionResponse(
+                    requested = ids.size,
+                    succeeded = ids.size,
+                    message = "已${if (targetState == EntityState.ACTIVE) "启用" else "停用"} ${ids.size} 条订阅关系",
+                )
+            }
+
+            "DELETE" -> {
+                val warnings = mutableListOf<String>()
+                val changedByPublisher = linkedMapOf<Int, SubscriptionChangedEvent>()
+                val deletedSubscriptions = SubscriptionRepository.deleteByIds(ids)
+                val publishers = PublisherRepository.findByIds(deletedSubscriptions.map { it.publisherId }.distinct())
+                    .associateBy { it.id }
+                val subscribers = SubscriberRepository.findByIds(deletedSubscriptions.map { it.subscriberId }.distinct())
+                    .associateBy { it.id }
+                deletedSubscriptions.forEach { subscription ->
+                    val publisher = publishers[subscription.publisherId] ?: return@forEach
+                    val subscriber = subscribers[subscription.subscriberId] ?: return@forEach
+                    changedByPublisher.putIfAbsent(
+                        subscription.publisherId,
+                        SubscriptionChangedEvent(
+                            changeType = SubscriptionChangeType.UNSUBSCRIBED,
+                            subscription = subscription,
+                            publisher = publisher,
+                            subscriber = subscriber,
+                            changedAtEpochSeconds = nowInstant().epochSeconds,
+                        ),
+                    )
+                }
+                changedByPublisher.values.forEach { eventBus.broadcast(it) }
+                if (configProvider().subscription.unfollowWhenNoSubscribers) {
+                    changedByPublisher.keys.forEach { publisherId ->
+                        val publisher = PublisherRepository.findById(publisherId) ?: return@forEach
+                        if (SubscriptionRepository.countByPublisherId(publisherId) != 0L) return@forEach
+                        try {
+                            val plugin = publisherFollowResolver(publisher.platformId.value) ?: return@forEach
+                            val result = plugin.unfollowPublisher(publisher.externalId)
+                            if (result.status == FollowActionStatus.FAILED || result.status == FollowActionStatus.UNSUPPORTED) {
+                                warnings += "${publisher.name} 的订阅已删除，但自动取消关注未完成：${result.message ?: result.status.name}"
+                            }
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (error: Exception) {
+                            warnings += "${publisher.name} 的订阅已删除，但自动取消关注失败：${error.message ?: "请求失败"}"
+                        }
+                    }
+                }
+                BatchActionResponse(
+                    requested = ids.size,
+                    succeeded = deletedSubscriptions.size,
+                    warnings = warnings,
+                    message = "已删除 ${deletedSubscriptions.size}/${ids.size} 条订阅关系",
+                )
+            }
+
+            else -> throw IllegalArgumentException("不支持的批量订阅操作：${request.action}")
+        }
     }
 
     public fun filterRules(subscriptionId: Int?): List<DynamicFilterRuleDto> {
@@ -3655,6 +3866,7 @@ private const val ADMIN_PUBLISHER_SEARCH_LIMIT: Int = 10
 private const val ADMIN_PUBLISHER_SEARCH_CACHE_MAX_SIZE: Int = 128
 private const val ADMIN_PUBLISHER_CANDIDATE_CACHE_MAX_SIZE: Int = 256
 private const val ADMIN_TARGET_CANDIDATE_CACHE_MAX_SIZE: Int = 1_000
+private const val ADMIN_BATCH_ACTION_LIMIT: Int = 100
 private const val DASHBOARD_DELIVERY_HEALTH_WINDOW_SECONDS: Long = 24 * 60 * 60
 private const val PUBLISHER_LOOKUP_MODE_VERIFY: String = "VERIFY"
 private const val PUBLISHER_LOOKUP_MODE_PLACEHOLDER: String = "PLACEHOLDER"

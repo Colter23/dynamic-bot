@@ -1,4 +1,14 @@
 import { animateFilterResults } from "../assets/atelier-layout.js";
+import {
+  BULK_ACTION_LIMIT,
+  createBulkSelection,
+  registerBulkSelection,
+  selectionCheckboxHtml,
+  selectionModeButtonHtml,
+  selectionToolbarHtml,
+  syncBulkSelectionUi,
+  syncSelectionToolbar,
+} from "../assets/bulk-selection.js";
 
 const $ = id => document.getElementById(id);
 
@@ -34,6 +44,7 @@ let notify;
 let openModal;
 let closeModal;
 let confirmDanger;
+let withButtonLoading;
 let loadingRow;
 let uniqueValues;
 let filterOptions;
@@ -68,6 +79,8 @@ let subQuickGlideReady = false;
 let subViewGlideReady = false;
 let lastHighlightedSubId = null;
 let renderedSubscriptions = null;
+const subscriptionSelection = createBulkSelection();
+registerBulkSelection("subscriptions", subscriptionSelection);
 
 function isAtelierStyle() {
   return document.documentElement.getAttribute("data-ui-style") === "atelier";
@@ -177,6 +190,7 @@ function bindContext(nextCtx) {
     openModal,
     closeModal,
     confirmDanger,
+    withButtonLoading,
     loadingRow,
     uniqueValues,
     filterOptions,
@@ -231,11 +245,37 @@ export function unmount() {
   window.removeEventListener("resize", onSubViewportSync);
   window.removeEventListener("atelier-style-change", onSubViewportSync);
   subQuickGlideReady = false;
+  subscriptionSelection.deactivate();
   invalidatePageRequests("subscriptions");
 }
 
 export async function handleAction(nextCtx, { action, button, id }) {
   bindContext(nextCtx);
+  if (action === "bulk-toggle-mode") {
+    if (subscriptionSelection.active) subscriptionSelection.deactivate();
+    else subscriptionSelection.activate();
+    refreshSubscriptionTable(false);
+    return true;
+  }
+  if (action.startsWith("bulk-")) {
+    if (action === "bulk-exit-mode") {
+      subscriptionSelection.deactivate();
+      refreshSubscriptionTable(false);
+      return true;
+    }
+    if (action === "bulk-select-visible") {
+      subscriptionSelection.selectVisible(true, BULK_ACTION_LIMIT);
+      syncSubscriptionBulkToolbar();
+      return true;
+    }
+    if (action === "bulk-clear-selection") {
+      subscriptionSelection.clear();
+      syncSubscriptionBulkToolbar();
+      return true;
+    }
+    await handleSubscriptionBulkAction(action, button);
+    return true;
+  }
   if (action === "set-sub-quick-preset") {
     const next = ["all", "live", "filtered", "mention"].includes(id) ? id : "all";
     if (next !== subscriptionFilters.quickPreset) {
@@ -304,7 +344,7 @@ export async function handleAction(nextCtx, { action, button, id }) {
     const clearAll = action === "clear-filters";
     const subscriptionId = clearAll ? id : button.dataset.subscription;
     const sourcePage = pageRoot();
-    const draftPolicy = collectPolicy("editPolicy", { allowEmpty: true });
+    const editDraft = captureSubscriptionEditDraft();
     const confirmed = clearAll
       ? await confirmDanger("清空过滤规则", "确定清空这个订阅的全部过滤规则吗？", { confirmText: "清空" })
       : await confirmDanger("删除过滤规则", "确定删除这条过滤规则吗？", { confirmText: "删除" });
@@ -319,7 +359,7 @@ export async function handleAction(nextCtx, { action, button, id }) {
       }
     } finally {
       if (state.page === "subscriptions" && sourcePage === pageRoot() && !state.modalSubmit) {
-        await openSubscriptionDetail(subscriptionId, draftPolicy);
+        await openSubscriptionDetail(subscriptionId, editDraft);
       }
     }
     return true;
@@ -343,9 +383,11 @@ async function loadSubscriptions(force) {
   const request = beginPageRequest("subscriptions");
   const rows = await ensureSubscriptions(force);
   if (!isCurrentPageRequest(request)) return;
+  subscriptionSelection.reconcileAvailable(rows.map(row => row.id));
   readSubscriptionFilters();
   normalizeSubscriptionFilters(rows);
   const filteredRows = filterSubscriptions(rows);
+  subscriptionSelection.setVisible(filteredRows.map(row => row.id));
   const uniquePubs = new Set(rows.map(r => r.publisher && publisherKey(r.publisher)).filter(Boolean)).size;
   const uniqueTargets = new Set(rows.map(r => r.subscriber && targetKey(r.subscriber)).filter(Boolean)).size;
   const activeCount = rows.filter(isSubscriptionActive).length;
@@ -420,11 +462,15 @@ async function loadSubscriptions(force) {
           </div>
         </div>
         ${subscriptionFilterBar(rows, filteredRows)}
+        ${subscriptionBulkToolbarHtml()}
         <div id="subscriptionTable">${subscriptionTableHtml(filteredRows, subscriptionDisplayMode())}</div>
       </section>
     </section>`;
-  renderedSubscriptions = { rows: filteredRows, mode: subscriptionDisplayMode(), source: rows };
+  subscriptionSelection.setVisible(filteredRows.map(row => row.id));
+  renderedSubscriptions = { rows: filteredRows, mode: subscriptionDisplayMode(), source: rows, bulkMode: subscriptionSelection.active };
   bindSubscriptionFilters();
+  bindSubscriptionBulkSelection();
+  syncSubscriptionBulkToolbar();
   if (ctx.ui.enhanceAdaptiveFilters) ctx.ui.enhanceAdaptiveFilters(pageRoot());
   requestAnimationFrame(() => {
     syncSubQuickGlide(true);
@@ -453,6 +499,44 @@ function subscriptionStatusTag(stateValue) {
     <i class="at-sub-status-dot" aria-hidden="true"></i>
     <span>${active ? "生效中" : "已停用"}</span>
   </span>`;
+}
+
+function subscriptionStateEditorHtml(stateValue) {
+  const active = String(stateValue || "ACTIVE").toUpperCase() === "ACTIVE";
+  return `<select id="editSubscriptionState" class="at-dlg-native-sync" aria-label="订阅状态">
+    <option value="ACTIVE"${active ? " selected" : ""}>启用订阅</option>
+    <option value="DISABLED"${active ? "" : " selected"}>停用订阅</option>
+  </select>
+  <div class="at-dlg-pills" id="editSubscriptionStatePills" role="group" aria-label="订阅状态">
+    <span class="at-dlg-glide" aria-hidden="true"></span>
+    <button type="button" class="at-dlg-pill tone-ok${active ? " active" : ""}" data-subscription-state="ACTIVE" aria-pressed="${active}">启用订阅</button>
+    <button type="button" class="at-dlg-pill tone-warn${active ? "" : " active"}" data-subscription-state="DISABLED" aria-pressed="${!active}">停用订阅</button>
+  </div>`;
+}
+
+function bindSubscriptionStatePills() {
+  const select = $("editSubscriptionState");
+  const stateBar = $("editSubscriptionStatePills");
+  if (!select || !stateBar) return;
+  const description = $("editSubscriptionStateDescription");
+  const sync = value => {
+    select.value = value;
+    stateBar.querySelectorAll("[data-subscription-state]").forEach(button => {
+      const active = button.dataset.subscriptionState === value;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-pressed", String(active));
+    });
+    if (description) {
+      description.textContent = value === "ACTIVE"
+        ? "按下方事件与过滤规则推送"
+        : "保留配置，暂不推送消息";
+    }
+    syncDialogGlide(stateBar, false);
+  };
+  select.onchange = () => sync(select.value);
+  stateBar.querySelectorAll("[data-subscription-state]").forEach(button => {
+    button.onclick = () => sync(button.dataset.subscriptionState);
+  });
 }
 
 function fmtCompactTime(epochSec) {
@@ -490,9 +574,10 @@ function subscriptionRouteListHtml(rows) {
     const tgt = s.subscriber || {};
     const mentions = mentionEvents(s.policy);
     const active = isSubscriptionActive(s);
-    return `<article class="at-route-card${active ? "" : " is-paused"}" data-sub-route-id="${s.id}" style="--stagger:${Math.min(idx, 10)}">
+  return `<article class="at-route-card${active ? "" : " is-paused"}" data-sub-route-id="${s.id}" style="--stagger:${Math.min(idx, 10)}">
       <div class="at-route-bridge">
         <div class="at-route-end is-pub">
+          ${subscriptionCheckbox(s)}
           ${mediaImage(pub.avatarUri, "avatar at-route-avatar", pub.platformId, "AVATAR")}
           <div class="at-route-end-copy">
             <strong title="${attr(pub.name || pub.externalId)}">${esc(pub.name || pub.externalId || "-")}</strong>
@@ -518,8 +603,7 @@ function subscriptionRouteListHtml(rows) {
       </div>
 
       <div class="at-route-actions">
-        ${subscriptionStatusTag(s.state)}
-        <span class="at-route-time mono" title="更新时间 ${attr(fmtTime(s.updatedAtEpochSeconds))}">${esc(fmtCompactTime(s.updatedAtEpochSeconds))}</span>
+        ${subscriptionStatusTag(s.state)}<span class="at-route-time mono" title="更新时间 ${attr(fmtTime(s.updatedAtEpochSeconds))}">${esc(fmtCompactTime(s.updatedAtEpochSeconds))}</span>
         <button type="button" class="at-ghost-act" data-action="subscription-detail" data-id="${s.id}">编辑</button>
         <button type="button" class="at-ghost-act is-danger" data-action="delete-subscription" data-id="${s.id}">删除</button>
       </div>
@@ -574,6 +658,7 @@ function subscriptionGroupedHtml(rows, groupBy) {
           const active = isSubscriptionActive(s);
           return `<div class="at-group-item${active ? "" : " is-paused"}" data-sub-route-id="${s.id}">
             <div class="at-group-peer">
+              ${subscriptionCheckbox(s)}
               ${mediaImage(peer.avatarUri, "avatar at-group-peer-avatar", peer.platformId, "AVATAR")}
               <div class="at-group-peer-copy">
                 <div class="at-group-peer-title">
@@ -631,7 +716,7 @@ function subscriptionTableHtml(rows, mode) {
     return subscriptionRouteListHtml(rows);
   }
   return renderTable(rows, [
-    { title: "发布者", render: s => subscriptionPublisherCell(s.publisher) },
+    { title: "发布者", render: s => `<div class="bulk-identity-cell">${subscriptionSelection.active ? subscriptionCheckbox(s) : ""}${subscriptionPublisherCell(s.publisher)}</div>` },
     { title: "消息目标", render: s => subscriptionTargetCell(s.subscriber) },
     { title: "接收事件", render: s => styledEventTags(s.policy) },
     { title: "@全体", render: s => styledMentionTags(s.policy) },
@@ -640,6 +725,111 @@ function subscriptionTableHtml(rows, mode) {
     { title: "更新时间", render: s => `<span class="sub-line">${fmtTime(s.updatedAtEpochSeconds)}</span>` },
     { title: "操作", render: s => `<div class="row-actions"><button class="secondary compact" data-action="subscription-detail" data-id="${s.id}">编辑</button><button class="danger compact" data-action="delete-subscription" data-id="${s.id}">删除</button></div>` },
   ]);
+}
+
+function subscriptionCheckbox(subscription) {
+  const publisher = subscription.publisher || {};
+  const target = subscription.subscriber || {};
+  const name = `${publisher.name || publisher.externalId || "发布者"} -> ${target.name || target.externalId || "消息目标"}`;
+  const checkbox = selectionCheckboxHtml("subscriptions", subscription.id, subscriptionSelection.has(subscription.id), name, esc, attr);
+  return checkbox;
+}
+
+function subscriptionBulkToolbarHtml() {
+  return selectionToolbarHtml("subscriptions", subscriptionSelection, {
+    states: [["ACTIVE", "启用订阅"], ["DISABLED", "停用订阅"]],
+    clearLabel: "清空",
+  }, esc, attr);
+}
+
+function bindSubscriptionBulkSelection() {
+  const table = $("subscriptionTable");
+  table?.querySelectorAll('[data-bulk-select="subscriptions"]').forEach(input => {
+    input.onchange = () => {
+      const added = subscriptionSelection.select(input.dataset.id, input.checked, BULK_ACTION_LIMIT);
+      if (input.checked && !added) {
+        input.checked = false;
+        notify(`单次最多选择 ${BULK_ACTION_LIMIT} 条订阅`, true);
+        return;
+      }
+      syncSubscriptionBulkToolbar();
+    };
+  });
+  table?.querySelectorAll('[data-sub-route-id]').forEach(row => {
+    row.onclick = event => {
+      if (!subscriptionSelection.active || event.target.closest('button, a, input, label, select, textarea, [data-action]')) return;
+      const checkbox = row.querySelector('[data-bulk-select="subscriptions"]');
+      if (!checkbox) return;
+      const nextSelected = !subscriptionSelection.has(checkbox.dataset.id);
+      const added = subscriptionSelection.select(checkbox.dataset.id, nextSelected, BULK_ACTION_LIMIT);
+      if (nextSelected && !added) {
+        notify(`单次最多选择 ${BULK_ACTION_LIMIT} 条订阅`, true);
+        return;
+      }
+      checkbox.checked = nextSelected;
+      syncSubscriptionBulkToolbar();
+    };
+  });
+}
+
+function syncSubscriptionBulkToolbar() {
+  const selection = subscriptionSelection;
+  const root = pageRoot();
+  syncBulkSelectionUi(root, "subscriptions", selection, '[data-sub-route-id], tbody tr');
+  pageRoot().querySelectorAll('[data-bulk-select="subscriptions"]').forEach(input => {
+    input.checked = subscriptionSelection.has(input.dataset.id);
+  });
+  syncSelectionToolbar(root, "subscriptions", selection);
+}
+
+async function handleSubscriptionBulkAction(action) {
+  const ids = subscriptionSelection.ids().map(Number);
+  if (action === "bulk-clear-selection") {
+    subscriptionSelection.clear();
+    $("subscriptionTable")?.querySelectorAll('[data-bulk-select="subscriptions"]').forEach(input => { input.checked = false; });
+    syncSubscriptionBulkToolbar();
+    return;
+  }
+  if (!ids.length) return;
+  if (ids.length > BULK_ACTION_LIMIT) {
+    notify(`单次最多操作 ${BULK_ACTION_LIMIT} 条订阅，请清空选择后分批执行`, true);
+    return;
+  }
+  let payload;
+  const failedRows = (state.cache.subscriptions || []).filter(row => subscriptionSelection.has(row.id));
+  if (action === "bulk-apply-state") {
+    const stateValue = pageRoot().querySelector('[data-bulk-state="subscriptions"]')?.value;
+    if (!stateValue) {
+      notify("请先选择要应用的订阅状态", true);
+      return;
+    }
+    payload = { subscriptionIds: ids, action: "SET_STATE", state: stateValue };
+  } else if (action === "bulk-delete") {
+    if (!(await confirmDanger("批量删除订阅", `确定删除所选 ${ids.length} 条订阅及其动态过滤规则吗？`, { confirmText: `删除 ${ids.length} 项` }))) return;
+    payload = { subscriptionIds: ids, action: "DELETE" };
+  } else {
+    return;
+  }
+  const button = pageRoot().querySelector(`[data-action="${action}"]`);
+  await withButtonLoading(button, "处理中...", async () => {
+    const result = await api("/subscriptions/batch", { method: "POST", body: JSON.stringify(payload) });
+    const failedIds = new Set((result.failures || []).map(item => Number(item.id)));
+    subscriptionSelection.clear();
+    subscriptionSelection.replaceSelection([...failedIds]);
+    invalidate("subscriptions", "dashboard", "publishers", "subscribers");
+    await loadSubscriptions(true);
+    if (result.failures?.length) {
+      const details = result.failures.slice(0, 3).map(item => {
+        const row = failedRows.find(candidate => Number(candidate.id) === Number(item.id));
+        const name = `${row?.publisher?.name || row?.publisher?.externalId || "发布者"} -> ${row?.subscriber?.name || row?.subscriber?.externalId || "消息目标"}`;
+        return `${name}：${item.message}`;
+      });
+      notify(`${result.message}。失败项已保留选择，可调整后重试：${details.join("；")}`, true);
+    } else {
+      const message = [result.message, ...(result.warnings || [])].filter(Boolean).join("；");
+      notify(message, !!result.warnings?.length);
+    }
+  });
 }
 
 function subscriptionFilterSummaryCell(subscription) {
@@ -709,6 +899,7 @@ function subscriptionFilterBar(rows, filteredRows) {
   const publisherKinds = uniqueValues(rows, row => row.publisher && row.publisher.kind);
   const subscriberPlatforms = uniqueValues(rows, row => row.subscriber && row.subscriber.platformId);
   const subscriberKinds = uniqueValues(rows, row => row.subscriber && row.subscriber.targetKind);
+  subscriptionSelection.setVisible(filteredRows.map(row => row.id));
 
   return `<div class="entity-filter-bar at-section-topbar is-subscription subscription-entity-filter">
     <div class="at-sec-bar-brand">
@@ -733,14 +924,15 @@ function subscriptionFilterBar(rows, filteredRows) {
       </div>
     </div>
     <div class="entity-filter-tools">
+      ${selectionModeButtonHtml("subscriptions", subscriptionSelection, attr)}
       <span class="entity-filter-summary" data-subscription-filter-summary>${filteredRows.length} / ${rows.length}</span>
       <button type="button" class="entity-filter-clear" data-subscription-filter-reset${active ? "" : " disabled"}>清除</button>
       <span class="at-sec-tools-sep" aria-hidden="true"></span>
       <div class="at-view-seg at-sec-layout-seg" id="subViewSeg" role="group" aria-label="订阅视图">
         <span class="at-view-glide" aria-hidden="true"></span>
-        <button type="button" class="at-view-btn${viewMode === "routes" ? " active" : ""}" data-sub-view="routes" data-action="set-sub-view-mode" data-id="routes" aria-pressed="${viewMode === "routes"}">路由</button>
-        <button type="button" class="at-view-btn${viewMode === "by-publisher" ? " active" : ""}" data-sub-view="by-publisher" data-action="set-sub-view-mode" data-id="by-publisher" aria-pressed="${viewMode === "by-publisher"}">按发布者</button>
-        <button type="button" class="at-view-btn${viewMode === "by-target" ? " active" : ""}" data-sub-view="by-target" data-action="set-sub-view-mode" data-id="by-target" aria-pressed="${viewMode === "by-target"}">按目标</button>
+      <button type="button" class="at-view-btn${viewMode === "routes" ? " active" : ""}" data-sub-view="routes" data-action="set-sub-view-mode" data-id="routes" aria-pressed="${viewMode === "routes"}">路由</button>
+      <button type="button" class="at-view-btn${viewMode === "by-publisher" ? " active" : ""}" data-sub-view="by-publisher" data-action="set-sub-view-mode" data-id="by-publisher" aria-pressed="${viewMode === "by-publisher"}">按发布者</button>
+      <button type="button" class="at-view-btn${viewMode === "by-target" ? " active" : ""}" data-sub-view="by-target" data-action="set-sub-view-mode" data-id="by-target" aria-pressed="${viewMode === "by-target"}">按目标</button>
       </div>
       <span class="at-sec-tools-sep" aria-hidden="true"></span>
       <div class="at-sec-action-group">
@@ -804,6 +996,7 @@ function refreshSubscriptionTable(animate = true) {
   const rows = state.cache.subscriptions || [];
   const filteredRows = filterSubscriptions(rows);
   const mode = subscriptionDisplayMode();
+  subscriptionSelection.setVisible(filteredRows.map(row => row.id));
   if (renderedSubscriptions?.source !== rows) {
     const count = String(rows.filter(row => row.filterRules?.length).length);
     document.querySelectorAll('[data-sub-quick="filtered"] small').forEach(node => {
@@ -811,14 +1004,17 @@ function refreshSubscriptionTable(animate = true) {
     });
   }
   const unchanged = renderedSubscriptions?.mode === mode &&
+    renderedSubscriptions.bulkMode === subscriptionSelection.active &&
     renderedSubscriptions.rows.length === filteredRows.length &&
     filteredRows.every((row, index) => row === renderedSubscriptions.rows[index]);
   if (!unchanged) {
     table.innerHTML = subscriptionTableHtml(filteredRows, mode);
     if (animate) animateFilterResults(table);
     hydrateMediaImages(table).catch(handleError);
+    bindSubscriptionBulkSelection();
   }
-  renderedSubscriptions = { rows: filteredRows, mode, source: rows };
+  syncSubscriptionBulkToolbar();
+  renderedSubscriptions = { rows: filteredRows, mode, source: rows, bulkMode: subscriptionSelection.active };
   const summary = pageRoot().querySelector("[data-subscription-filter-summary]");
   const summaryText = `${filteredRows.length} / ${rows.length}`;
   if (summary && summary.textContent !== summaryText) summary.textContent = summaryText;
@@ -3015,7 +3211,14 @@ function collectPolicy(prefix, { allowEmpty = false } = {}) {
   return { enabledEvents, mentionAllEvents };
 }
 
-async function openSubscriptionDetail(id, draftPolicy = null) {
+function captureSubscriptionEditDraft() {
+  return {
+    policy: collectPolicy("editPolicy", { allowEmpty: true }),
+    state: $("editSubscriptionState")?.value || null,
+  };
+}
+
+async function openSubscriptionDetail(id, draft = null) {
   const detailSeq = ++subscriptionDetailSeq;
   const previousSubmit = state.modalSubmit;
   const subscriptions = await ensureSubscriptions(false);
@@ -3028,6 +3231,7 @@ async function openSubscriptionDetail(id, draftPolicy = null) {
   const targetKind = tgt.targetKind || "OTHER";
   const supportsLive = publisherPlatformSupportsLive(pub.platformId);
   const rules = subscription.filterRules || [];
+  const editState = draft?.state || subscription.state;
 
   openModal("编辑订阅", `
     <div class="at-sheet-flow">
@@ -3056,9 +3260,11 @@ async function openSubscriptionDetail(id, draftPolicy = null) {
       <div class="at-sub-state-bar">
         <div class="at-sub-state-copy">
           <strong>订阅状态</strong>
-          <span>${isSubscriptionActive(subscription) ? "按下方事件与过滤规则推送" : "保留配置，暂不推送消息"}</span>
+          <span id="editSubscriptionStateDescription">${isSubscriptionActive({ state: editState }) ? "按下方事件与过滤规则推送" : "保留配置，暂不推送消息"}</span>
         </div>
-        ${subscriptionStatusTag(subscription.state)}
+        <div class="at-sub-state-controls">
+          ${subscriptionStateEditorHtml(editState)}
+        </div>
       </div>
 
       <section class="at-sheet-section">
@@ -3070,7 +3276,7 @@ async function openSubscriptionDetail(id, draftPolicy = null) {
             <button type="button" class="at-quick-chip" data-edit-preset="all-mention">全量+@全体</button>
           </div>
         </div>
-        ${policyForm("editPolicy", draftPolicy || subscription.policy, targetKind, supportsLive)}
+        ${policyForm("editPolicy", draft?.policy || subscription.policy, targetKind, supportsLive)}
       </section>
 
       <section class="at-sheet-section">
@@ -3088,19 +3294,24 @@ async function openSubscriptionDetail(id, draftPolicy = null) {
   `, async () => {
     await api(`/subscriptions/${subscription.id}`, {
       method: "PATCH",
-      body: JSON.stringify({ policy: collectPolicy("editPolicy") }),
+      body: JSON.stringify({
+        policy: collectPolicy("editPolicy"),
+        state: $("editSubscriptionState").value,
+      }),
     });
     lastHighlightedSubId = Number(subscription.id);
     closeModal();
     invalidate("dashboard", "subscriptions");
     await loadSubscriptions(true);
-    notify("订阅规则已保存", false);
+    notify("订阅已保存", false);
   }, {
     size: "drawer-wide",
     drawer: true,
-    confirmText: "保存订阅规则",
+    confirmText: "保存订阅",
   });
 
+  bindSubscriptionStatePills();
+  requestAnimationFrame(() => syncDialogGlide($("editSubscriptionStatePills"), true));
   const updater = wirePolicyForm("editPolicy", () => targetKind, () => supportsLive);
   document.querySelectorAll("[data-edit-preset]").forEach(btn => {
     btn.onclick = () => {

@@ -492,6 +492,10 @@ public fun Application.adminModule(context: AdminServerContext) {
                 val id = call.pathInt("id")
                 call.respondApi { context.service.updatePublisher(id, call.receive()) }
             }
+            post("/publishers/batch") {
+                if (!call.ensureAuthorized(context)) return@post
+                call.respondApi { context.service.batchPublishers(call.receive()) }
+            }
             post("/publishers/{id}/refresh-profile") {
                 if (!call.ensureAuthorized(context)) return@post
                 val id = call.pathInt("id")
@@ -528,6 +532,10 @@ public fun Application.adminModule(context: AdminServerContext) {
                 val id = call.pathInt("id")
                 call.respondApi { context.service.updateSubscriber(id, call.receive()) }
             }
+            post("/subscribers/batch") {
+                if (!call.ensureAuthorized(context)) return@post
+                call.respondApi { context.service.batchSubscribers(call.receive()) }
+            }
             post("/subscribers/{id}/refresh-profile") {
                 if (!call.ensureAuthorized(context)) return@post
                 val id = call.pathInt("id")
@@ -557,6 +565,10 @@ public fun Application.adminModule(context: AdminServerContext) {
             post("/subscriptions") {
                 if (!call.ensureAuthorized(context)) return@post
                 call.respondApi { context.service.createSubscription(call.receive()) }
+            }
+            post("/subscriptions/batch") {
+                if (!call.ensureAuthorized(context)) return@post
+                call.respondApi { context.service.batchSubscriptions(call.receive()) }
             }
             patch("/subscriptions/{id}") {
                 if (!call.ensureAuthorized(context)) return@patch

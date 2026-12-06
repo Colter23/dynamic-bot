@@ -70,6 +70,7 @@ import top.colter.dynamic.core.data.PublisherKey
 import top.colter.dynamic.core.data.PublisherKind
 import top.colter.dynamic.core.data.SubscriptionEventKind
 import top.colter.dynamic.core.data.SubscriptionPolicy
+import top.colter.dynamic.core.data.SubscriberState
 import top.colter.dynamic.core.data.TargetAddress
 import top.colter.dynamic.core.data.TargetKind
 import top.colter.dynamic.core.data.TextMatchMode
@@ -136,6 +137,7 @@ class AdminServerTest {
 
         val shell = client.get("/admin")
         val css = client.get("/admin/assets/admin.css")
+        val contentCss = client.get("/admin/assets/atelier-content.css")
         val js = client.get("/admin/assets/shell.js")
         val page = client.get("/admin/pages/dashboard.html")
         val messagesPage = client.get("/admin/pages/messages.html")
@@ -146,6 +148,8 @@ class AdminServerTest {
         assertTrue(shell.bodyAsText().contains("/admin/assets/shell.js"))
         assertEquals(HttpStatusCode.OK, css.status)
         assertTrue(css.bodyAsText().contains(":root"))
+        assertEquals(HttpStatusCode.OK, contentCss.status)
+        assertTrue(contentCss.bodyAsText().contains("bulk-row-check"))
         assertEquals(HttpStatusCode.OK, js.status)
         assertTrue(js.bodyAsText().contains("/admin/pages/dashboard.js"))
         assertTrue(js.bodyAsText().contains("/admin/pages/tasks.js"))
@@ -618,13 +622,117 @@ class AdminServerTest {
             enabledEvents = setOf(SubscriptionEventKind.LIVE_STARTED, SubscriptionEventKind.LIVE_ENDED),
         )
 
-        service.updateSubscription(created.subscription.id, UpdateSubscriptionRequest(policy))
+        service.updateSubscription(created.subscription.id, UpdateSubscriptionRequest(policy, EntityState.DISABLED.name))
 
         val event = withTimeout(3_000) { received.await() }
         assertEquals(SubscriptionChangeType.UPDATED, event.changeType)
         assertEquals(created.subscription.id, event.subscription.id)
         assertEquals(policy, event.subscription.policy)
+        assertEquals(EntityState.DISABLED, event.subscription.state)
+        assertEquals(EntityState.DISABLED, SubscriptionRepository.findById(created.subscription.id)?.state)
         eventBus.shutdown()
+    }
+
+    @Test
+    fun updateSubscriptionStateWithoutPolicyShouldPreserveExistingPolicy() = runBlocking {
+        initDb("admin-update-subscription-state-only")
+        val service = service(FakePublisherFollowPlugin())
+        val created = service.createSubscription(
+            CreateSubscriptionRequest(
+                subscriberPlatform = "qq",
+                targetKind = "GROUP",
+                subscriberTargetId = "100",
+                publisherPlatform = "bilibili",
+                publisherExternalId = "123",
+            ),
+        )
+        val policy = SubscriptionPolicy(enabledEvents = setOf(SubscriptionEventKind.DYNAMIC))
+        SubscriptionRepository.updatePolicy(created.subscription.id, policy)
+
+        val updated = service.updateSubscription(
+            created.subscription.id,
+            UpdateSubscriptionRequest(state = EntityState.DISABLED.name),
+        )
+
+        assertEquals(policy, updated.policy)
+        assertEquals(EntityState.DISABLED.name, updated.state)
+        assertEquals(policy, SubscriptionRepository.findById(created.subscription.id)?.policy)
+    }
+
+    @Test
+    fun batchPublisherStateShouldBroadcastOncePerPublisher() = runBlocking {
+        initDb("admin-batch-publisher-state-events")
+        val eventBus = EventBus()
+        val received = java.util.concurrent.CopyOnWriteArrayList<SubscriptionChangedEvent>()
+        val twoPublishersUpdated = CompletableDeferred<Unit>()
+        val service = service(FakePublisherFollowPlugin(), eventBus = eventBus)
+        eventBus.subscribe(object : Listener<SubscriptionChangedEvent> {
+            override suspend fun onMessage(event: SubscriptionChangedEvent) {
+                if (event.changeType == SubscriptionChangeType.UPDATED) {
+                    received += event
+                    if (received.map { it.publisher.id }.distinct().size >= 2) twoPublishersUpdated.complete(Unit)
+                }
+            }
+        })
+        service.createSubscription(CreateSubscriptionRequest(
+            subscriberPlatform = "qq", targetKind = "GROUP", subscriberTargetId = "100",
+            publisherPlatform = "bilibili", publisherExternalId = "123",
+        ))
+        service.createSubscription(CreateSubscriptionRequest(
+            subscriberPlatform = "qq", targetKind = "GROUP", subscriberTargetId = "101",
+            publisherPlatform = "bilibili", publisherExternalId = "123",
+        ))
+        service.createSubscription(CreateSubscriptionRequest(
+            subscriberPlatform = "qq", targetKind = "GROUP", subscriberTargetId = "102",
+            publisherPlatform = "bilibili", publisherExternalId = "124",
+        ))
+        val response = service.batchPublishers(
+            BatchAdminActionRequest(PublisherRepository.findAll().map { it.id }, "SET_STATE", "DISABLED"),
+        )
+        withTimeout(3_000) { twoPublishersUpdated.await() }
+
+        assertEquals(2, response.succeeded)
+        assertEquals(2, received.map { it.publisher.id }.distinct().size)
+        assertTrue(received.all { it.changeType == SubscriptionChangeType.UPDATED })
+        eventBus.shutdown()
+    }
+
+    @Test
+    fun batchSubscriberAndSubscriptionMutationsKeepStateAndFollowWarningsIndependent() = runBlocking {
+        initDb("admin-batch-state-and-delete")
+        val followPlugin = FakePublisherFollowPlugin().apply {
+            unfollowStatus = FollowActionStatus.FAILED
+        }
+        val service = service(
+            plugin = followPlugin,
+            config = MainDynamicConfig(subscription = SubscriptionConfig(unfollowWhenNoSubscribers = true)),
+        )
+        val created = service.createSubscription(
+            CreateSubscriptionRequest(
+                subscriberPlatform = "qq", targetKind = "GROUP", subscriberTargetId = "100",
+                publisherPlatform = "bilibili", publisherExternalId = "123",
+            ),
+        )
+        val subscriber = SubscriberRepository.findById(created.subscription.subscriber!!.id)!!
+        SubscriberRepository.replace(subscriber.copy(name = "原目标名"))
+
+        val stateResponse = service.batchSubscribers(
+            BatchAdminActionRequest(listOf(subscriber.id), "SET_STATE", SubscriberState.BLOCKED.name),
+        )
+        assertEquals(1, stateResponse.succeeded)
+        assertTrue(stateResponse.warnings.isEmpty())
+        assertEquals("原目标名", SubscriberRepository.findById(subscriber.id)?.name)
+        assertEquals(SubscriberState.BLOCKED, top.colter.dynamic.repository.SubscriberStateCache.stateOf(subscriber.address))
+
+        val deleteResponse = service.batchSubscriptions(
+            BatchSubscriptionRequest(listOf(created.subscription.id), "DELETE"),
+        )
+        assertEquals(1, deleteResponse.succeeded)
+        assertTrue(deleteResponse.failures.isEmpty())
+        assertEquals(1, deleteResponse.warnings.size)
+        assertTrue(deleteResponse.warnings.single().contains("自动取消关注未完成"))
+        assertTrue(SubscriptionRepository.findAll().isEmpty())
+        assertEquals(1, followPlugin.unfollowPublisherCalls)
     }
 
     @Test
@@ -2585,6 +2693,8 @@ class AdminServerTest {
         var queryFollowStateCalls: Int = 0
         var followPublisherCalls: Int = 0
         var followPublisherError: Exception? = null
+        var unfollowPublisherCalls: Int = 0
+        var unfollowStatus: FollowActionStatus = FollowActionStatus.DONE
         val followPublisherBatches: MutableList<List<String>> = mutableListOf()
         val searchResultsByQuery: MutableMap<String, List<PublisherInfo>> = linkedMapOf()
 
@@ -2622,6 +2732,11 @@ class AdminServerTest {
             followPublisherBatches += ids
             followed = true
             return ids.associateWith { FollowActionResult(FollowActionStatus.DONE) }
+        }
+
+        override suspend fun unfollowPublisher(userId: String): FollowActionResult {
+            unfollowPublisherCalls += 1
+            return FollowActionResult(unfollowStatus, if (unfollowStatus == FollowActionStatus.FAILED) "测试失败" else null)
         }
     }
 

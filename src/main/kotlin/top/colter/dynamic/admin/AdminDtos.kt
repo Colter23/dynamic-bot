@@ -907,7 +907,38 @@ public data class CreateSubscriptionResponse(
 
 @Serializable
 public data class UpdateSubscriptionRequest(
-    val policy: SubscriptionPolicy = SubscriptionPolicy.default(),
+    val policy: SubscriptionPolicy? = null,
+    val state: String? = null,
+)
+
+@Serializable
+public data class BatchSubscriptionRequest(
+    val subscriptionIds: List<Int>,
+    val action: String,
+    val state: String? = null,
+)
+
+@Serializable
+public data class BatchAdminActionRequest(
+    val ids: List<Int>,
+    val action: String,
+    val state: String? = null,
+    val linkParseTriggerMode: String? = null,
+)
+
+@Serializable
+public data class BatchActionFailureDto(
+    val id: Int,
+    val message: String,
+)
+
+@Serializable
+public data class BatchActionResponse(
+    val requested: Int,
+    val succeeded: Int,
+    val failures: List<BatchActionFailureDto> = emptyList(),
+    val warnings: List<String> = emptyList(),
+    val message: String,
 )
 
 @Serializable

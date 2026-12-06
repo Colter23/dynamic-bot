@@ -1,4 +1,13 @@
 import { animateFilterResults } from "../assets/atelier-layout.js";
+import {
+  createBulkSelection,
+  registerBulkSelection,
+  BULK_ACTION_LIMIT,
+  selectionCheckboxHtml,
+  selectionModeButtonHtml,
+  selectionToolbarHtml,
+  syncBulkSelectionUi,
+} from "../assets/bulk-selection.js";
 
 const $ = id => document.getElementById(id);
 
@@ -37,6 +46,7 @@ let copyToClipboard;
 let openModal;
 let closeModal;
 let confirmDanger;
+let withButtonLoading;
 let uniqueValues;
 let filterOptions;
 let linkParseModeLabel;
@@ -98,6 +108,9 @@ const entityFilterTimers = {};
 const renderedSections = new WeakMap();
 const entityMediaObservers = new Map();
 let lastHighlightedEntity = null;
+const entitySelections = { publisher: createBulkSelection(), subscriber: createBulkSelection() };
+registerBulkSelection("publisher", entitySelections.publisher);
+registerBulkSelection("subscriber", entitySelections.subscriber);
 
 function isAtelierStyle() {
   return document.documentElement.getAttribute("data-ui-style") === "atelier";
@@ -217,6 +230,7 @@ function bindContext(nextCtx) {
     openModal,
     closeModal,
     confirmDanger,
+    withButtonLoading,
     uniqueValues,
     filterOptions,
     linkParseModeLabel,
@@ -259,6 +273,8 @@ export function unmount() {
   window.removeEventListener("resize", onEntityViewportSync);
   window.removeEventListener("atelier-style-change", onEntityViewportSync);
   entityTabGlideReady = false;
+  entitySelections.publisher.deactivate();
+  entitySelections.subscriber.deactivate();
   invalidatePageRequests("entities");
 }
 
@@ -285,6 +301,14 @@ export async function handleAction(nextCtx, { action, button, id }) {
     });
     syncSectionLayoutGlide(scope, false);
     refreshEntitySectionTable(scope, true);
+    return true;
+  }
+  if (action === "bulk-toggle-mode") {
+    toggleEntitySelectionMode(button?.dataset.scope === "subscriber" ? "subscriber" : "publisher");
+    return true;
+  }
+  if (action.startsWith("bulk-")) {
+    await handleEntityBulkAction(action, button);
     return true;
   }
   if (action === "copy-entity-id") {
@@ -486,7 +510,9 @@ function entityFilterBar(scope, rows) {
   const stateDefaults = isSub ? ["ACTIVE", "DELIVERY_PAUSED", "BLOCKED"] : ["ACTIVE", "DISABLED"];
   const stateText = isSub ? subscriberStateText : entityStateText;
   const placeholder = isSub ? "搜索目标名称 / 群号 / 频道 ID" : "搜索发布者名称 / UID";
-  const disabled = entityFilterActive(scope) ? "" : " disabled";
+  const visible = filterEntityRows(rows, entityFilters[platformKey], entityFilters[stateKey], entityFilters[queryKey]);
+  entitySelections[scope].setVisible(visible.map(item => item.id));
+  const selection = entitySelections[scope];
   const secTitle = isSub ? "消息目标" : "发布者";
   const secIcon = isSub
     ? `<svg class="ui-svg-icon sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`
@@ -504,18 +530,172 @@ function entityFilterBar(scope, rows) {
       </div>
       <div class="at-af-group is-selects">
         <span class="at-af-group-tag">下拉筛选</span>
-        <select data-af-label="平台" data-entity-filter="${attr(platformKey)}" data-entity-scope="${attr(scope)}">${filterOptions("全部平台", uniqueValues(rows, "platformId"), entityFilters[platformKey])}</select>
-        <select data-af-label="状态" data-entity-filter="${attr(stateKey)}" data-entity-scope="${attr(scope)}">${filterOptions("全部状态", uniqueValues(rows, "state", stateDefaults), entityFilters[stateKey], stateText)}</select>
+        <select data-af-label="平台" data-entity-filter="${attr(platformKey)}" data-entity-filter-scope="${attr(scope)}" data-entity-scope="${attr(scope)}">${filterOptions("全部平台", uniqueValues(rows, "platformId"), entityFilters[platformKey])}</select>
+        <select data-af-label="状态" data-entity-filter="${attr(stateKey)}" data-entity-filter-scope="${attr(scope)}" data-entity-scope="${attr(scope)}">${filterOptions("全部状态", uniqueValues(rows, "state", stateDefaults), entityFilters[stateKey], stateText)}</select>
       </div>
     </div>
     <div class="entity-filter-tools">
       <span class="entity-filter-summary" data-entity-summary="${attr(scope)}"></span>
-      <button type="button" class="entity-filter-clear" data-entity-filter-reset="${attr(scope)}"${disabled}>清除</button>
+      ${selectionModeButtonHtml(scope, selection, attr)}
+      <button type="button" class="entity-filter-clear" data-entity-filter-reset="${attr(scope)}"${entityFilterActive(scope) ? "" : " disabled"}>清除</button>
       <span class="at-sec-tools-sep" aria-hidden="true"></span>
       ${sectionLayoutSwitchHtml(scope)}
       <button type="button" class="${isSub ? "primary" : "secondary"} compact at-sec-add-btn" data-action="${isSub ? "create-subscriber" : "create-publisher"}">${isSub ? "+ 消息目标" : "+ 发布者"}</button>
     </div>
   </div>`;
+}
+
+function entityBulkToolbarHtml(scope) {
+  const selection = entitySelections[scope];
+  const states = scope === "publisher"
+    ? [["ACTIVE", "启用监测"], ["DISABLED", "停用监测"]]
+    : [["ACTIVE", "正常投递"], ["DELIVERY_PAUSED", "暂停投递"], ["BLOCKED", "加入黑名单"]];
+  const linkModes = scope === "subscriber"
+    ? [["INHERIT", "使用全局回退"], ["DISABLED", "关闭链接解析"], ["MENTION_ONLY", "仅 @bot 时解析"], ["ALWAYS", "始终解析"]]
+    : null;
+  return selectionToolbarHtml(scope, selection, { states, linkModes, clearLabel: "清空" }, esc, attr);
+}
+
+function syncEntitySelectionUi(scope) {
+  const host = scope === "publisher" ? $("entityPublisherTableHost") : $("entitySubscriberTableHost");
+  const root = pageRoot();
+  syncBulkSelectionUi(
+    root,
+    scope,
+    entitySelections[scope],
+    '[data-entity-card], tbody tr',
+    host?.closest(".at-dir-section"),
+  );
+}
+
+function entityCheckbox(scope, item) {
+  const name = item.name || item.externalId || `#${item.id}`;
+  return selectionCheckboxHtml(scope, item.id, entitySelections[scope].has(item.id), name, esc, attr);
+}
+
+function renderEntityCheckbox(scope, item) {
+  return entityCheckbox(scope, item);
+}
+
+function bindEntityBulkSelection(scope, host) {
+  host.querySelectorAll(`[data-bulk-select="${scope}"]`).forEach(input => {
+    input.onchange = () => {
+      const selection = entitySelections[scope];
+      const added = selection.select(input.dataset.id, input.checked, BULK_ACTION_LIMIT);
+      if (input.checked && !added) {
+        input.checked = false;
+        notify(`单次最多选择 ${BULK_ACTION_LIMIT} 项`, true);
+        return;
+      }
+      syncEntityBulkCheckboxes(scope);
+    };
+  });
+  host.querySelectorAll('[data-entity-card], tbody tr').forEach(row => {
+    row.onclick = event => {
+      const selection = entitySelections[scope];
+      if (!selection.active || event.target.closest('button, a, input, label, select, textarea, [data-action]')) return;
+      const checkbox = row.querySelector(`[data-bulk-select="${scope}"]`);
+      if (!checkbox) return;
+      const nextSelected = !selection.has(checkbox.dataset.id);
+      const added = selection.select(checkbox.dataset.id, nextSelected, BULK_ACTION_LIMIT);
+      if (nextSelected && !added) {
+        notify(`单次最多选择 ${BULK_ACTION_LIMIT} 项`, true);
+        return;
+      }
+      checkbox.checked = nextSelected;
+      syncEntityBulkCheckboxes(scope);
+    };
+  });
+}
+
+async function handleEntityBulkAction(action, button) {
+  const scope = button.dataset.scope;
+  if (!entitySelections[scope]) return;
+  const selection = entitySelections[scope];
+  if (action === "bulk-exit-mode") {
+    selection.deactivate();
+    refreshEntitySectionTable("publisher", false);
+    refreshEntitySectionTable("subscriber", false);
+    return;
+  }
+  if (action === "bulk-select-visible") {
+    selection.selectVisible(true, BULK_ACTION_LIMIT);
+    syncEntityBulkCheckboxes(scope);
+    return;
+  }
+  if (action === "bulk-clear-selection") {
+    selection.clear();
+    syncEntityBulkCheckboxes(scope);
+    return;
+  }
+  const ids = selection.ids().map(Number);
+  if (!ids.length) return;
+  if (ids.length > BULK_ACTION_LIMIT) {
+    notify(`单次最多操作 ${BULK_ACTION_LIMIT} 项，请清空选择后分批执行`, true);
+    return;
+  }
+  if (action !== "bulk-delete" && action !== "bulk-apply-state" && action !== "bulk-apply-link-mode") return;
+  const sourceRows = scope === "publisher" ? state.cache.publishers : state.cache.subscribers;
+  const selectedRows = (sourceRows || []).filter(row => selection.has(row.id));
+  if (action === "bulk-delete") {
+    const noun = scope === "publisher" ? "发布者" : "消息目标";
+    const cascade = scope === "publisher"
+      ? "所选发布者及其关联订阅、检测状态和绘图主题都会被删除。"
+      : "所选消息目标及其关联订阅和单独的链接解析设置都会被删除。";
+    const names = selectedRows.slice(0, 8).map(row => row.name || row.externalId || `#${row.id}`);
+    const more = ids.length > names.length ? `等 ${ids.length} 项` : "";
+    if (!(await confirmDanger(`批量删除${noun}`, `确认删除：${names.join("、")}${more}。${cascade}`, { confirmText: `删除 ${ids.length} 项` }))) return;
+  }
+  if (action === "bulk-apply-state" || action === "bulk-apply-link-mode") {
+    const control = pageRoot().querySelector(action === "bulk-apply-state"
+      ? `[data-bulk-state="${scope}"]`
+      : `[data-bulk-link-mode="${scope}"]`);
+    if (!control?.value) {
+      notify("请先选择要应用的批量设置", true);
+      return;
+    }
+    if (action === "bulk-apply-link-mode" && control.value === "INHERIT" &&
+        !(await confirmDanger("清除单独的链接解析设置", `将清除所选 ${ids.length} 个消息目标的单独设置，使其使用全局回退。`, { confirmText: "清除并应用" }))) return;
+  }
+  await withButtonLoading(button, "处理中...", async () => {
+    const endpoint = scope === "publisher" ? "/publishers/batch" : "/subscribers/batch";
+    const payload = action === "bulk-delete"
+      ? { ids, action: "DELETE" }
+      : action === "bulk-apply-state"
+        ? { ids, action: "SET_STATE", state: pageRoot().querySelector(`[data-bulk-state="${scope}"]`).value }
+        : { ids, action: "SET_LINK_PARSE", linkParseTriggerMode: pageRoot().querySelector(`[data-bulk-link-mode="${scope}"]`).value };
+    const result = await api(endpoint, { method: "POST", body: JSON.stringify(payload) });
+    selection.clear();
+    const failedIds = (result.failures || []).map(failure => String(failure.id));
+    const failedRows = selectedRows.filter(row => failedIds.includes(String(row.id)));
+    selection.replaceSelection(failedIds);
+    invalidate("dashboard", "subscriptions", "publishers", "subscribers");
+    await loadEntities(true);
+    syncEntityBulkCheckboxes(scope);
+    const message = [result.message, ...(result.warnings || [])].filter(Boolean).join("；");
+    if (result.failures?.length) {
+      const details = result.failures.slice(0, 3).map(failure => {
+        const name = failedRows.find(row => String(row.id) === String(failure.id));
+        return `${name?.name || failure.id}：${failure.message}`;
+      });
+      notify(`${message}。失败项已保留选择，可调整后重试：${details.join("；")}`, true);
+    } else {
+      notify(message || (action === "bulk-delete" ? `已删除 ${ids.length} 项` : `已更新 ${ids.length} 项`), !!result.warnings?.length);
+    }
+  });
+}
+
+function toggleEntitySelectionMode(scope) {
+  const selection = entitySelections[scope];
+  if (selection.active) selection.deactivate();
+  else {
+    entitySelections[scope === "publisher" ? "subscriber" : "publisher"].deactivate();
+    selection.activate();
+  }
+  refreshEntitySectionTable("publisher", false);
+  refreshEntitySectionTable("subscriber", false);
+  syncEntitySelectionUi("publisher");
+  syncEntitySelectionUi("subscriber");
 }
 
 function fmtShortDate(epochSec) {
@@ -541,23 +721,21 @@ function priorityAccountChip(accountId) {
 }
 
 function publisherActionsHtml(p) {
-  return `<button type="button" class="entity-subscribe-btn compact" data-action="quick-subscribe-publisher" data-id="${p.id}" title="为此发布者添加订阅">+ 订阅</button>
-    <div class="at-card-icon-actions">
+  return `<div class="at-card-foot-primary"><div class="at-card-icon-actions entity-item-actions">
       <button type="button" class="entity-refresh-button at-ghost-act" data-action="refresh-publisher-profile" data-id="${p.id}" title="刷新资料" aria-label="刷新资料"><svg class="ui-svg-icon sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg></button>
       <button type="button" class="at-ghost-act" data-action="publisher-detail" data-id="${p.id}">详情</button>
       <button type="button" class="at-ghost-act" data-action="edit-publisher" data-id="${p.id}">编辑</button>
       <button type="button" class="at-ghost-act is-danger" data-action="delete-publisher" data-id="${p.id}">删除</button>
-    </div>`;
+    </div><div class="at-card-subscribe-action"><button type="button" class="entity-subscribe-btn compact" data-action="quick-subscribe-publisher" data-id="${p.id}" title="为此发布者添加订阅">+ 订阅</button></div></div>`;
 }
 
 function subscriberActionsHtml(s) {
-  return `<button type="button" class="entity-subscribe-btn compact" data-action="quick-subscribe-subscriber" data-id="${s.id}" title="为此目标添加订阅">+ 订阅</button>
-    <div class="at-card-icon-actions">
+  return `<div class="at-card-foot-primary"><div class="at-card-icon-actions entity-item-actions">
       <button type="button" class="entity-refresh-button at-ghost-act" data-action="refresh-subscriber-profile" data-id="${s.id}" title="刷新资料" aria-label="刷新资料"><svg class="ui-svg-icon sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg></button>
       <button type="button" class="at-ghost-act" data-action="subscriber-detail" data-id="${s.id}">详情</button>
       <button type="button" class="at-ghost-act" data-action="edit-subscriber" data-id="${s.id}">编辑</button>
       <button type="button" class="at-ghost-act is-danger" data-action="delete-subscriber" data-id="${s.id}">删除</button>
-    </div>`;
+    </div><div class="at-card-subscribe-action"><button type="button" class="entity-subscribe-btn compact" data-action="quick-subscribe-subscriber" data-id="${s.id}" title="为此目标添加订阅">+ 订阅</button></div></div>`;
 }
 
 function publisherDirectoryCardsHtml(filteredPublishers) {
@@ -587,6 +765,7 @@ function publisherDirectoryCardsHtml(filteredPublishers) {
       </div>
       <div class="at-pub-body">
         <div class="at-pub-head">
+          ${renderEntityCheckbox("publisher", p)}
           <div class="at-pub-avatar-wrap">
             ${mediaImage(p.avatarUri, "avatar at-pub-avatar", p.platformId, "AVATAR")}
           </div>
@@ -618,6 +797,7 @@ function publisherDirectoryRowsHtml(filteredPublishers) {
     const isLive = (p.liveStatuses || []).some(s => String(s.status || "").toUpperCase() === "OPEN");
     return `<article class="at-dir-row at-pub-row${isDisabled ? " is-disabled" : ""}${isLive ? " is-live-now" : ""}" data-entity-card="publisher:${p.id}" style="--stagger:${Math.min(idx, 10)}">
       <div class="at-row-identity">
+        ${renderEntityCheckbox("publisher", p)}
         ${mediaImage(p.avatarUri, "avatar at-row-avatar", p.platformId, "AVATAR")}
         <div class="at-row-id-copy">
           <div class="at-row-title-line">
@@ -636,7 +816,7 @@ function publisherDirectoryRowsHtml(filteredPublishers) {
         ${publisherLiveStatusCell(p)}
         ${subscriptionCountButton("publisher-subscriptions", p.id, p.subscriptionCount, "查看关联订阅")}
       </div>
-      <div class="at-row-actions-dock">
+      <div class="at-row-actions-dock entity-row-actions-dock">
         ${publisherActionsHtml(p)}
       </div>
     </article>`;
@@ -678,6 +858,7 @@ function subscriberDirectoryCardsHtml(filteredSubscribers) {
     const stateCls = normalizedState === "ACTIVE" ? "is-active" : normalizedState === "DELIVERY_PAUSED" ? "is-paused" : "is-blocked";
     return `<article class="at-tgt-card at-tgt-tile ${stateCls}" data-entity-card="subscriber:${s.id}" style="--stagger:${Math.min(idx, 10)};--plat-tone:${attr(info.tone)}">
       <div class="at-tgt-tile-top">
+        ${renderEntityCheckbox("subscriber", s)}
         ${mediaImage(s.avatarUri, "avatar at-tgt-tile-avatar", s.platformId, "AVATAR")}
         <div class="at-tgt-id-copy">
           <div class="at-tgt-title-line">
@@ -711,6 +892,7 @@ function subscriberDirectoryRowsHtml(filteredSubscribers) {
     const stateCls = normalizedState === "ACTIVE" ? "is-active" : normalizedState === "DELIVERY_PAUSED" ? "is-paused" : "is-blocked";
     return `<article class="at-dir-row at-tgt-row ${stateCls}" data-entity-card="subscriber:${s.id}" style="--stagger:${Math.min(idx, 10)}">
       <div class="at-row-identity">
+        ${renderEntityCheckbox("subscriber", s)}
         ${mediaImage(s.avatarUri, "avatar at-row-avatar", s.platformId, "AVATAR")}
         <div class="at-row-id-copy">
           <div class="at-row-title-line">
@@ -731,7 +913,7 @@ function subscriberDirectoryRowsHtml(filteredSubscribers) {
         ${subscriptionCountButton("subscriber-subscriptions", s.id, s.subscriptionCount, "查看订阅发布者")}
         <span class="at-pub-date mono">${esc(fmtShortDate(s.createTime))}</span>
       </div>
-      <div class="at-row-actions-dock">
+      <div class="at-row-actions-dock entity-row-actions-dock">
         ${subscriberActionsHtml(s)}
       </div>
     </article>`;
@@ -746,7 +928,7 @@ function publishersTableHtml(filteredPublishers) {
   }
   return renderTable(filteredPublishers, [
     { title: "平台", render: p => platformTag(p.platformId, p.platformId) },
-    { title: "发布者", render: p => entityPublisherCell(p) },
+    { title: "发布者", render: p => `<div class="bulk-identity-cell">${entitySelections.publisher.active ? entityCheckbox("publisher", p) : ""}${entityPublisherCell(p)}</div>` },
     { title: "头图", render: p => p.bannerUri ? mediaImage(p.bannerUri, "header-image", p.platformId, "COVER") : `<span class="sub-line">-</span>` },
     { title: "主题", render: p => themeSwatch(p.drawTheme) },
     { title: "直播状态", render: p => publisherLiveStatusCell(p) },
@@ -771,7 +953,7 @@ function subscribersTableHtml(filteredSubscribers) {
   }
   return renderTable(filteredSubscribers, [
     { title: "平台", render: s => platformTag(s.platformId, s.platformId) },
-    { title: "目标", render: s => entitySubscriberCell(s) },
+    { title: "目标", render: s => `<div class="bulk-identity-cell">${entitySelections.subscriber.active ? entityCheckbox("subscriber", s) : ""}${entitySubscriberCell(s)}</div>` },
     { title: "链接解析", render: s => linkParseCell(s) },
     { title: "订阅", render: s => subscriptionCountButton("subscriber-subscriptions", s.id, s.subscriptionCount, "查看订阅发布者") },
     { title: "状态", render: s => subscriberStatePill(s.state) },
@@ -819,12 +1001,25 @@ function refreshEntitySectionTable(scope, animate = true) {
   const stateValue = entityFilters[`${scope}State`];
   const keyword = entityFilters[`${scope}Query`];
   const layout = isAtelierStyle() ? activeSectionLayout(scope) : "classic";
-  const signature = JSON.stringify([layout, platform, stateValue, keyword]);
+  const signature = JSON.stringify([layout, platform, stateValue, keyword, entitySelections[scope].active]);
   const previous = renderedSections.get(host);
-  if (previous?.rows === allRows && previous.signature === signature) return;
+  if (previous?.rows === allRows && previous.signature === signature) {
+    const visible = filterEntityRows(allRows, platform, stateValue, keyword);
+    entitySelections[scope].setVisible(visible.map(item => item.id));
+    syncEntitySelectionUi(scope);
+    return;
+  }
 
   const filtered = filterEntityRows(allRows, platform, stateValue, keyword);
+  const selection = entitySelections[scope];
+  selection.setVisible(filtered.map(item => item.id));
+  const stateControl = pageRoot().querySelector(`[data-bulk-state="${scope}"]`);
+  const linkControl = pageRoot().querySelector(`[data-bulk-link-mode="${scope}"]`);
+  const savedState = stateControl?.value || "";
+  const savedLink = linkControl?.value || "";
   host.innerHTML = isSub ? subscribersTableHtml(filtered) : publishersTableHtml(filtered);
+  if (stateControl) pageRoot().querySelector(`[data-bulk-state="${scope}"]`).value = savedState;
+  if (linkControl) pageRoot().querySelector(`[data-bulk-link-mode="${scope}"]`).value = savedLink;
   renderedSections.set(host, { rows: allRows, signature });
   if (animate) animateFilterResults(host);
   loadEntitySectionMedia(host);
@@ -832,6 +1027,20 @@ function refreshEntitySectionTable(scope, animate = true) {
   if (summary) summary.textContent = `${filtered.length} / ${allRows.length}`;
   const reset = pageRoot().querySelector(`[data-entity-filter-reset="${scope}"]`);
   if (reset) reset.disabled = !entityFilterActive(scope);
+  bindEntityBulkSelection(scope, host);
+  host.querySelectorAll(`[data-bulk-select="${scope}"]`).forEach(input => {
+    input.checked = selection.has(input.dataset.id);
+  });
+  syncEntitySelectionUi(scope);
+}
+
+function syncEntityBulkCheckboxes(scope) {
+  const selection = entitySelections[scope];
+  const host = pageRoot().querySelector(scope === "subscriber" ? "#entitySubscriberTableHost" : "#entityPublisherTableHost");
+  host?.querySelectorAll(`[data-bulk-select="${scope}"]`).forEach(input => {
+    input.checked = selection.has(input.dataset.id);
+  });
+  syncEntitySelectionUi(scope);
 }
 
 function bindEntityFilters() {
@@ -882,6 +1091,20 @@ async function loadEntities(force) {
     force || !state.cache.subscribers ? api("/subscribers") : state.cache.subscribers,
   ]);
   if (!isCurrentPageRequest(request)) return;
+  entitySelections.publisher.reconcileAvailable(publishers.map(row => row.id));
+  entitySelections.subscriber.reconcileAvailable(subscribers.map(row => row.id));
+  entitySelections.publisher.setVisible(filterEntityRows(
+    publishers,
+    entityFilters.publisherPlatform,
+    entityFilters.publisherState,
+    entityFilters.publisherQuery,
+  ).map(row => row.id));
+  entitySelections.subscriber.setVisible(filterEntityRows(
+    subscribers,
+    entityFilters.subscriberPlatform,
+    entityFilters.subscriberState,
+    entityFilters.subscriberQuery,
+  ).map(row => row.id));
   state.cache.publishers = publishers;
   state.cache.subscribers = subscribers;
   normalizeEntityFilters("publisher", publishers);
@@ -955,6 +1178,7 @@ async function loadEntities(force) {
           <button class="add-button at-classic-only-add" data-action="create-publisher">添加</button>
         </div>
         ${entityFilterBar("publisher", publishers)}
+        ${entityBulkToolbarHtml("publisher")}
         <div id="entityPublisherTableHost" class="entity-table entity-publisher-table"></div>
       </section>
       <section id="entitiesSubscribersSection" class="panel full at-dir-section"${isAtelierStyle() && viewTab === "publishers" ? " hidden" : ""}>
@@ -966,6 +1190,7 @@ async function loadEntities(force) {
           <button class="add-button at-classic-only-add" data-action="create-subscriber">添加</button>
         </div>
         ${entityFilterBar("subscriber", subscribers)}
+        ${entityBulkToolbarHtml("subscriber")}
         <div id="entitySubscriberTableHost" class="entity-table entity-subscriber-table"></div>
       </section>
     </section>`;

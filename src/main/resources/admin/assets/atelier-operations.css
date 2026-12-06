@@ -240,6 +240,11 @@
   padding: 4px 10px;
 }
 
+[data-ui-style="atelier"] .testing-form select:not([multiple]):not([size]),
+[data-ui-style="atelier"] .testing-form select:not([multiple])[size="1"] {
+  padding-right: 30px;
+}
+
 [data-ui-style="atelier"] .testing-mode-switch {
   gap: 4px;
   padding: 3px;

@@ -4,6 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import top.colter.dynamic.core.data.EntityState
 import top.colter.dynamic.core.data.MediaKind
@@ -16,6 +17,20 @@ import top.colter.dynamic.testPublisherInfo
 import top.colter.dynamic.testPublisherKey
 
 class PublisherRepositoryTest {
+    @Test
+    fun updateStatesShouldChangeOnlyExistingPublisherStateAndRejectMissingIds() {
+        initTestDatabase("dynamic-bot-core-publisher-bulk-state-db")
+        PublisherRepository.create(testPublisher(id = 1, name = "keep-name"))
+
+        val changed = PublisherRepository.updateStates(listOf(1, 1), EntityState.DISABLED)
+
+        assertEquals(1, changed.single().id)
+        assertEquals(EntityState.DISABLED, PublisherRepository.findById(1)?.state)
+        assertEquals("keep-name", PublisherRepository.findById(1)?.name)
+        assertFailsWith<IllegalArgumentException> { PublisherRepository.updateStates(listOf(1, 404), EntityState.ACTIVE) }
+        assertEquals(EntityState.DISABLED, PublisherRepository.findById(1)?.state)
+    }
+
     @Test
     fun createAndFindAllShouldPersistCompletePublisher() {
         initTestDatabase("dynamic-bot-core-publisher-create-db")
