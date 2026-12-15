@@ -154,7 +154,7 @@ public class MessageSinkAccountRouter(
                     sinkRouteId = receipt.sinkRouteId ?: route.routeId,
                     sinkAccountId = receipt.sinkAccountId ?: route.accountId,
                     sinkTransportId = receipt.sinkTransportId ?: route.transportId,
-                )
+                ).withPlatformReference(receipt.platformReferenceId)
             },
         )
     }
@@ -166,7 +166,7 @@ public class MessageSinkAccountRouter(
                     sinkRouteId = receipt.sinkRouteId ?: route.routeId,
                     sinkAccountId = receipt.sinkAccountId ?: route.accountId,
                     sinkTransportId = receipt.sinkTransportId ?: route.transportId,
-                )
+                ).withPlatformReference(receipt.platformReferenceId)
             },
         )
     }

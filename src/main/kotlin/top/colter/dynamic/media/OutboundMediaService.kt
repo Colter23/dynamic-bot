@@ -590,6 +590,14 @@ public class OutboundMediaService(
                     type = OutboundMediaRootType.IMAGE,
                 )
             )
+            add(
+                OutboundMediaRoot(
+                    key = "keyword-media",
+                    path = Paths.get("data", "keyword-media").toAbsolutePath().normalize(),
+                    maxBytes = config.imageCache.maxImageBytes,
+                    type = OutboundMediaRootType.IMAGE,
+                )
+            )
             config.linkParsing.videoDownload.cacheRoot
                 .trim()
                 .takeIf { it.isNotBlank() }

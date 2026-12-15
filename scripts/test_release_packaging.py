@@ -36,6 +36,13 @@ class PluginPackageTest(unittest.TestCase):
     def test_matching_package(self):
         self.assertEqual(1, self.validate())
 
+    def test_uses_per_plugin_api_pin_for_a_compatible_older_plugin(self):
+        self.lock["apiVersion"] = "6.0.0"
+        self.lock["plugins"][0]["apiVersion"] = "5.0.0"
+        self.assertEqual(1, self.validate(apiVersion="5.0.0"))
+        with self.assertRaisesRegex(ValueError, "apiVersion expected 5.0.0"):
+            self.validate(apiVersion="6.0.0")
+
     def test_rejects_wrong_identity_version_or_api(self):
         for field, value in (("id", "other"), ("version", "0.9.0"), ("apiVersion", "3.0.0")):
             with self.subTest(field=field), self.assertRaises(ValueError):

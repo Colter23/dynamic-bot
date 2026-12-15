@@ -37,10 +37,7 @@ class SentMessageContextResolverTest {
             delivery = delivery,
             message = message,
             result = MessageSendResult.sent(
-                sinkMessageId = "receipt-context",
-                sinkAccountId = "42",
-                sinkTransportId = "onebot",
-                sinkMessageIds = listOf("receipt-context"),
+                listOf(MessageSendResult.receipt("receipt-context", sinkAccountId = "42", sinkTransportId = "onebot")),
             ) as MessageSendResult.Sent,
         )
 

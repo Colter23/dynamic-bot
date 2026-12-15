@@ -56,18 +56,21 @@ import top.colter.dynamic.draw.DefaultPublisherThemeInitializer
 import top.colter.dynamic.draw.resource.PlatformDrawAssetRegistry
 import top.colter.dynamic.incoming.IncomingMessagePipeline
 import top.colter.dynamic.incoming.IncomingBotAccountSelector
+import top.colter.dynamic.incoming.KeywordResponseService
 import top.colter.dynamic.listener.DeliveryDispatcher
 import top.colter.dynamic.link.LinkAutoParseListener
 import top.colter.dynamic.link.DeliveryLinkParseProgressMessenger
 import top.colter.dynamic.link.LinkParseService
 import top.colter.dynamic.listener.SourceUpdateProcessor
 import top.colter.dynamic.media.OutboundMediaService
+import top.colter.dynamic.media.KeywordResponseMediaService
 import top.colter.dynamic.message.OutboundMessageService
 import top.colter.dynamic.message.OutboundMessagePublishResult
 import top.colter.dynamic.message.RENDER_VARIANT_COMMAND_RESULT
 import top.colter.dynamic.notification.MessageSinkRouteMonitor
 import top.colter.dynamic.notification.SystemNotificationService
 import top.colter.dynamic.repository.MessageDeliveryRepository
+import top.colter.dynamic.repository.KeywordResponseRepository
 import top.colter.dynamic.repository.IncomingMessageAuditRepository
 import top.colter.dynamic.repository.SourceUpdateSnapshotRepository
 
@@ -144,6 +147,7 @@ public object DynamicApplication : CoroutineScope {
         configService = configService,
         defaultConfigProvider = ::defaultMainConfig,
     )
+    private val keywordResponseMediaService = KeywordResponseMediaService(configStore::current)
     private val commandBootstrapService: CommandBootstrapService = CommandBootstrapService(
         configProvider = configStore::current,
         configUpdater = configStore::update,
@@ -191,6 +195,7 @@ public object DynamicApplication : CoroutineScope {
         val dbPath = "data/dynamic.db"
         try {
             PersistenceManager.init(dbPath)
+            KeywordResponseRepository.warmKeywordIndex()
             logger.info { "数据库已初始化：$dbPath" }
         } catch (e: Exception) {
             logger.error(e) { "数据库初始化失败：$dbPath" }
@@ -288,6 +293,7 @@ public object DynamicApplication : CoroutineScope {
                 deliveryDispatcher.dispatchDue()
             },
             sendNow = deliveryDispatcher::sendNow,
+            sendAccountReply = deliveryDispatcher::sendAccountReply,
         )
         messageSinkRouteMonitor = MessageSinkRouteMonitor(
             sinkProvider = { pluginManager.getMessageSinkPlugins() },
@@ -348,6 +354,7 @@ public object DynamicApplication : CoroutineScope {
             incomingBotAccountSelector = incomingBotAccountSelector,
             commandBootstrapService = commandBootstrapService,
             pendingSelectionResolver = subscriptionSelectionComponent::resolveSelection,
+            keywordResponseService = KeywordResponseService(outboundMessageService, keywordResponseMediaService, pluginManager::loadQuotedMessage),
         )
 
         listenerTokens += eventBus.subscribe(
@@ -360,6 +367,7 @@ public object DynamicApplication : CoroutineScope {
                 publisherLoginResolver = { platformId -> pluginManager.findPublisherLoginProvider(platformId) },
                 stopRequester = { reason -> requestStop(reason) },
                 commandBootstrapService = commandBootstrapService,
+                keywordMediaService = keywordResponseMediaService,
                 subscriptionComponent = subscriptionSelectionComponent,
                 configUpdater = configStore::update,
                 configService = configService,
@@ -382,7 +390,6 @@ public object DynamicApplication : CoroutineScope {
                 incomingBotAccountSelector = incomingBotAccountSelector,
             ),
         )
-
         listenerTokens += eventBus.subscribe(
             SystemNotificationService(
                 configProvider = configStore::current,
@@ -410,6 +417,7 @@ public object DynamicApplication : CoroutineScope {
             stopRequester = { reason -> requestStop(reason) },
             startedAtEpochMillis = startedAtEpochMillis,
             commandBootstrapService = commandBootstrapService,
+            keywordResponseMediaService = keywordResponseMediaService,
         )
         try {
             server.start()
@@ -563,6 +571,11 @@ public object DynamicApplication : CoroutineScope {
                         } else {
                             logger.debug { "视频缓存无需清理" }
                         }
+                    }
+                    val expiredOverrides = keywordResponseMediaService.cleanup()
+                    val expiredKeywordEvents = KeywordResponseRepository.pruneHandledMessages(System.currentTimeMillis() / 1000 - 7L * 24 * 60 * 60)
+                    if (expiredOverrides > 0 || expiredKeywordEvents > 0) {
+                        logger.info { "关键词记录已清理：过期覆盖=$expiredOverrides，去重记录=$expiredKeywordEvents" }
                     }
                     DynamicImageCache.clearMemory()
                 },

@@ -11,8 +11,31 @@ import kotlin.test.assertTrue
 import top.colter.dynamic.config.YamlConfigService
 import top.colter.dynamic.core.config.ConfigNumberKind
 import top.colter.dynamic.core.config.reload
+import top.colter.dynamic.data.KeywordMemoryConfig
 
 class MainConfigStoreTest {
+    @Test
+    fun keywordMemoryPrefixesRoundTripAndRejectAmbiguousConfiguration() {
+        val service = YamlConfigService(createTempDirectory("keyword-prefix-config"))
+        val store = MainConfigStore(service)
+        val initial = store.loadOrCreate { "token" }
+        assertEquals(listOf("记忆"), initial.keywordMemory.prefixes)
+
+        val accepted = KeywordMemoryConfig(listOf("记忆", "记住", "Save", "Save as"))
+        store.save(initial.copy(keywordMemory = accepted))
+        val restored = service.reload<MainDynamicConfig>(MainDynamicConfig.CONFIG_ID).keywordMemory
+        assertEquals(accepted, restored)
+        assertEquals("Plan", restored.keywordFrom("SAVE AS Plan"))
+        assertEquals("本周直播表", restored.keywordFrom("记住本周直播表"))
+        assertFailsWith<IllegalArgumentException> {
+            store.save(initial.copy(keywordMemory = KeywordMemoryConfig(listOf("Save", " save "))))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            store.save(initial.copy(keywordMemory = KeywordMemoryConfig(listOf("/db remember"))))
+        }
+        assertEquals(accepted, store.current().keywordMemory)
+    }
+
     @Test
     fun legacyTemplatesMigrateOnceAndPreserveExplicitOverrides() {
         val service = YamlConfigService(createTempDirectory("unified-template-migration"))

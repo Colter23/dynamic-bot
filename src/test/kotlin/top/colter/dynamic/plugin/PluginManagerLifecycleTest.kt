@@ -117,20 +117,39 @@ class PluginManagerLifecycleTest {
     }
 
     @Test
-    fun loadShouldRejectPreviousApiMajorVersion() {
+    fun loadShouldAcceptExistingApiFivePlugins() {
+        val pluginDir = createTempDirectory("plugin-manager-api-five").toFile()
+        val manager = PluginManager(pluginDirPath = pluginDir.path)
+        try {
+            createPluginJar(
+                pluginDir = pluginDir,
+                id = "api-five",
+                mainClass = LifecycleRecordingPlugin::class.java.name,
+                apiVersion = "5.0.0",
+            )
+            val result = manager.loadAllPlugins()
+            assertEquals(listOf("api-five"), result.loadedPlugins)
+            assertTrue(result.failedPlugins.isEmpty())
+        } finally {
+            manager.shutdown()
+        }
+    }
+
+    @Test
+    fun loadShouldRejectUnsupportedApiMajorVersion() {
         val pluginDir = createTempDirectory("plugin-manager-api-version").toFile()
         val manager = PluginManager(pluginDirPath = pluginDir.path)
         createPluginJar(
             pluginDir = pluginDir,
             id = "old-api",
             mainClass = LifecycleRecordingPlugin::class.java.name,
-            apiVersion = "3.0.0",
+            apiVersion = "4.0.0",
         )
 
         val result = manager.loadAllPlugins()
 
         assertTrue(result.loadedPlugins.isEmpty())
-        assertTrue(result.failedPlugins.getValue("old-api").contains("不兼容的 apiVersion=3.0.0"))
+        assertTrue(result.failedPlugins.getValue("old-api").contains("不兼容的 apiVersion=4.0.0"))
     }
 
     @Test

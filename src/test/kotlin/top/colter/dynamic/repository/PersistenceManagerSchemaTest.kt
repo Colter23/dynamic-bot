@@ -5,11 +5,86 @@ import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.assertFalse
 import top.colter.dynamic.core.data.DeliveryStatus
+import top.colter.dynamic.core.data.Message
+import top.colter.dynamic.core.data.MessageBatch
+import top.colter.dynamic.core.data.MessageContent
+import top.colter.dynamic.core.plugin.MessageSendResult
+import top.colter.dynamic.data.KeywordMemoryExpiry
+import top.colter.dynamic.data.KeywordMemoryPolicy
+import top.colter.dynamic.data.KeywordResponseUpdateRequest
+import top.colter.dynamic.testTargetAddress
 
 class PersistenceManagerSchemaTest {
+    @Test
+    fun initMigratesLegacyKeywordRulesWithoutChangingSavedMemoryExpiry() {
+        val dbPath = createTempDirectory("keyword-rule-migration").resolve("test.db").toString()
+        val target = testTargetAddress("test-platform")
+        val defaultReply = listOf(MessageBatch(listOf(MessageContent.Text("default"))))
+        val savedReply = listOf(MessageBatch(listOf(MessageContent.Text("saved"))))
+        PersistenceManager.init(dbPath)
+        val rule = KeywordResponseRepository.upsert(KeywordResponseUpdateRequest(
+            keyword = "plan", defaultBatches = defaultReply, memory = KeywordMemoryPolicy(),
+        ))
+        val saved = KeywordResponseRepository.putOverride(rule, target, "admin", savedReply, isAdmin = true)
+
+        DriverManager.getConnection("jdbc:sqlite:$dbPath").use { connection ->
+            connection.createStatement().use { sql ->
+                sql.executeUpdate("ALTER TABLE keyword_response DROP COLUMN memory_json")
+                sql.executeUpdate("ALTER TABLE keyword_response DROP COLUMN aliases_json")
+                sql.executeUpdate("ALTER TABLE keyword_response DROP COLUMN require_bot_mention")
+                sql.executeUpdate("ALTER TABLE keyword_response ADD COLUMN override_ttl_seconds INTEGER NOT NULL DEFAULT 3600")
+                sql.executeUpdate("ALTER TABLE keyword_response ADD COLUMN allow_all_members_update BOOLEAN NOT NULL DEFAULT 1")
+                sql.executeUpdate("ALTER TABLE keyword_response ADD COLUMN expired_text TEXT NOT NULL DEFAULT '已过期'")
+                sql.executeUpdate("ALTER TABLE keyword_response ADD COLUMN expiry_mode VARCHAR(20) NOT NULL DEFAULT 'FIXED_TIME'")
+                sql.executeUpdate("ALTER TABLE keyword_response ADD COLUMN default_expires_at_epoch_seconds INTEGER DEFAULT 1")
+                sql.executeUpdate("DELETE FROM schema_migration WHERE id = 'keyword-response-memory-policy'")
+            }
+        }
+        PersistenceManager.init(createTempDirectory("keyword-rule-switch").resolve("test.db").toString())
+        KeywordResponseRepository.warmKeywordIndex()
+        PersistenceManager.init(dbPath)
+
+        val migrated = assertNotNull(KeywordResponseRepository.findDefinition(rule.id))
+        assertEquals(KeywordMemoryPolicy(KeywordMemoryExpiry.AfterSave(3600), true, "已过期"), migrated.memory)
+        assertEquals(emptyList(), migrated.aliases)
+        assertFalse(migrated.requireBotMention)
+        assertEquals(saved, KeywordResponseRepository.findAll().second.single().override)
+        assertEquals(savedReply, KeywordResponseRepository.findMatch("plan", target, saved.expiresAtEpochSeconds - 1)?.batches)
+        assertEquals(defaultReply, KeywordResponseRepository.findMatch("plan", target, saved.expiresAtEpochSeconds)?.batches)
+    }
+
+    @Test
+    fun initAddsPlatformReferenceToLegacyReceipts() {
+        val dbPath = createTempDirectory("keyword-receipt-migration").resolve("test.db").toString()
+        PersistenceManager.init(dbPath)
+        val target = testTargetAddress("qq")
+        val message = Message("legacy", 1L, targets = listOf(target), batches = listOf(MessageBatch(listOf(MessageContent.Text("text")))))
+        val delivery = MessageDeliveryRepository.enqueue(message).newDeliveries.single()
+        MessageSinkReceiptRepository.recordSent(delivery, message, listOf(
+            MessageSendResult.receipt("platform-message", sinkAccountId = "bot-a", sinkTransportId = "onebot"),
+        ))
+        DriverManager.getConnection("jdbc:sqlite:$dbPath").use { connection ->
+            connection.createStatement().use { sql ->
+                sql.executeQuery("PRAGMA index_list(message_sink_receipt)").use { indexes ->
+                    buildList { while (indexes.next()) add(indexes.getString("name")) }
+                }.filter { it.contains("platform_reference_id") }.forEach { sql.executeUpdate("DROP INDEX \"$it\"") }
+                sql.executeUpdate("ALTER TABLE message_sink_receipt DROP COLUMN platform_reference_id")
+                sql.executeUpdate("DELETE FROM schema_migration WHERE id = 'message-sink-receipt-platform-reference-id'")
+            }
+        }
+        PersistenceManager.init(createTempDirectory("keyword-receipt-switch").resolve("test.db").toString())
+        PersistenceManager.init(dbPath)
+
+        val receipt = assertNotNull(MessageSinkReceiptRepository.findByPlatformMessage(target.platformId, target, "platform-message", "bot-a"))
+        assertEquals("legacy", receipt.messageId)
+        assertNull(receipt.platformReferenceId)
+        assertNull(MessageSinkReceiptRepository.findByPlatformMessage(target.platformId, target, "platform-message", "bot-a", "platform-message"))
+    }
+
     @Test
     fun initShouldKeepLegacyIncomingAuditsDeduplicated() {
         val dbPath = createTempDirectory("incoming-dispatch-migration").resolve("test.db").toString()

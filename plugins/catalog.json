@@ -55,7 +55,7 @@
         "provider": "GITHUB_RELEASE",
         "repository": "Colter23/dynamic-bot-onebot",
         "tag": "v0.0.7",
-        "tagsByApiMajor": { "4": "v0.0.8", "5": "latest" },
+        "tagsByApiMajor": { "4": "v0.0.8", "5": "v0.0.9", "6": "v0.0.10" },
         "assetPattern": "dynamic-bot-onebot-*-all.jar",
         "checksumAssetPattern": "dynamic-bot-onebot-*-all.jar.sha256"
       },
@@ -73,7 +73,7 @@
         "provider": "GITHUB_RELEASE",
         "repository": "Colter23/dynamic-bot-qqbot",
         "tag": "v0.0.1",
-        "tagsByApiMajor": { "4": "v0.0.2", "5": "latest" },
+        "tagsByApiMajor": { "4": "v0.0.2", "5": "v0.0.3", "6": "v0.0.4" },
         "assetPattern": "dynamic-bot-qqbot-*-all.jar",
         "checksumAssetPattern": "dynamic-bot-qqbot-*-all.jar.sha256"
       },

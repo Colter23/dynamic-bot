@@ -66,6 +66,7 @@ import top.colter.dynamic.draw.PublisherDrawThemeService
 import top.colter.dynamic.draw.PublisherThemeInitializer
 import top.colter.dynamic.repository.DynamicFilterRuleRepository
 import top.colter.dynamic.repository.IncomingMessageAuditRepository
+import top.colter.dynamic.media.KeywordResponseMediaService
 import top.colter.dynamic.repository.IncomingProcessingWriteRequest
 import top.colter.dynamic.repository.MessageDeliveryRepository
 import top.colter.dynamic.repository.PublisherDrawThemeRepository
@@ -108,6 +109,7 @@ public class CommandListener(
     configProvider: (() -> MainDynamicConfig)? = null,
     private val stopRequester: ((String) -> Unit)? = null,
     private val commandBootstrapService: CommandBootstrapService? = null,
+    private val keywordMediaService: KeywordResponseMediaService? = null,
     private val subscriptionComponent: SubscriptionSelectionComponent? = null,
     private val configUpdater: (((MainDynamicConfig) -> MainDynamicConfig) -> ConfigApplyResult)? = null,
     private val configService: ConfigService = YamlConfigService(),
@@ -172,6 +174,7 @@ public class CommandListener(
     private val commandPrefix: String
         get() = runtimeConfig.command.prefix
     private val commandPrefixProvider: () -> String = { commandPrefix }
+    private val runtimeKeywordMediaService by lazy { keywordMediaService ?: KeywordResponseMediaService(runtimeConfigProvider) }
 
     init {
         registerBuiltins()
@@ -250,7 +253,9 @@ public class CommandListener(
                 role = role.name,
                 errorMessage = "权限不足",
             )
-            replyPermissionDenied(event, match.spec)
+            if (match.handler !is ForgetKeywordCommandHandler || role.satisfies(CommandRole.USER)) {
+                replyPermissionDenied(event, match.spec)
+            }
             return
         }
 
@@ -425,6 +430,7 @@ public class CommandListener(
         )
         commandRegistry.register(LoginCommandHandler(publisherLoginResolver, commandPrefixProvider, eventBus), MAIN_OWNER)
         commandRegistry.register(ForwardCommandHandler(commandPrefixProvider, outboundMessageService), MAIN_OWNER)
+        commandRegistry.register(ForgetKeywordCommandHandler(runtimeKeywordMediaService, commandPrefixProvider), MAIN_OWNER)
         commandRegistry.register(
             UnsubscribeCommandHandler(
                 publisherFollowResolver,

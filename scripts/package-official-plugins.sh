@@ -74,6 +74,7 @@ with download_list_path.open("w", encoding="utf-8", newline="\n") as downloads:
             "name": plugin["name"],
             "repo": repo,
             "version": plugin["version"],
+            "apiVersion": plugin.get("apiVersion", lock["apiVersion"]),
             "tag": tag,
             "asset": asset,
             "downloadUrl": download_url,
@@ -96,7 +97,7 @@ dynamic-bot ${app_version} 官方插件合集包
 说明：
 - 本包只包含官方插件，不包含私有插件或实验插件。
 - 插件版本以 MANIFEST.json 为准。
-- 本包要求主程序插件 API 5；请配套升级主程序，不要混用其他 API 主版本的插件。
+- 请搭配本包对应版本的主程序使用。各插件的 API 版本见 MANIFEST.json。
 - 请保留 config/ 和 data/，不要删除插件配置或插件数据。
 - 后续单独升级插件时，推荐在 Web 后台的插件页面更新。
 EOF

@@ -248,6 +248,18 @@ export async function handleAction(nextCtx, { action, button, id }) {
     root.querySelector(`[data-short-url-host-input][data-index="${hosts.length - 1}"]`)?.focus();
     return true;
   }
+  if (action === "add-dynamic-reply-platform") {
+    const rows = root.querySelector("[data-dynamic-reply-platforms]");
+    rows.insertAdjacentHTML("beforeend", dynamicReplyPlatformRowHtml({ platformId: "", textTemplate: "", imageTemplate: "" }));
+    bindDynamicReplyPlatformRows();
+    syncDynamicRepliesEditor();
+    return true;
+  }
+  if (action === "delete-dynamic-reply-platform") {
+    button.closest("[data-dynamic-reply-platform]")?.remove();
+    syncDynamicRepliesEditor();
+    return true;
+  }
   if (action === "delete-short-url-host") {
     const hosts = shortUrlHostRows();
     hosts.splice(Number(button.dataset.index), 1);
@@ -557,6 +569,7 @@ async function renderConfigDetail(id, request = beginPageRequest("configs"), con
   renderShortUrlHostList();
   wireMediaDeliveryField(detail);
   bindTemplateSet();
+  bindDynamicRepliesEditor();
   updateConfigDirtyState(detail);
   if (configFieldPath && !locateConfigField(fieldTarget)) locatePluginConfig();
 }
@@ -742,6 +755,7 @@ function configComparableValue(detail, field) {
   if (field.type === "BOOLEAN") return raw === true;
   if (field.type === "NUMBER") return Number(raw || 0);
   if (field.type === "SECRET") return configSecretOriginalValue(detail, field);
+  if (field.component === "TEXT_LIST") return Array.isArray(raw) ? raw : [];
   if (field.component === "SHORT_URL_HOST_LIST") return serializeShortUrlHostList(parseShortUrlHostList(raw));
   if (field.component === "MESSAGE_ROUTING_POLICY_TABLE") return normalizeMessageRoutingPlatformPolicies(normalizeConfigJsonValue(raw));
   if (field.component === "ONEBOT_CONNECTION_TABLE") return normalizeOneBotConnections(normalizeConfigJsonValue(raw));
@@ -765,6 +779,7 @@ function currentConfigComparableValue(field) {
   if (!node) return null;
   if (field.type === "BOOLEAN") return node.checked;
   if (field.type === "NUMBER") return Number(node.value || 0);
+  if (field.component === "TEXT_LIST") return configTextListValue(node.value);
   if (field.component === "SHORT_URL_HOST_LIST") return serializeShortUrlHostList(shortUrlHosts());
   if (field.component === "MESSAGE_ROUTING_POLICY_TABLE") return normalizeMessageRoutingPlatformPolicies(normalizeConfigJsonValue(node.value));
   if (field.component === "ONEBOT_CONNECTION_TABLE") return normalizeOneBotConnections(normalizeConfigJsonValue(node.value));
@@ -785,6 +800,10 @@ function normalizeConfigJsonValue(raw) {
   } catch (_) {
     return text;
   }
+}
+
+function configTextListValue(value) {
+  return value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
 }
 
 function configRestartChanged(detail) {
@@ -1088,6 +1107,7 @@ async function toggleConfigSecret(button) {
 
 function configFieldHtml(detail, field) {
   if (field.component === "MESSAGE_TEMPLATES") return templateSetHtml(detail, field);
+  if (field.component === "DYNAMIC_REPLIES") return dynamicRepliesHtml(detail, field);
   if (field.component === "HIDDEN") return hiddenConfigFieldHtml(detail, field);
   if (field.component === "SHORT_URL_HOST_LIST") return shortUrlHostListHtml(detail, field);
   if (field.component === "MESSAGE_TEMPLATE_EDITOR") return messageTemplateFieldHtml(detail, field);
@@ -1099,6 +1119,11 @@ function configFieldHtml(detail, field) {
   const raw = detail.values[field.path];
   const value = displayConfigValue(raw);
   const id = `cfg-${field.path}`;
+  if (field.component === "TEXT_LIST") {
+    return configControlFieldHtml(field, id,
+      `<textarea id="${attr(id)}" data-config-path="${attr(field.path)}" rows="3" placeholder="每行一个"${readOnlyInputAttrs(field)}>${esc((Array.isArray(raw) ? raw : []).join("\n"))}</textarea>`,
+      "config-textarea-field");
+  }
   if (field.type === "BOOLEAN") {
     return configToggleFieldHtml(field, id, raw === true);
   }
@@ -1131,6 +1156,67 @@ function configFieldHtml(detail, field) {
 }
 
 const templateKeys = { DYNAMIC: "dynamic", LIVE_STARTED: "liveStarted", LIVE_ENDED: "liveEnded", VIDEO: "video", LIVE: "live", USER: "user", LINK: "link" };
+
+function dynamicRepliesHtml(detail, field) {
+  const value = detail.values[field.path] || {};
+  const id = `cfg-${field.path}`;
+  return configCompositeFieldHtml(field, "cfg-dynamic-replies", "", `
+    <input id="${attr(id)}" type="hidden" data-config-path="${attr(field.path)}" data-config-type="JSON" value="${attr(JSON.stringify(value))}">
+    <div class="form-grid">
+      <div class="field"><label for="dynamicReplyTextTriggers">原文触发词</label><textarea id="dynamicReplyTextTriggers" data-dynamic-reply="textTriggers" rows="3" placeholder="每行一个">${esc((value.textTriggers || []).join("\n"))}</textarea></div>
+      <div class="field"><label for="dynamicReplyImageTriggers">原图触发词</label><textarea id="dynamicReplyImageTriggers" data-dynamic-reply="imageTriggers" rows="3" placeholder="每行一个">${esc((value.imageTriggers || []).join("\n"))}</textarea></div>
+      <div class="field"><label for="dynamicReplyTextTemplate">原文模板</label><textarea id="dynamicReplyTextTemplate" data-dynamic-reply="textTemplate" rows="3" placeholder="{content}">${esc(value.textTemplate ?? "{content}")}</textarea></div>
+      <div class="field"><label for="dynamicReplyImageTemplate">原图模板</label><textarea id="dynamicReplyImageTemplate" data-dynamic-reply="imageTemplate" rows="3" placeholder="{images}">${esc(value.imageTemplate ?? "{images}")}</textarea></div>
+      <div class="field full"><div class="config-field-title"><strong>按来源平台覆盖</strong><button type="button" class="secondary compact" data-action="add-dynamic-reply-platform">添加平台模板</button></div><div data-dynamic-reply-platforms>${(value.platforms || []).map(dynamicReplyPlatformRowHtml).join("")}</div></div>
+    </div>`, "message-template-field");
+}
+
+function dynamicReplyPlatformRowHtml(value) {
+  return `<div class="form-grid dynamic-reply-platform" data-dynamic-reply-platform>
+    <div class="field full"><div class="field-head">
+      <input data-dynamic-platform="platformId" value="${attr(value.platformId || "")}" placeholder="来源平台 ID，例如 bilibili" aria-label="来源平台 ID">
+      <button type="button" class="danger compact icon-button" data-action="delete-dynamic-reply-platform" title="删除平台模板" aria-label="删除平台模板">×</button>
+    </div></div>
+    <div class="field"><textarea data-dynamic-platform="textTemplate" rows="2" placeholder="留空继承原文模板" aria-label="平台原文模板">${esc(value.textTemplate || "")}</textarea></div>
+    <div class="field"><textarea data-dynamic-platform="imageTemplate" rows="2" placeholder="留空继承原图模板" aria-label="平台原图模板">${esc(value.imageTemplate || "")}</textarea></div>
+  </div>`;
+}
+
+function readDynamicRepliesEditor() {
+  const input = root.querySelector('[data-config-path="dynamicReplies"]');
+  const value = JSON.parse(input?.value || "{}");
+  const lines = key => (root.querySelector(`[data-dynamic-reply="${key}"]`)?.value || "").split(/\r?\n/).map(item => item.trim()).filter(Boolean);
+  value.textTriggers = lines("textTriggers");
+  value.imageTriggers = lines("imageTriggers");
+  value.textTemplate = root.querySelector('[data-dynamic-reply="textTemplate"]')?.value || "";
+  value.imageTemplate = root.querySelector('[data-dynamic-reply="imageTemplate"]')?.value || "";
+  value.platforms = Array.from(root.querySelectorAll("[data-dynamic-reply-platform]")).map(row => ({
+    platformId: row.querySelector('[data-dynamic-platform="platformId"]')?.value.trim() || "",
+    textTemplate: row.querySelector('[data-dynamic-platform="textTemplate"]')?.value || "",
+    imageTemplate: row.querySelector('[data-dynamic-platform="imageTemplate"]')?.value || "",
+  }));
+  return value;
+}
+
+function syncDynamicRepliesEditor() {
+  const input = root.querySelector('[data-config-path="dynamicReplies"]');
+  if (!input) return;
+  input.value = JSON.stringify(readDynamicRepliesEditor());
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+function bindDynamicRepliesEditor() {
+  root.querySelectorAll("[data-dynamic-reply]").forEach(node => node.addEventListener("input", syncDynamicRepliesEditor));
+  bindDynamicReplyPlatformRows();
+}
+
+function bindDynamicReplyPlatformRows() {
+  root.querySelectorAll("[data-dynamic-platform]").forEach(node => {
+    if (node.dataset.bound === "true") return;
+    node.dataset.bound = "true";
+    node.addEventListener("input", syncDynamicRepliesEditor);
+  });
+}
 
 function templateSetHtml(detail, field) {
   return configCompositeFieldHtml(field, "cfg-template-set", "", `
@@ -3109,6 +3195,7 @@ function collectConfigField(field) {
   if (!node) return null;
   if (field.type === "BOOLEAN") return node.checked;
   if (field.type === "NUMBER") return Number(node.value || 0);
+  if (field.component === "TEXT_LIST") return configTextListValue(node.value);
   if (field.type === "JSON") return node.value.trim() ? JSON.parse(node.value) : null;
   return node.value;
 }

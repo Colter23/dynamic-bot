@@ -71,6 +71,9 @@ public class OutboundMessageService(
     },
     private val nowEpochSeconds: () -> Long = { System.currentTimeMillis() / 1000 },
     private val uuid: () -> String = { UUID.randomUUID().toString() },
+    private val sendAccountReply: suspend (MessageSendRequest, String) -> MessageSendResult = { _, _ ->
+        MessageSendResult.failed("未配置绑定账号的回复发送器", retryable = false)
+    },
 ) {
     public suspend fun enqueueText(
         source: String,
@@ -126,6 +129,11 @@ public class OutboundMessageService(
         }
     }
 
+    internal suspend fun publishAccountReply(request: OutboundMessagePublishRequest, transportId: String): OutboundMessagePublishResult {
+        require(request.recordPolicy is MessageRecordPolicy.Transient) { "绑定账号的回复必须同步投递" }
+        return publishTransient(buildMessage(request)) { sendAccountReply(it, transportId) }
+    }
+
     private suspend fun publishDurable(message: Message): OutboundMessagePublishResult {
         val enqueue = MessageDeliveryRepository.enqueue(message)
         if (enqueue.newDeliveries.isNotEmpty()) {
@@ -139,12 +147,15 @@ public class OutboundMessageService(
         return enqueue.toPublishResult()
     }
 
-    private suspend fun publishTransient(message: Message): OutboundMessagePublishResult {
+    private suspend fun publishTransient(
+        message: Message,
+        sender: suspend (MessageSendRequest) -> MessageSendResult = sendNow,
+    ): OutboundMessagePublishResult {
         val createdMessage = MessageDeliveryRepository.createMessageOnly(message)
         val deliveries = mutableListOf<MessageDelivery>()
         val results = mutableListOf<MessageSendResult>()
         message.targets.forEach { target ->
-            val result = sendSynchronously(message, target)
+            val result = sendSynchronously(message, target, sender)
             results += result
             val delivery = createSynchronousDelivery(message, target, result)
             deliveries += delivery
@@ -175,13 +186,14 @@ public class OutboundMessageService(
     private suspend fun sendSynchronously(
         message: Message,
         target: TargetAddress,
+        sender: suspend (MessageSendRequest) -> MessageSendResult = sendNow,
     ): MessageSendResult {
         val request = MessageSendRequest(
             message = message.copy(targets = listOf(target)),
             target = target,
         )
         return try {
-            sendNow(request)
+            sender(request)
         } catch (error: CancellationException) {
             throw error
         } catch (error: Throwable) {

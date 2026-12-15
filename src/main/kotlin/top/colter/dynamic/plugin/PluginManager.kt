@@ -46,13 +46,15 @@ import top.colter.dynamic.core.event.SystemNotificationPublisher
 import top.colter.dynamic.core.event.SystemNotificationSeverity
 import top.colter.dynamic.core.link.LinkResolver
 import top.colter.dynamic.core.link.LinkVideoDownloader
-import top.colter.dynamic.core.plugin.CORE_PLUGIN_API_VERSION
 import top.colter.dynamic.core.plugin.CommandContributor
 import top.colter.dynamic.core.plugin.IncomingBotDispatchPolicy
 import top.colter.dynamic.core.plugin.IncomingMessageConsumerPlugin
 import top.colter.dynamic.core.plugin.IncomingMessagePublisher
 import top.colter.dynamic.core.plugin.MessageSinkPlugin
 import top.colter.dynamic.core.plugin.PluginAdminApiProvider
+import top.colter.dynamic.core.plugin.QuotedMessageContent
+import top.colter.dynamic.core.plugin.QuotedMessageContentProvider
+import top.colter.dynamic.core.plugin.QuotedMessageRequest
 import top.colter.dynamic.core.plugin.PluginAdminApiRequest
 import top.colter.dynamic.core.plugin.PluginAdminApiResponse
 import top.colter.dynamic.core.plugin.PluginAdminPageProvider
@@ -713,6 +715,22 @@ public class PluginManager(
         return activeExtensionHandles<LinkResolver>().map { it.instance }
     }
 
+    public suspend fun loadQuotedMessage(request: QuotedMessageRequest): QuotedMessageContent? {
+        val provider = activeExtensionHandles<QuotedMessageContentProvider>()
+            .firstOrNull {
+                it.instance.platformId == request.message.platformId &&
+                    it.instance.supports(request.message) &&
+                    (request.reference.transportId == null || it.instance.transportId == request.reference.transportId)
+            }
+            ?.instance
+            ?: return null
+        return provider.loadQuotedMessage(
+            target = request.message.target,
+            botAccountId = request.message.botAccountId,
+            reference = request.reference,
+        )
+    }
+
     public fun getLinkVideoDownloaders(): List<LinkVideoDownloader> {
         return activeExtensionHandles<LinkVideoDownloader>().map { it.instance }
     }
@@ -1043,17 +1061,9 @@ public class PluginManager(
     }
 
     private fun validateApiVersion(apiVersion: String) {
-        val pluginMajor = majorVersionOf(apiVersion)
-            ?: throw IllegalArgumentException("apiVersion 格式非法：$apiVersion，期望形如 $CORE_PLUGIN_API_VERSION")
-        val coreMajor = majorVersionOf(CORE_PLUGIN_API_VERSION)
-            ?: error("核心 apiVersion 常量非法：$CORE_PLUGIN_API_VERSION")
-        require(pluginMajor == coreMajor) {
-            "不兼容的 apiVersion=$apiVersion（主版本 $pluginMajor），核心要求主版本 $coreMajor"
+        require(apiVersion.hasCompatiblePluginApi()) {
+            "不兼容的 apiVersion=$apiVersion，核心支持主版本 ${supportedPluginApiMajors.joinToString("、")}"
         }
-    }
-
-    private fun majorVersionOf(version: String): Int? {
-        return version.trim().substringBefore('.').toIntOrNull()
     }
 
     private fun inferCapabilities(instance: Plugin): Set<PluginCapability> {

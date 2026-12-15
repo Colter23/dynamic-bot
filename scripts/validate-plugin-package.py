@@ -21,6 +21,9 @@ def validate_package(lock_path, plugin_dir):
     assets = set()
     for plugin in plugins:
         plugin_id, version, asset = (plugin[key] for key in ("id", "version", "asset"))
+        plugin_api_version = plugin.get("apiVersion", api_version)
+        if not isinstance(plugin_api_version, str) or not re.fullmatch(r"\d+\.\d+\.\d+", plugin_api_version):
+            raise ValueError(f"Invalid locked plugin API version: {plugin_id}")
         if plugin_id in ids or asset in assets:
             raise ValueError(f"Duplicate plugin id or asset: {plugin_id}")
         if Path(asset).name != asset or "/" in asset or "\\" in asset or not asset.endswith(".jar"):
@@ -36,7 +39,7 @@ def validate_package(lock_path, plugin_dir):
             descriptor = yaml.safe_load(jar.read(entries[0]).decode("utf-8"))
         if not isinstance(descriptor, dict):
             raise ValueError(f"Invalid plugin.yml: {asset}")
-        for key, expected in (("id", plugin_id), ("version", version), ("apiVersion", api_version)):
+        for key, expected in (("id", plugin_id), ("version", version), ("apiVersion", plugin_api_version)):
             if descriptor.get(key) != expected:
                 raise ValueError(f"{asset}: {key} expected {expected}, got {descriptor.get(key)}")
     actual_assets = {file.name for file in Path(plugin_dir).glob("*.jar")}

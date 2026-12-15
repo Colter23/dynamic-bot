@@ -122,7 +122,7 @@ class PluginCatalogServiceTest {
         val requests = mutableListOf<String>()
         val source = item("demo-plugin").replace(
             "\"provider\": \"GITHUB_RELEASE\",",
-            "\"provider\": \"GITHUB_RELEASE\", \"tag\": \"v0.9.0\", \"tagsByApiMajor\": {\"${CORE_PLUGIN_API_VERSION.substringBefore('.')}\": \"v1.0.0\"},",
+            """"provider": "GITHUB_RELEASE", "tag": "v0.8.0", "tagsByApiMajor": {"5": "v0.9.0", "6": "v1.0.0"},""",
         )
         val service = service(
             catalogBytes = catalogJson(source).toByteArray(Charsets.UTF_8), requests = requests,
@@ -130,6 +130,27 @@ class PluginCatalogServiceTest {
 
         service.catalog()
 
+        assertTrue(requests.any { it.endsWith("/releases/tags/v1.0.0") })
+        assertFalse(requests.any { it.endsWith("/releases/tags/v0.9.0") })
+        assertFalse(requests.any { it.endsWith("/releases/tags/v0.8.0") })
+    }
+
+    @Test
+    fun catalogShouldInstallApiFiveWhenNoCurrentApiReleaseIsMapped() {
+        val requests = mutableListOf<String>()
+        val source = item("demo-plugin").replace(
+            "\"provider\": \"GITHUB_RELEASE\",",
+            """"provider": "GITHUB_RELEASE", "tagsByApiMajor": {"4": "v0.9.0", "5": "v1.0.0"},""",
+        )
+        val service = service(
+            catalogBytes = catalogJson(source).toByteArray(Charsets.UTF_8),
+            requests = requests,
+            releaseApiVersion = "5.0.0",
+            jarBytes = pluginJarBytes("demo-plugin", "1.0.0", "5.0.0"),
+        )
+
+        assertEquals("NOT_INSTALLED", service.catalog().plugins.single().catalogStatus)
+        assertTrue(service.install("demo-plugin").success)
         assertTrue(requests.any { it.endsWith("/releases/tags/v1.0.0") })
         assertFalse(requests.any { it.endsWith("/releases/tags/v0.9.0") })
     }

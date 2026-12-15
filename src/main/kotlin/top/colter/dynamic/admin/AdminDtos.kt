@@ -12,6 +12,8 @@ import top.colter.dynamic.core.data.SourceUpdate
 import top.colter.dynamic.core.data.SubscriptionPolicy
 import top.colter.dynamic.core.link.LinkPreview
 import top.colter.dynamic.core.link.ParsedLink
+import top.colter.dynamic.data.KeywordResponseOverrideView
+import top.colter.dynamic.data.KeywordResponseView
 
 @Serializable
 public data class ErrorResponse(
@@ -23,6 +25,17 @@ public data class ActionResultResponse(
     val changed: Boolean,
     val message: String,
 )
+
+@Serializable
+public data class KeywordResponseListDto(
+    val definitions: List<KeywordResponseView>,
+    val overrides: List<KeywordResponseOverrideView>,
+    val mediaBytesUsed: Long,
+    val mediaQuotaBytes: Long,
+)
+
+@Serializable
+public data class KeywordResponseMediaUploadResponse(val uri: String, val contentType: String, val sizeBytes: Long)
 
 @Serializable
 public data class AdminTestPreviewRequest(

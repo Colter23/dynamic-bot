@@ -10,7 +10,6 @@ import org.jetbrains.exposed.v1.jdbc.insertIgnore
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import top.colter.dynamic.core.data.IncomingMessage
-import top.colter.dynamic.core.data.IncomingMessageSegment
 import top.colter.dynamic.core.data.Message
 import top.colter.dynamic.core.data.PlatformId
 import top.colter.dynamic.core.data.TargetAddress
@@ -26,6 +25,7 @@ public data class MessageSinkReceipt(
     val platformId: PlatformId,
     val target: TargetAddress,
     val sinkMessageId: String,
+    val platformReferenceId: String? = null,
     val sinkRouteId: String? = null,
     val sinkAccountId: String? = null,
     val recallable: Boolean = true,
@@ -45,7 +45,7 @@ public object MessageSinkReceiptRepository {
         val normalizedReceipts = receipts
             .mapNotNull { receipt ->
                 val sinkMessageId = receipt.sinkMessageId.normalized() ?: return@mapNotNull null
-                receipt.copy(sinkMessageId = sinkMessageId)
+                receipt.copy(sinkMessageId = sinkMessageId).withPlatformReference(receipt.platformReferenceId)
             }
             .distinctBy { receipt ->
                 listOf(
@@ -75,6 +75,7 @@ public object MessageSinkReceiptRepository {
                     it[MessageSinkReceiptTable.threadId] = target.threadId
                     it[MessageSinkReceiptTable.targetAccountId] = target.accountId
                     it[MessageSinkReceiptTable.sinkMessageId] = receipt.sinkMessageId
+                    it[MessageSinkReceiptTable.platformReferenceId] = receipt.platformReferenceId.normalized()
                     it[MessageSinkReceiptTable.sinkRouteId] = sinkRouteId
                     it[MessageSinkReceiptTable.sinkAccountId] = sinkAccountId
                     it[MessageSinkReceiptTable.sinkAccountKey] = sinkAccountKey
@@ -96,13 +97,26 @@ public object MessageSinkReceiptRepository {
     ): Int = recordSent(delivery, message, result.receipts)
 
     public fun findByIncomingReply(message: IncomingMessage): MessageSinkReceipt? {
-        val replyMessageId = message.replyMessageId() ?: return null
+        val reply = message.quotedReference() ?: return null
         return findByPlatformMessage(
             platformId = message.platformId,
             target = message.target,
-            sinkMessageId = replyMessageId,
-            sinkAccountId = message.botAccountId ?: message.target.accountId,
+            sinkMessageId = reply.messageId,
+            sinkAccountId = message.botAccountId.normalized() ?: message.target.accountId,
+            platformReferenceId = reply.platformReferenceId,
+            transportId = reply.transportId,
         )
+    }
+
+    // Only identifies a possible owner in the same transport; callers must not reply on its behalf.
+    internal fun findUnambiguousReplyInTransport(message: IncomingMessage): MessageSinkReceipt? {
+        val reply = message.quotedReference() ?: return null
+        val transport = reply.transportId.normalized() ?: return null
+        val messageId = reply.messageId.normalized() ?: return null
+        return findMatchingReceipts(
+            message.platformId, message.target.stableValue(), messageId,
+            reply.platformReferenceId.normalized(), transport, sinkAccountKey = null, limit = 2,
+        ).singleOrNull()
     }
 
     public fun findByPlatformMessage(
@@ -110,14 +124,15 @@ public object MessageSinkReceiptRepository {
         target: TargetAddress,
         sinkMessageId: String,
         sinkAccountId: String? = null,
+        platformReferenceId: String? = null,
+        transportId: String? = null,
     ): MessageSinkReceipt? {
         val normalizedMessageId = sinkMessageId.normalized() ?: return null
         val targetKey = target.stableValue()
         val accountKey = sinkAccountId.normalized()
-        if (accountKey != null) {
-            return findOne(platformId, targetKey, normalizedMessageId, accountKey)
-        }
-        return findOne(platformId, targetKey, normalizedMessageId, null)
+        val referenceKey = platformReferenceId.normalized()
+        val transportKey = transportId.normalized()
+        return findMatchingReceipts(platformId, targetKey, normalizedMessageId, referenceKey, transportKey, accountKey, limit = 1).firstOrNull()
     }
 
     public fun findByMessageId(messageId: String): List<MessageSinkReceipt> {
@@ -139,36 +154,35 @@ public object MessageSinkReceiptRepository {
         }
     }
 
-    private fun findOne(
+    private fun findMatchingReceipts(
         platformId: PlatformId,
         targetKey: String,
         sinkMessageId: String,
+        platformReferenceId: String?,
+        transportId: String?,
         sinkAccountKey: String?,
-    ): MessageSinkReceipt? {
+        limit: Int,
+    ): List<MessageSinkReceipt> {
         return transaction {
             val baseFilter = (MessageSinkReceiptTable.platformId eq platformId.value) and
                 (MessageSinkReceiptTable.targetKey eq targetKey) and
-                (MessageSinkReceiptTable.sinkMessageId eq sinkMessageId)
-            val filter = sinkAccountKey?.let { baseFilter and (MessageSinkReceiptTable.sinkAccountKey eq it) }
-                ?: baseFilter
+                (if (platformReferenceId != null) {
+                    MessageSinkReceiptTable.platformReferenceId eq platformReferenceId
+                } else {
+                    MessageSinkReceiptTable.sinkMessageId eq sinkMessageId
+                })
+            val transportFilter = transportId?.let { baseFilter and (MessageSinkReceiptTable.transportId eq it) } ?: baseFilter
+            val filter = sinkAccountKey?.let { transportFilter and (MessageSinkReceiptTable.sinkAccountKey eq it) }
+                ?: transportFilter
             MessageSinkReceiptTable
                 .selectAll()
                 .where { filter }
                 .orderBy(MessageSinkReceiptTable.createdAt to SortOrder.DESC, MessageSinkReceiptTable.id to SortOrder.DESC)
-                .limit(1)
-                .firstOrNull()
-                ?.toMessageSinkReceipt()
+                .limit(limit)
+                .map { it.toMessageSinkReceipt() }
         }
     }
 
-    private fun IncomingMessage.replyMessageId(): String? {
-        replyTo?.messageId.normalized()?.let { return it }
-        return segments
-            .asSequence()
-            .filterIsInstance<IncomingMessageSegment.Reply>()
-            .mapNotNull { it.messageId.normalized() }
-            .firstOrNull()
-    }
 }
 
 private fun ResultRow.toMessageSinkReceipt(): MessageSinkReceipt = MessageSinkReceipt(
@@ -184,6 +198,7 @@ private fun ResultRow.toMessageSinkReceipt(): MessageSinkReceipt = MessageSinkRe
         accountId = this[MessageSinkReceiptTable.targetAccountId],
     ),
     sinkMessageId = this[MessageSinkReceiptTable.sinkMessageId],
+    platformReferenceId = this[MessageSinkReceiptTable.platformReferenceId],
     sinkRouteId = this[MessageSinkReceiptTable.sinkRouteId],
     sinkAccountId = this[MessageSinkReceiptTable.sinkAccountId],
     recallable = this[MessageSinkReceiptTable.recallable],

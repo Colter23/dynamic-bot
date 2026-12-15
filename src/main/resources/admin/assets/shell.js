@@ -8,6 +8,7 @@ const $ = id => document.getElementById(id);
       plugins: ["插件管理", "生命周期与能力", "/admin/pages/plugins.html", "/admin/pages/plugins.js"],
       login: ["账号连接", "动态源与消息出口状态", "/admin/pages/login.html", "/admin/pages/login.js"],
       subscriptions: ["订阅管理", "订阅策略与过滤规则", "/admin/pages/subscriptions.html", "/admin/pages/subscriptions.js"],
+      keywords: ["关键词回复", "静态回复与会话记忆", "/admin/pages/keywords.html", "/admin/pages/keywords.js"],
       entities: ["发布者与目标", "来源与消息出口", "/admin/pages/entities.html", "/admin/pages/entities.js"],
       messages: ["消息链路", "入站审计与出站投递", "/admin/pages/messages.html", "/admin/pages/messages.js"],
       testing: ["测试台", "绘图、模板与链接解析预览", "/admin/pages/testing.html", "/admin/pages/testing.js"],
@@ -73,7 +74,7 @@ const $ = id => document.getElementById(id);
     }
     const pageModuleCache = {};
     const layoutGroup = {
-      subscriptions: "content", entities: "content", messages: "content", login: "content",
+      subscriptions: "content", keywords: "content", entities: "content", messages: "content", login: "content",
       testing: "operations", tasks: "operations", logs: "operations",
       configs: "config-plugins", plugins: "config-plugins",
     };
@@ -234,6 +235,7 @@ const $ = id => document.getElementById(id);
       const tokens = String(className || "").split(/\s+/);
       const title = tokens.includes("header-image") ? "头图预览"
         : tokens.includes("entity-detail-cover") ? "直播封面预览"
+        : tokens.includes("keyword-image-thumb") ? "关键词图片预览"
         : tokens.includes("avatar") ? "头像预览"
         : "";
       return title ? {
@@ -241,9 +243,9 @@ const $ = id => document.getElementById(id);
         attrs: ` data-preview-image="true" data-preview-title="${attr(title)}" title="点击预览" tabindex="0"`
       } : { className, attrs: "" };
     }
-    function mediaImage(uri, className = "avatar", platformId = "admin", kind = "OTHER") {
+    function mediaImage(uri, className = "avatar", platformId = "admin", kind = "OTHER", { preview: previewEnabled = true } = {}) {
       if (!uri) return `<span class="${attr(className)} media-placeholder" aria-hidden="true"></span>`;
-      const preview = previewImageAttrs(className);
+      const preview = previewEnabled ? previewImageAttrs(className) : { className, attrs: "" };
       if (/^(data|blob):/i.test(uri)) {
         return `<img class="${attr(preview.className)}" src="${attr(uri)}" alt=""${preview.attrs} onerror="this.style.visibility='hidden'">`;
       }
@@ -534,7 +536,7 @@ const $ = id => document.getElementById(id);
         options.className || "",
       ].filter(Boolean).join(" ");
       return `<div class="${attr(classes)}">
-        <input id="${attr(id)}" value="${attr(value)}" placeholder="${attr(placeholder)}" autocomplete="off">
+        <input id="${attr(id)}" value="${attr(value)}" placeholder="${attr(placeholder)}" aria-label="${attr(placeholder)}" autocomplete="off">
       </div>`;
     }
     function messageTargetToolbarHtml(options = {}) {
@@ -563,9 +565,9 @@ const $ = id => document.getElementById(id);
       const extraHtml = options.extraHtml || "";
       const inputHtml = options.textarea
         ? `<textarea id="${attr(inputId)}" placeholder="${attr(placeholder)}">${esc(value)}</textarea>`
-        : `<input id="${attr(inputId)}" value="${attr(value)}" placeholder="${attr(placeholder)}">`;
+        : `<input id="${attr(inputId)}" value="${attr(value)}" placeholder="${attr(placeholder)}" autocomplete="off">`;
       return `<div class="target-manual-panel">
-        <div class="field full"><label>${esc(labelText)}</label>${inputHtml}</div>
+        <div class="field full"><label for="${attr(inputId)}">${esc(labelText)}</label>${inputHtml}</div>
         ${extraHtml}
         ${note ? `<span class="inline-note">${esc(note)}</span>` : ""}
       </div>`;
@@ -726,7 +728,9 @@ const $ = id => document.getElementById(id);
         if (actions) actions.hidden = false;
         syncActions("prompt");
         const targetList = list();
-        if (targetList) targetList.innerHTML = messageTargetFetchPromptHtml(options.fetchPromptId || `${inputName}FetchPrompt`);
+        if (targetList) targetList.innerHTML = messageTargetFetchPromptHtml(
+          options.fetchPromptId || `${inputName}FetchPrompt`, undefined, options.fetchPromptDescription,
+        );
         bindFetchPrompt();
         setStatus(status);
         if (options.onPrompt) options.onPrompt(state());
@@ -1410,7 +1414,9 @@ const $ = id => document.getElementById(id);
     let modalCloseTimer = null;
     let modalVersion = 0;
     let modalLockedControls = [];
+    let modalFocusReturn = null;
     function openModal(title, body, onSubmit, options = {}) {
+      const focusReturn = options.returnFocus || modalFocusReturn || document.activeElement;
       if (modalCloseTimer) {
         clearTimeout(modalCloseTimer);
         modalCloseTimer = null;
@@ -1442,8 +1448,18 @@ const $ = id => document.getElementById(id);
       box.classList.remove("is-entering");
       box.getBoundingClientRect();
       box.classList.add("is-entering");
+      modalFocusReturn = options.initialFocus ? focusReturn : null;
+      if (modalFocusReturn) {
+        box.tabIndex = -1;
+        $("modalBody").scrollTop = 0;
+        (box.querySelector(options.initialFocus) || box).focus({ preventScroll: true });
+      } else {
+        box.removeAttribute("tabindex");
+      }
     }
     function closeModal(immediate = false) {
+      const focusReturn = modalFocusReturn;
+      modalFocusReturn = null;
       if (modalCloseTimer) {
         clearTimeout(modalCloseTimer);
         modalCloseTimer = null;
@@ -1466,6 +1482,8 @@ const $ = id => document.getElementById(id);
         backdrop.hidden = true;
         $("modalBody").innerHTML = "";
         setModalMessage("", false);
+        const focusTarget = typeof focusReturn === "function" ? focusReturn() : focusReturn;
+        if (focusTarget?.isConnected) focusTarget.focus({ preventScroll: true });
       };
       if (immediate === true || !isAtelier || reduced || backdrop.hidden) {
         finish();
@@ -1507,6 +1525,7 @@ const $ = id => document.getElementById(id);
       if (state.modalBusy) return;
       if (!state.modalSubmit) return closeModal();
       const version = modalVersion;
+      setModalMessage("", false);
       try {
         const result = state.modalSubmit();
         if (result && typeof result.then === "function") {
@@ -1605,6 +1624,19 @@ const $ = id => document.getElementById(id);
       }
     });
     document.addEventListener("keydown", event => {
+      if (event.key === "Tab" && modalFocusReturn) {
+        const box = $("modalBox");
+        const controls = Array.from(box.querySelectorAll("button, input, select, textarea, summary, a[href]"))
+          .filter(control => !control.matches(":disabled") && control.getClientRects().length);
+        const active = document.activeElement;
+        const edge = event.shiftKey ? controls.at(-1) : controls[0];
+        const end = event.shiftKey ? controls[0] : controls.at(-1);
+        if (!box.contains(active) || active === box || active === end) {
+          event.preventDefault();
+          (edge || box).focus({ preventScroll: true });
+          return;
+        }
+      }
       if (event.key === "Escape") {
         const hadOpenFilter = !!document.querySelector(".at-af-slot.is-open");
         const backdrop = $("modalBackdrop");

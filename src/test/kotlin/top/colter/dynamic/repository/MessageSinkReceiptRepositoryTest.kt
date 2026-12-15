@@ -151,6 +151,36 @@ class MessageSinkReceiptRepositoryTest {
         )
     }
 
+    @Test
+    fun platformReferenceResolutionIsScopedToTransportAndBotAccount() {
+        initTestDatabase("dynamic-bot-message-sink-receipt-platform-reference-scope")
+        val target = testTargetAddress("qq", TargetKind.GROUP, "10001")
+        val onebot = enqueueMessage("onebot-reference", target)
+        val official = enqueueMessage("official-reference", target)
+        MessageSinkReceiptRepository.recordSent(
+            onebot.first,
+            onebot.second,
+            listOf(MessageSendResult.receiptWithPlatformReference("onebot-id", "REFIDX_same==", sinkAccountId = "bot-a", sinkTransportId = "onebot")),
+        )
+        MessageSinkReceiptRepository.recordSent(
+            official.first,
+            official.second,
+            listOf(MessageSendResult.receiptWithPlatformReference("official-id", "REFIDX_same==", sinkAccountId = "bot-b", sinkTransportId = "qqbot")),
+        )
+
+        val matched = MessageSinkReceiptRepository.findByIncomingReply(
+            IncomingMessage(
+                platformId = PlatformId.of("qq"),
+                target = target,
+                senderId = "member",
+                botAccountId = "bot-b",
+                replyTo = IncomingMessageReference("REFIDX_same==").withPlatformReferenceId("REFIDX_same==").withTransportId("qqbot"),
+            ),
+        )
+
+        assertEquals("official-reference", matched?.messageId)
+    }
+
     private fun enqueueMessage(
         id: String,
         target: top.colter.dynamic.core.data.TargetAddress,

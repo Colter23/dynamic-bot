@@ -97,6 +97,16 @@
             </span>
             <span>发布者和目标</span>
           </button>
+          <button data-nav="keywords">
+            <span class="nav-icon switchable-icon" aria-hidden="true">
+              ⌨
+              <svg class="shell-icon" viewBox="0 0 24 24">
+                <rect x="3" y="5" width="18" height="14" rx="2"/>
+                <path d="M7 9h.01M12 9h.01M17 9h.01M7 13h.01M17 13h.01M10 15h4"/>
+              </svg>
+            </span>
+            <span>关键词回复</span>
+          </button>
           <button data-nav="login">
             <span class="nav-icon switchable-icon" aria-hidden="true">
               🔗
@@ -297,7 +307,7 @@
       </div>
       <div id="modalBody" class="modal-body"></div>
       <div class="modal-actions">
-        <span id="modalMessage" class="message"></span>
+        <span id="modalMessage" class="message" aria-live="polite"></span>
         <button class="secondary" id="modalCancel">取消</button>
         <button id="modalConfirm">保存</button>
       </div>

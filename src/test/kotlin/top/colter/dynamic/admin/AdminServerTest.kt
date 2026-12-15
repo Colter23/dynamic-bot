@@ -1,5 +1,7 @@
 package top.colter.dynamic.admin
 
+import java.nio.file.Files
+import java.util.Base64
 import kotlin.io.path.createTempDirectory
 import kotlin.time.Instant
 import kotlin.test.Test
@@ -10,7 +12,9 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import io.ktor.client.request.get
+import io.ktor.client.request.delete
 import io.ktor.client.request.header
+import io.ktor.client.request.parameter
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsBytes
@@ -27,9 +31,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import top.colter.dynamic.LinkParseTriggerMode
 import top.colter.dynamic.LinkParsingConfig
@@ -102,6 +108,8 @@ import top.colter.dynamic.draw.resource.PlatformDrawAssetRegistry
 import top.colter.dynamic.draw.PublisherThemeInitializer
 import top.colter.dynamic.event.EventBus
 import top.colter.dynamic.event.Listener
+import top.colter.dynamic.initTestDatabase
+import top.colter.dynamic.media.KeywordResponseMediaService
 import top.colter.dynamic.plugin.PluginCapability
 import top.colter.dynamic.plugin.PluginHandle
 import top.colter.dynamic.plugin.PluginInfo
@@ -141,6 +149,7 @@ class AdminServerTest {
         val js = client.get("/admin/assets/shell.js")
         val page = client.get("/admin/pages/dashboard.html")
         val messagesPage = client.get("/admin/pages/messages.html")
+        val keywordsPage = client.get("/admin/pages/keywords.html")
         val tasksPage = client.get("/admin/pages/tasks.html")
         val illegal = client.get("/admin/pages/%2e%2e/x")
 
@@ -157,6 +166,8 @@ class AdminServerTest {
         assertTrue(page.bodyAsText().contains("data-page-root"))
         assertEquals(HttpStatusCode.OK, messagesPage.status)
         assertTrue(messagesPage.bodyAsText().contains("data-page=\"messages\""))
+        assertEquals(HttpStatusCode.OK, keywordsPage.status)
+        assertTrue(keywordsPage.bodyAsText().contains("data-page=\"keywords\""))
         assertEquals(HttpStatusCode.OK, tasksPage.status)
         assertTrue(tasksPage.bodyAsText().contains("data-page=\"tasks\""))
         assertTrue(illegal.status.value in 400..404)
@@ -175,6 +186,98 @@ class AdminServerTest {
 
         assertEquals(HttpStatusCode.Unauthorized, unauthorized.status)
         assertEquals(HttpStatusCode.OK, authorized.status)
+    }
+
+    @Test
+    fun keywordApiAcceptsWeeklyMemoryAndRejectsConflictingAliases() = testApplication {
+        initTestDatabase("admin-keyword-rules")
+        application { adminModule(staticRouteContext()) }
+
+        val saved = client.post("/api/keyword-responses") {
+            header(HttpHeaders.Authorization, "Bearer test-token")
+            contentType(ContentType.Application.Json)
+            setBody("""{
+                "keyword":"本周直播表","aliases":["直播表","Schedule"],"requireBotMention":true,
+                "platformId":"example","targetKind":"CHANNEL",
+                "memory":{"expiry":{"type":"WEEKLY","dayOfWeek":1,"time":"08:30","zoneId":"Asia/Shanghai"}}
+            }""".trimIndent())
+        }
+        assertEquals(HttpStatusCode.OK, saved.status, saved.bodyAsText())
+        val listing = client.get("/api/keyword-responses") { header(HttpHeaders.Authorization, "Bearer test-token") }
+        assertEquals(HttpStatusCode.OK, listing.status)
+        val definition = Json.parseToJsonElement(listing.bodyAsText()).jsonObject.getValue("definitions").jsonArray.single().jsonObject.getValue("definition").jsonObject
+        assertEquals("example", definition.getValue("platformId").jsonPrimitive.content)
+        assertEquals("true", definition.getValue("requireBotMention").jsonPrimitive.content)
+        assertEquals(listOf("直播表", "Schedule"), definition.getValue("aliases").jsonArray.map { it.jsonPrimitive.content })
+        assertEquals("WEEKLY", definition.getValue("memory").jsonObject.getValue("expiry").jsonObject.getValue("type").jsonPrimitive.content)
+
+        val duplicate = client.post("/api/keyword-responses") {
+            header(HttpHeaders.Authorization, "Bearer test-token")
+            contentType(ContentType.Application.Json)
+            setBody("""{"keyword":"other","aliases":["SCHEDULE"],"platformId":"example","targetKind":"CHANNEL","memory":{}}""")
+        }
+        assertEquals(HttpStatusCode.BadRequest, duplicate.status)
+        val commandAlias = client.post("/api/keyword-responses") {
+            header(HttpHeaders.Authorization, "Bearer test-token")
+            contentType(ContentType.Application.Json)
+            setBody("""{"keyword":"other","aliases":["/db help"],"memory":{}}""")
+        }
+        assertEquals(HttpStatusCode.BadRequest, commandAlias.status)
+    }
+
+    @Test
+    fun keywordApiProtectsAndManagesUploadedImages() = testApplication {
+        initTestDatabase("admin-keyword-api")
+        val library = createTempDirectory("admin-keyword-media")
+        val config = MainDynamicConfig()
+        val media = KeywordResponseMediaService({ config }, library)
+        application { adminModule(staticRouteContext(keywordMedia = media)) }
+        val png = Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=")
+        val fakeImage = byteArrayOf(0, 1, 2)
+
+        assertEquals(HttpStatusCode.Unauthorized, client.get("/api/keyword-responses").status)
+        assertEquals(HttpStatusCode.Unauthorized, client.post("/api/keyword-response-media") { setBody(png) }.status)
+        val invalid = client.post("/api/keyword-response-media") {
+            header(HttpHeaders.Authorization, "Bearer test-token")
+            contentType(ContentType.Image.PNG)
+            setBody(fakeImage)
+        }
+        assertEquals(HttpStatusCode.BadRequest, invalid.status)
+
+        val upload = client.post("/api/keyword-response-media") {
+            header(HttpHeaders.Authorization, "Bearer test-token")
+            contentType(ContentType.Image.PNG)
+            setBody(png)
+        }
+        assertEquals(HttpStatusCode.OK, upload.status)
+        val uri = Json.parseToJsonElement(upload.bodyAsText()).jsonObject.getValue("uri").jsonPrimitive.content
+        assertEquals(HttpStatusCode.Unauthorized, client.get("/api/media/image") { parameter("uri", uri) }.status)
+        val preview = client.get("/api/media/image") {
+            header(HttpHeaders.Authorization, "Bearer test-token")
+            parameter("uri", uri)
+        }
+        assertEquals(HttpStatusCode.OK, preview.status)
+        assertEquals("image/png", preview.headers[HttpHeaders.ContentType])
+        assertTrue(png.contentEquals(preview.bodyAsBytes()))
+
+        val save = client.post("/api/keyword-responses") {
+            header(HttpHeaders.Authorization, "Bearer test-token")
+            contentType(ContentType.Application.Json)
+            setBody("""{"keyword":"schedule","defaultBatches":[{"content":[{"type":"IMAGE","fallbackText":"","image":{"uri":"$uri","kind":"IMAGE"}}]}]}""")
+        }
+        assertEquals(HttpStatusCode.OK, save.status, save.bodyAsText())
+        val id = Json.parseToJsonElement(save.bodyAsText()).jsonObject.getValue("id").jsonPrimitive.content
+        assertEquals(HttpStatusCode.Unauthorized, client.delete("/api/keyword-responses/$id").status)
+        assertEquals(HttpStatusCode.OK, client.delete("/api/keyword-responses/$id") {
+            header(HttpHeaders.Authorization, "Bearer test-token")
+        }.status)
+        Files.list(library).use { paths ->
+            assertFalse(paths.anyMatch { Files.isRegularFile(it) })
+        }
+        assertEquals(HttpStatusCode.NotFound, client.get("/api/media/image") {
+            header(HttpHeaders.Authorization, "Bearer test-token")
+            parameter("uri", uri)
+        }.status)
     }
 
     @Test
@@ -2633,6 +2736,7 @@ class AdminServerTest {
         drawAssetRegistry: PlatformDrawAssetRegistry = PlatformDrawAssetRegistry(),
         pluginCatalogService: PluginCatalogService? = null,
         pluginManager: PluginManager? = null,
+        keywordMedia: KeywordResponseMediaService = KeywordResponseMediaService({ MainDynamicConfig() }),
     ): AdminServerContext {
         return AdminServerContext(
             token = "test-token",
@@ -2643,6 +2747,7 @@ class AdminServerTest {
                 pluginAdminPageProvider = { pluginManager?.getPluginAdminPages().orEmpty() },
                 configProvider = { MainDynamicConfig() },
                 pluginCatalogService = pluginCatalogService,
+                keywordResponseMediaService = keywordMedia,
             ),
             loginService = AdminLoginService(
                 loginProviderResolver = { null },

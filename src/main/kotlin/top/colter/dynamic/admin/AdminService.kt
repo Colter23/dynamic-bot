@@ -91,6 +91,12 @@ import top.colter.dynamic.draw.DrawThemeFactory
 import top.colter.dynamic.draw.PublisherDrawThemeService
 import top.colter.dynamic.draw.PublisherThemeInitializer
 import top.colter.dynamic.repository.DynamicFilterRuleRepository
+import top.colter.dynamic.repository.KeywordResponseRepository
+import top.colter.dynamic.data.KeywordResponseUpdateRequest
+import top.colter.dynamic.data.KeywordResponseDefinition
+import top.colter.dynamic.command.CommandParser
+import top.colter.dynamic.media.KeywordResponseMediaService
+import top.colter.dynamic.repository.KEYWORD_MEDIA_PREFIX
 import top.colter.dynamic.repository.IncomingMessageAuditRecord
 import top.colter.dynamic.repository.IncomingMessageAuditRepository
 import top.colter.dynamic.repository.IncomingMessageAuditWithProcessing
@@ -182,6 +188,7 @@ public class AdminService(
     private val publisherDrawThemeService: PublisherDrawThemeService = PublisherDrawThemeService(),
     private val publisherThemeInitializer: PublisherThemeInitializer = DefaultPublisherThemeInitializer(configProvider = configProvider),
     private val commandBootstrapService: CommandBootstrapService? = null,
+    private val keywordResponseMediaService: KeywordResponseMediaService = KeywordResponseMediaService(configProvider),
 ) {
     private val loginStateCache: ConcurrentHashMap<String, CachedLoginState> = ConcurrentHashMap()
     private val publisherCandidateCacheLock = Any()
@@ -190,6 +197,41 @@ public class AdminService(
     private val publisherSearchCache = LinkedHashMap<String, CachedPublisherSearchCandidates>()
     private val subscriberTargetCandidateCacheLock = Any()
     private val subscriberTargetCandidateCache = LinkedHashMap<String, CachedMessageTargetCandidate>()
+
+    public fun keywordResponses(): KeywordResponseListDto {
+        val (definitions, overrides) = KeywordResponseRepository.findAll()
+        return KeywordResponseListDto(definitions, overrides, KeywordResponseRepository.mediaBytesUsed(), KeywordResponseRepository.MEDIA_QUOTA_BYTES)
+    }
+
+    public fun saveKeywordResponse(request: KeywordResponseUpdateRequest): KeywordResponseDefinition {
+        val commandPrefix = configProvider().command.prefix
+        require((listOf(request.keyword) + request.aliases).none { CommandParser.parse(it, commandPrefix) != null }) {
+            "关键词和别名不能使用命令前缀"
+        }
+        return keywordResponseMediaService.saveDefinition(request)
+    }
+
+    public fun deleteKeywordResponse(id: Int): ActionResultResponse {
+        val deleted = keywordResponseMediaService.deleteDefinition(id)
+        return ActionResultResponse(deleted, if (deleted) "关键词已删除" else "关键词不存在")
+    }
+
+    public fun deleteKeywordResponseOverride(id: Int): ActionResultResponse {
+        val deleted = keywordResponseMediaService.clearOverride(id)
+        return ActionResultResponse(deleted, if (deleted) "会话覆盖已清除" else "会话覆盖不存在")
+    }
+
+    public fun keywordImageMaxBytes(): Long = keywordResponseMediaService.imageMaxBytes()
+
+    public suspend fun keywordImage(uri: String): AdminMediaResult {
+        val (bytes, contentType) = keywordResponseMediaService.readImage(uri)
+        return AdminMediaResult(bytes, io.ktor.http.ContentType.parse(contentType))
+    }
+
+    public suspend fun storeKeywordImage(bytes: ByteArray): KeywordResponseMediaUploadResponse {
+        val file = keywordResponseMediaService.upload(bytes)
+        return KeywordResponseMediaUploadResponse("$KEYWORD_MEDIA_PREFIX${file.sha256}", file.contentType, file.sizeBytes)
+    }
 
     public constructor(
         pluginManager: PluginManager,
@@ -204,6 +246,7 @@ public class AdminService(
         mainTaskScheduler: TaskScheduler? = null,
         startedAtEpochMillis: Long = System.currentTimeMillis(),
         commandBootstrapService: CommandBootstrapService? = null,
+        keywordResponseMediaService: KeywordResponseMediaService = KeywordResponseMediaService(configProvider),
     ) : this(
         pluginProvider = { pluginManager.getAllPlugins() },
         messageSinkProvider = { pluginManager.getMessageSinkPlugins() },
@@ -238,6 +281,7 @@ public class AdminService(
         ),
         startedAtEpochMillis = startedAtEpochMillis,
         commandBootstrapService = commandBootstrapService,
+        keywordResponseMediaService = keywordResponseMediaService,
     )
 
     public suspend fun dashboard(): DashboardResponse {

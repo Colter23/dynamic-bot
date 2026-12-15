@@ -1,15 +1,15 @@
 # 发布顺序
 
-本轮发布使用插件 API 5：core `0.0.7`、主程序 `0.0.11`、Bilibili `0.0.9`、OneBot `0.0.9`、微博 `0.0.6`、QQ 官方机器人 `0.0.3`。插件合集锁定清单必须与已发布的插件版本一致。
+本轮发布 core `0.0.8`、主程序 `0.0.12`、OneBot `0.0.10` 和 QQ 官方机器人 `0.0.4`。新网关要求 API 6；主程序兼容 API 5，合集继续使用已发布的 Bilibili `0.0.9` 和微博 `0.0.6`。
 
 1. 先发布新 core，确认 Maven Central 可获取对应版本。本地 composite build 成功不代表远程依赖已发布。
-2. 发布四个官方插件，确认每个 Release 都有对应版本的 `*-all.jar`、`*.sha256` 和从 JAR 导出的 `plugin.yml`。
-3. 将 `official-plugins.lock.json` 的版本、标签和文件名更新到已发布的 API 5 插件。合集打包会校验每个 JAR 内的插件 ID、版本和 API，发现不匹配立即失败，防止混入旧 API 插件。
-4. 最后发布主程序；其 CI 会生成启动包、插件合集、校验和及 Docker 镜像。
+2. 发布两个新网关，确认各自的 Release 都有 `*-all.jar`、`*.sha256` 和从 JAR 导出的 `plugin.yml`。网关 CI 不把 API 6 的 Release 设为 GitHub Latest，照顾仍缓存旧下载清单的主程序。
+3. 核对 `plugins/catalog.json` 的 API 5/6 映射和 `official-plugins.lock.json` 的版本、标签、文件名及 API。合集打包逐个校验 JAR 内的插件 ID、版本和 API 是否与锁定项一致。
+4. 最后发布主程序，其 CI 会生成启动包、插件合集、校验和及 Docker 镜像。
 
 不要移动或覆盖已经公开的旧版本标签。远程 CI 独立检出各仓库，不能依赖开发机的 Maven Local 或相邻 core 源码。
 
-`plugins/catalog.json` 的 `release.tag` 固定为 API 3 最后一个版本，供旧主程序使用；`tagsByApiMajor` 为 API 4 固定兼容标签，API 5 使用 `latest`。未来切换 API 时，同样先为上一代固定兼容标签，再添加新主版本映射。
+`plugins/catalog.json` 保留 `release.tag` 的 API 3 兼容标签和各插件的 API 4 映射。网关的 API 5 下载固定为 OneBot `v0.0.9` 和 QQ 官方机器人 `v0.0.3`，API 6 使用明确的版本标签；升级网关版本时同时更新 API 6 映射和合集清单。发布源暂没有 API 6 映射时，新主程序仍可选择 API 5 版本。
 
 本地打包检查：
 

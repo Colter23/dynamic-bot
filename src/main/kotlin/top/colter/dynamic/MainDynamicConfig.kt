@@ -7,9 +7,13 @@ import top.colter.dynamic.core.data.TargetKind
 import top.colter.dynamic.core.event.SystemNotificationSeverity
 import top.colter.dynamic.core.link.LinkVideoQuality
 import top.colter.dynamic.core.plugin.MessageSinkRoutingPolicy
+import top.colter.dynamic.data.DynamicReplyConfig
+import top.colter.dynamic.data.KeywordMemoryConfig
 
 public data class MainDynamicConfig(
     val templates: PushTemplates = PushTemplates(),
+    val dynamicReplies: DynamicReplyConfig = DynamicReplyConfig(),
+    val keywordMemory: KeywordMemoryConfig = KeywordMemoryConfig(),
     val command: CommandConfig = CommandConfig(),
     val subscription: SubscriptionConfig = SubscriptionConfig(),
     val linkParsing: LinkParsingConfig = LinkParsingConfig(),

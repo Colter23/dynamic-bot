@@ -15,7 +15,10 @@ import io.ktor.server.netty.NettyApplicationEngine
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.request.path
 import io.ktor.server.request.receive
+import io.ktor.server.request.receiveChannel
 import io.ktor.server.request.receiveText
+import io.ktor.utils.io.readRemaining
+import kotlinx.io.readByteArray
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytes
 import io.ktor.server.response.respondFile
@@ -54,8 +57,10 @@ import top.colter.dynamic.draw.resource.PlatformDrawAssetResource
 import top.colter.dynamic.event.EventBus
 import top.colter.dynamic.media.OutboundMediaResult
 import top.colter.dynamic.media.OutboundMediaService
+import top.colter.dynamic.media.KeywordResponseMediaService
 import top.colter.dynamic.message.OutboundMessageService
 import top.colter.dynamic.plugin.PluginManager
+import top.colter.dynamic.repository.KEYWORD_MEDIA_PREFIX
 
 private val logger = loggerFor<AdminServer>()
 
@@ -74,6 +79,7 @@ public class AdminServer(
     private val stopRequester: ((String) -> Unit)? = null,
     private val startedAtEpochMillis: Long = System.currentTimeMillis(),
     private val commandBootstrapService: CommandBootstrapService? = null,
+    private val keywordResponseMediaService: KeywordResponseMediaService = KeywordResponseMediaService(configProvider),
 ) {
     private var engine: EmbeddedServer<NettyApplicationEngine, NettyApplicationEngine.Configuration>? = null
     private var loginService: AdminLoginService? = null
@@ -101,6 +107,7 @@ public class AdminServer(
                 mainTaskScheduler = taskScheduler,
                 startedAtEpochMillis = startedAtEpochMillis,
                 commandBootstrapService = commandBootstrapService,
+                keywordResponseMediaService = keywordResponseMediaService,
             ),
             loginService = adminLoginService,
             mediaService = AdminMediaService(
@@ -422,6 +429,38 @@ public fun Application.adminModule(context: AdminServerContext) {
                 if (!call.ensureAuthorized(context)) return@get
                 call.respondApi { context.service.incomingMessage(call.pathString("traceId")) }
             }
+            get("/keyword-responses") {
+                if (!call.ensureAuthorized(context)) return@get
+                call.respondApi { context.service.keywordResponses() }
+            }
+            post("/keyword-responses") {
+                if (!call.ensureAuthorized(context)) return@post
+                call.respondApi { context.service.saveKeywordResponse(call.receive()) }
+            }
+            delete("/keyword-responses/{id}") {
+                if (!call.ensureAuthorized(context)) return@delete
+                call.respondApi { context.service.deleteKeywordResponse(call.pathInt("id")) }
+            }
+            delete("/keyword-response-overrides/{id}") {
+                if (!call.ensureAuthorized(context)) return@delete
+                call.respondApi { context.service.deleteKeywordResponseOverride(call.pathInt("id")) }
+            }
+            post("/keyword-response-media") {
+                if (!call.ensureAuthorized(context)) return@post
+                val declaredLength = call.request.headers[HttpHeaders.ContentLength]?.toLongOrNull()
+                val maxBytes = context.service.keywordImageMaxBytes()
+                if (declaredLength != null && declaredLength > maxBytes) {
+                    call.respond(HttpStatusCode.PayloadTooLarge, ErrorResponse("图片超过大小限制"))
+                    return@post
+                }
+                val body = call.receiveChannel()
+                val bytes = body.readRemaining(maxBytes + 1).use { it.readByteArray() }
+                if (bytes.size.toLong() > maxBytes) {
+                    call.respond(HttpStatusCode.PayloadTooLarge, ErrorResponse("图片超过大小限制"))
+                    return@post
+                }
+                call.respondApi { context.service.storeKeywordImage(bytes) }
+            }
             post("/message-forwards") {
                 if (!call.ensureAuthorized(context)) return@post
                 call.respondApi { context.service.forwardMessage(call.receive()) }
@@ -429,8 +468,9 @@ public fun Application.adminModule(context: AdminServerContext) {
             get("/media/image") {
                 if (!call.ensureAuthorized(context)) return@get
                 call.respondMedia {
-                    context.mediaService.image(
-                        uri = call.request.queryParameters["uri"] ?: throw IllegalArgumentException("缺少图片地址"),
+                    val uri = call.request.queryParameters["uri"] ?: throw IllegalArgumentException("缺少图片地址")
+                    if (uri.startsWith(KEYWORD_MEDIA_PREFIX)) context.service.keywordImage(uri) else context.mediaService.image(
+                        uri = uri,
                         platformId = call.request.queryParameters["platformId"],
                         kind = call.request.queryParameters["kind"].toMediaKind(),
                     )

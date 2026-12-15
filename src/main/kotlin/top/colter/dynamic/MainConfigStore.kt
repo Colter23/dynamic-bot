@@ -21,6 +21,8 @@ import top.colter.dynamic.draw.DrawLayoutRegistry
 import top.colter.dynamic.draw.DrawThemeFactory
 import top.colter.dynamic.listener.PushTemplateRenderer
 import top.colter.dynamic.template.MessageTemplateEngine
+import top.colter.dynamic.command.CommandParser
+import top.colter.dynamic.data.normalizeKeyword
 import top.colter.dynamic.template.TemplateContentKind
 import top.colter.dynamic.template.value
 
@@ -176,6 +178,24 @@ public object MainConfigForms {
                     section = "消息模板",
                     description = "按来源平台和用途设置模板。空白覆盖表示继承；视频仅在链接解析且模板包含 {video} 时下载。",
                     component = "MESSAGE_TEMPLATES",
+                ),
+                ConfigFieldSpec(
+                    path = "dynamicReplies",
+                    label = "动态引用回复",
+                    type = ConfigFieldType.JSON,
+                    section = "命令",
+                    description = "触发词只对引用 Bot 动态推送或动态链接解析结果的消息生效，每行一个，留空关闭对应动作。\n" +
+                        "原文模板使用 {content}，原图模板使用 {images}。两者都可使用 {name}（发布者）、{link}（链接）和 {time}（发布时间）。来源平台模板留空时继承全局模板。",
+                    component = "DYNAMIC_REPLIES",
+                ),
+                ConfigFieldSpec(
+                    path = "keywordMemory.prefixes",
+                    label = "关键词记忆前缀",
+                    type = ConfigFieldType.JSON,
+                    section = "命令",
+                    description = "每行一个前缀。默认格式为「记忆 本周直播表」，中间空格可省略，且需要引用要保存的消息。\n" +
+                        "清空前缀只停止接收新的记忆更新，不影响已保存的内容。",
+                    component = "TEXT_LIST",
                 ),
                 ConfigFieldSpec(
                     path = "command.prefix",
@@ -887,7 +907,7 @@ public object MainConfigForms {
 
     private fun ConfigFieldSpec.withMainConfigPresentation(): ConfigFieldSpec {
         val groupedSection = when {
-            path.startsWith("command.") ||
+            path.startsWith("command.") || path.startsWith("keywordMemory.") || path == "dynamicReplies" ||
                 path.startsWith("subscription.") ||
                 path.startsWith("notifications.") -> "基础设置"
             (path == "templates" || path.startsWith("templates.")) ||
@@ -916,6 +936,7 @@ public object MainConfigForms {
         )
         val fieldOrder = listOf(
             "command.prefix",
+            "keywordMemory.prefixes",
             "command.permissions",
             "command.requirePermissionRule",
             "subscription.autoFollowPublisherOnSubscribe",
@@ -1014,6 +1035,26 @@ public object MainConfigForms {
         PushTemplateRenderer.validateForwardBlockSyntax(config.templates.liveStarted)
         PushTemplateRenderer.validateForwardBlockSyntax(config.templates.liveEnded)
         require(config.command.prefix.isNotBlank()) { "命令前缀不能为空" }
+        val memoryPrefixes = config.keywordMemory.prefixes.map(::normalizeKeyword)
+        require(memoryPrefixes.size <= 20 && memoryPrefixes.all { it.length in 1..40 && it.none(Char::isISOControl) }) {
+            "最多允许 20 个记忆前缀，每个为 1 至 40 个字符"
+        }
+        require(memoryPrefixes.distinct().size == memoryPrefixes.size) { "关键词记忆前缀不能重复" }
+        require(memoryPrefixes.none { CommandParser.parse(it, config.command.prefix) != null }) { "关键词记忆前缀不能使用命令前缀" }
+        val dynamicTriggers = config.dynamicReplies.textTriggers + config.dynamicReplies.imageTriggers
+        require(dynamicTriggers.all { it.trim().length in 1..160 && CommandParser.parse(it, config.command.prefix) == null }) {
+            "动态原文或原图触发词必须为 1 至 160 个字符，且不能使用命令前缀"
+        }
+        require(dynamicTriggers.map(::normalizeKeyword).distinct().size == dynamicTriggers.size) {
+            "动态原文与原图触发词不能重复"
+        }
+        val platformTemplates = config.dynamicReplies.platforms.map { it.platformId.trim().lowercase() }
+        require(platformTemplates.none(String::isBlank) && platformTemplates.distinct().size == platformTemplates.size) {
+            "动态回复模板的平台不能为空或重复"
+        }
+        (listOf(config.dynamicReplies.textTemplate, config.dynamicReplies.imageTemplate) + config.dynamicReplies.platforms.flatMap { listOf(it.textTemplate, it.imageTemplate) })
+            .filter(String::isNotBlank)
+            .forEach(MessageTemplateEngine::compile)
         config.command.permissions.forEachIndexed { index, rule ->
             require(rule.commandPath.isNotBlank()) { "command.permissions[$index].commandPath 不能为空" }
             require(rule.platformId.isNotBlank()) { "command.permissions[$index].platformId 不能为空" }

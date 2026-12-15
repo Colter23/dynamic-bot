@@ -1,0 +1,58 @@
+<div class="page-host" data-page-root data-page="keywords">
+  <section class="page keywords-page" aria-label="关键词管理">
+    <div class="keyword-page-toolbar">
+      <div class="message-tab-bar keyword-view-tabs" role="tablist" aria-label="关键词视图">
+        <button type="button" class="message-tab-button active" id="keyword-rules-tab" role="tab" data-keyword-view="rules" aria-selected="true" aria-controls="keyword-rules-panel">关键词规则 <small data-keyword-count="rules" aria-hidden="true">–</small></button>
+        <button type="button" class="message-tab-button" id="keyword-memory-tab" role="tab" data-keyword-view="memory" aria-selected="false" aria-controls="keyword-memory-panel" tabindex="-1">会话记忆 <small data-keyword-count="memory" aria-hidden="true">–</small></button>
+      </div>
+      <div class="keyword-page-actions">
+        <button type="button" class="secondary keyword-tool-button" title="刷新列表" aria-label="刷新列表" data-action="refresh-keywords">
+          <svg class="keyword-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5m5 4a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16m0 5v-5h5"/></svg>
+        </button>
+        <details class="keyword-settings" data-keyword-settings>
+          <summary class="keyword-tool-button" title="关键词设置" aria-label="关键词设置">
+            <svg class="keyword-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 4h-7m-4 0H3m18 8h-9m-4 0H3m18 8h-5m-4 0H3M14 2v4m-6 4v4m8 4v4"/></svg>
+          </summary>
+          <div class="keyword-settings-list">
+            <button type="button" class="ghost compact" data-action="configure-keyword-memory" title="保存会话记忆时使用的前缀">记忆前缀</button>
+            <button type="button" class="ghost compact" data-action="configure-dynamic-replies" title="原文、原图的触发词与模板">动态引用设置</button>
+          </div>
+        </details>
+        <button type="button" class="primary compact keyword-add-rule" data-action="add-keyword">
+          <svg class="keyword-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>新增关键词
+        </button>
+      </div>
+    </div>
+    <section class="keyword-tab-panel" id="keyword-rules-panel" role="tabpanel" aria-labelledby="keyword-rules-tab">
+      <p class="keyword-hint">按整条文本匹配关键词或别名，忽略首尾空白和英文大小写。</p>
+      <div class="keyword-list-toolbar">
+        <div class="keyword-search-field">
+          <svg class="keyword-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16 16 4 4"/></svg>
+          <input type="search" data-keyword-search placeholder="搜索关键词或目标 ID" aria-label="搜索关键词、别名、平台或目标 ID">
+        </div>
+        <select class="keyword-list-filter" data-keyword-rule-type aria-label="规则类型">
+          <option value="">全部类型</option><option value="static">静态</option><option value="dynamic">动态</option>
+        </select>
+        <span class="keyword-list-meta" data-keyword-summary aria-live="polite"></span>
+      </div>
+      <div data-keyword-definitions></div>
+    </section>
+    <section class="keyword-tab-panel" id="keyword-memory-panel" role="tabpanel" aria-labelledby="keyword-memory-tab" hidden>
+      <p class="keyword-hint">每条记忆只在对应会话中生效，到期后回退到默认回复。</p>
+      <div class="keyword-list-toolbar">
+        <div class="keyword-search-field">
+          <svg class="keyword-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16 16 4 4"/></svg>
+          <input type="search" data-keyword-memory-search placeholder="搜索关键词或目标 ID" aria-label="搜索会话记忆的关键词、平台或目标 ID">
+        </div>
+        <select class="keyword-list-filter" data-keyword-memory-state aria-label="记忆状态">
+          <option value="">全部状态</option><option value="active">有效</option><option value="expired">已过期</option><option value="suspended">不生效</option>
+        </select>
+        <div class="keyword-list-meta">
+          <span data-keyword-memory-summary aria-live="polite"></span>
+          <span class="keyword-media-meter" data-keyword-media-usage></span>
+        </div>
+      </div>
+      <div data-keyword-overrides></div>
+    </section>
+  </section>
+</div>

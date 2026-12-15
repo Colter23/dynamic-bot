@@ -21,6 +21,10 @@ import top.colter.dynamic.table.LinkParseTargetConfigTable
 import top.colter.dynamic.table.MessageDeliveryTable
 import top.colter.dynamic.table.MessageOutboxTable
 import top.colter.dynamic.table.MessageSinkReceiptTable
+import top.colter.dynamic.table.KeywordResponseTable
+import top.colter.dynamic.table.KeywordResponseOverrideTable
+import top.colter.dynamic.table.KeywordResponseMediaTable
+import top.colter.dynamic.table.KeywordResponseEventTable
 import top.colter.dynamic.table.PublisherDrawThemeTable
 import top.colter.dynamic.table.PublisherLiveRecordTable
 import top.colter.dynamic.table.PublisherLiveStatusTable
@@ -167,6 +171,10 @@ private val SCHEMA_TABLES: Array<Table> = arrayOf(
     MessageOutboxTable,
     MessageDeliveryTable,
     MessageSinkReceiptTable,
+    KeywordResponseTable,
+    KeywordResponseOverrideTable,
+    KeywordResponseMediaTable,
+    KeywordResponseEventTable,
 )
 
 // 字段改名/数据搬运迁移追加到这里；操作必须幂等，剩余建表/补列/删旧列交给 MigrationUtils 对齐。
@@ -308,6 +316,35 @@ private val DATABASE_MIGRATIONS: List<DatabaseMigration> = listOf(
             exec(
                 "ALTER TABLE ${quoteIdentifier("message_sink_receipt")} " +
                     "ADD COLUMN ${quoteIdentifier("recallable")} BOOLEAN NOT NULL DEFAULT 1",
+            )
+        }
+    },
+    DatabaseMigration(
+        id = "message-sink-receipt-platform-reference-id",
+        description = "消息发送回执增加平台引用消息标识",
+    ) {
+        if (tableExists("message_sink_receipt") && !columnExists("message_sink_receipt", "platform_reference_id")) {
+            exec(
+                "ALTER TABLE ${quoteIdentifier("message_sink_receipt")} " +
+                    "ADD COLUMN ${quoteIdentifier("platform_reference_id")} VARCHAR(255) NULL",
+            )
+        }
+    },
+    DatabaseMigration(
+        id = "keyword-response-memory-policy",
+        description = "将已有关键词的会话覆盖设置迁移为动态记忆策略，默认回复改为永久有效",
+    ) {
+        if (columnExists("keyword_response", "override_ttl_seconds") && !columnExists("keyword_response", "memory_json")) {
+            exec("ALTER TABLE keyword_response ADD COLUMN memory_json TEXT NULL")
+            exec(
+                """
+                UPDATE keyword_response
+                SET memory_json = json_object(
+                    'expiry', json_object('type', 'AFTER_SAVE', 'seconds', override_ttl_seconds),
+                    'allowAllMembersToUpdate', json(CASE WHEN allow_all_members_update THEN 'true' ELSE 'false' END),
+                    'expiredText', expired_text
+                )
+                """.trimIndent(),
             )
         }
     },

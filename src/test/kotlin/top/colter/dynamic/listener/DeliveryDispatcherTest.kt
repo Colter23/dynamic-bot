@@ -178,6 +178,27 @@ class DeliveryDispatcherTest {
     }
 
     @Test
+    fun `account-bound reply stays on its transport and never falls back to another bot`() = runBlocking {
+        initDb("account-bound-reply")
+        val target = testTargetAddress("qq", TargetKind.GROUP, "10001", accountId = "bot-b")
+        val preferredTransport = RoutedRecordingSink(listOf("bot-a", "bot-b")) { _, _ ->
+            MessageSendResult.failed("指定账号不可用", retryable = true)
+        }
+        val otherTransport = RoutedRecordingSink(listOf("bot-b"), transportId = "alternate")
+        val dispatcher = dispatcher(otherTransport, preferredTransport, routing = primaryBackupRouting())
+        val request = MessageSendRequest(testMessage("account-reply", target).copy(replyToMessageId = "platform-event-id"), target)
+
+        assertIs<MessageSendResult.Failed>(dispatcher.sendAccountReply(request, "onebot"))
+        assertEquals(listOf("bot-b:account-reply"), preferredTransport.sent)
+        assertEquals("platform-event-id", preferredTransport.sentMessages.single().replyToMessageId)
+        assertTrue(otherTransport.sent.isEmpty())
+
+        assertIs<MessageSendResult.Failed>(dispatcher.sendAccountReply(request, "missing-transport"))
+        assertEquals(1, preferredTransport.sent.size)
+        assertTrue(otherTransport.sent.isEmpty())
+    }
+
+    @Test
     fun `routed sink should cooldown failed primary route`() = runBlocking {
         initDb("route-cooldown")
         val sink = RoutedRecordingSink(
@@ -727,11 +748,11 @@ class DeliveryDispatcherTest {
         private val accountIds: List<String>,
         private val features: Set<MessageSinkFeature> = emptySet(),
         private val routeProfileIds: Map<String, String> = emptyMap(),
+        override val transportId: String = "onebot",
         private val result: (String, MessageSendRequest) -> MessageSendResult = { accountId, request ->
             MessageSendResult.sent("receipt-${request.message.id}", sinkAccountId = accountId)
         },
     ) : AccountRoutedMessageSinkPlugin {
-        override val transportId: String = "onebot"
         override val supportedMessageFeatures: Set<MessageSinkFeature> = features
         override val supportedTargetPlatforms: Set<PlatformId> = setOf(PlatformId.of("qq"))
         override val supportedTargetKinds: Set<TargetKind> = setOf(TargetKind.GROUP)
@@ -742,7 +763,7 @@ class DeliveryDispatcherTest {
         override suspend fun listMessageSinkRoutes(target: TargetAddress?): List<MessageSinkRoute> {
             return accountIds.map { accountId ->
                 MessageSinkRoute(
-                    routeId = "onebot:qq:$accountId",
+                    routeId = "$transportId:qq:$accountId",
                     transportId = transportId,
                     targetPlatformId = PlatformId.of("qq"),
                     accountId = accountId,

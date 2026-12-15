@@ -92,13 +92,23 @@ public class DeliveryDispatcher(
         stats
     }
 
-    public suspend fun sendNow(request: MessageSendRequest): MessageSendResult {
+    public suspend fun sendNow(request: MessageSendRequest): MessageSendResult = sendNow(request, null, null)
+
+    internal suspend fun sendAccountReply(request: MessageSendRequest, transportId: String): MessageSendResult {
+        val accountId = request.target.accountId?.trim()?.takeIf(String::isNotBlank)
+            ?: return MessageSendResult.failed("引用回复缺少 Bot 账号", retryable = false)
+        return sendNow(request, accountId, transportId)
+    }
+
+    private suspend fun sendNow(request: MessageSendRequest, requiredAccountId: String?, transportId: String?): MessageSendResult {
         targetStateFailure(request)?.let { return it }
 
-        val routed = resolveRoutedSinks(request.target)
+        val routed = resolveRoutedSinks(request.target, transportId)
         if (routed.routedSinkIds.isNotEmpty()) {
             return accountRouter.sendMessage(
-                candidates = routed.candidates,
+                candidates = if (requiredAccountId == null) routed.candidates else routed.candidates.filter {
+                    it.route.accountId == requiredAccountId
+                },
                 policy = routingConfigProvider().policyFor(request.target.platformId.value),
                 request = request,
                 prepareRequest = { candidate ->
@@ -112,7 +122,7 @@ public class DeliveryDispatcher(
             )
         }
 
-        return when (val direct = resolveDirectSink(request.target)) {
+        return when (val direct = resolveDirectSink(request.target, transportId)) {
             is DirectSinkResolveResult.Found -> sendWithDirectSink(
                 prepareDirectSendRequest(request, direct.sink),
                 direct.sink,
@@ -393,12 +403,13 @@ public class DeliveryDispatcher(
         }
     }
 
-    private suspend fun resolveRoutedSinks(target: TargetAddress): RoutedSinkResolveResult {
+    private suspend fun resolveRoutedSinks(target: TargetAddress, transportId: String? = null): RoutedSinkResolveResult {
         val routedSinkIds = mutableListOf<String>()
         val candidates = mutableListOf<MessageSinkRouteCandidate>()
         sinkProvider().forEach { handle ->
             val sink = handle.instance
-            if (sink !is AccountRoutedMessageSinkPlugin || !sink.supportsTarget(target)) return@forEach
+            if (sink !is AccountRoutedMessageSinkPlugin || !sink.supportsTarget(target) ||
+                (transportId != null && sink.transportId != transportId)) return@forEach
             val pluginId = handle.info.descriptor.id
             routedSinkIds += pluginId
             val routes = runCatching { sink.listMessageSinkRoutes(target) }
@@ -407,7 +418,7 @@ public class DeliveryDispatcher(
                     emptyList()
                 }
             routes
-                .filter { it.targetPlatformId == target.platformId }
+                .filter { it.targetPlatformId == target.platformId && (transportId == null || it.transportId == transportId) }
                 .mapTo(candidates) { route ->
                     MessageSinkRouteCandidate(pluginId = pluginId, sink = sink, route = route)
                 }
@@ -415,11 +426,12 @@ public class DeliveryDispatcher(
         return RoutedSinkResolveResult(routedSinkIds = routedSinkIds.distinct(), candidates = candidates)
     }
 
-    private fun resolveDirectSink(target: TargetAddress): DirectSinkResolveResult {
+    private fun resolveDirectSink(target: TargetAddress, transportId: String? = null): DirectSinkResolveResult {
         val matches = sinkProvider()
             .filter { handle ->
                 val sink = handle.instance
-                sink !is AccountRoutedMessageSinkPlugin && sink.supportsTarget(target)
+                sink !is AccountRoutedMessageSinkPlugin && sink.supportsTarget(target) &&
+                    (transportId == null || sink.transportId == transportId)
             }
         return when (matches.size) {
             0 -> DirectSinkResolveResult.NotFound
@@ -445,11 +457,13 @@ public class DeliveryDispatcher(
             is MessageSendResult.Sent -> copy(
                 receipts = receipts.map { receipt ->
                     receipt.copy(sinkTransportId = receipt.sinkTransportId ?: transportId)
+                        .withPlatformReference(receipt.platformReferenceId)
                 },
             )
             is MessageSendResult.PartiallySent -> copy(
                 receipts = receipts.map { receipt ->
                     receipt.copy(sinkTransportId = receipt.sinkTransportId ?: transportId)
+                        .withPlatformReference(receipt.platformReferenceId)
                 },
             )
             is MessageSendResult.Uncertain -> copy(sinkTransportId = sinkTransportId ?: transportId)

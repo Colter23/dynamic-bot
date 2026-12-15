@@ -14,6 +14,7 @@ import top.colter.dynamic.command.CommandParser
 import top.colter.dynamic.command.ClaimCommandHandler
 import top.colter.dynamic.command.ParsedCommand
 import top.colter.dynamic.command.PendingSubscriptionSelection
+import top.colter.dynamic.command.isKeywordForgetCommand
 import top.colter.dynamic.core.command.CommandInvocation
 import top.colter.dynamic.core.data.CommandRole
 import top.colter.dynamic.core.data.CommandContext
@@ -40,6 +41,7 @@ import top.colter.dynamic.link.LinkParseService
 import top.colter.dynamic.link.LinkUrlExtractor
 import top.colter.dynamic.repository.IncomingAuditWriteRequest
 import top.colter.dynamic.repository.IncomingMessageAuditRepository
+import top.colter.dynamic.repository.KeywordResponseRepository
 import top.colter.dynamic.repository.SubscriberStateCache
 
 internal fun interface IncomingMessageAuditRecorder {
@@ -66,6 +68,7 @@ internal class IncomingMessagePipeline(
     private val commandBootstrapService: CommandBootstrapService? = null,
     private val pendingSelectionResolver: ((CommandContext, String) -> PendingSubscriptionSelection?)? = null,
     private val claimDeduplicator: ClaimMessageDeduplicator = ClaimMessageDeduplicator(),
+    private val keywordResponseService: KeywordResponseService? = null,
 ) {
     private val processingLocks = Array(64) { Mutex() }
     private val startedTraces = LinkedHashSet<String>()
@@ -105,8 +108,22 @@ internal class IncomingMessagePipeline(
         }
         val selection = pendingSelectionResolver?.invoke(commandContext, selectionText)
         val commandText = selection?.let { "$commandPrefix subscribe #${it.index} ${it.batchId}" } ?: rawText
-        val isCommand = commandText.isNotBlank() && CommandParser.parse(commandText, commandPrefix) != null
-        val linkUrls = if (isCommand) {
+        val isCommand = selection != null || parsed != null
+        val forgetCommand = selection == null && isKeywordForgetCommand(parsed?.commandName)
+        if (forgetCommand && (!shouldDispatchCommand(commandContext, requireCanonical = true) ||
+                incomingBotAccountSelector.isKnownBotSender(commandContext))) return
+        val keywordReply = if (isCommand) null else keywordResponseService?.match(message, config)
+        if (keywordReply != null) {
+            val keywordContext = commandContext.withKeywordMention(message)
+            if (incomingBotAccountSelector.isKnownBotSender(keywordContext)) return
+            val accepts = when (keywordReply) {
+                // Passive reply IDs are only valid for the account that observed this event.
+                is KeywordReply.Dynamic -> keywordReply.sendingBotAccountId == message.keywordReceivingBotAccountId()
+                else -> incomingBotAccountSelector.select(keywordContext).acceptsCanonical()
+            }
+            if (!accepts) return
+        }
+        val linkUrls = if (isCommand || keywordReply != null) {
             emptyList()
         } else {
             message.linkUrls(config.linkParsing.platformCardLinksEnabled)
@@ -135,32 +152,42 @@ internal class IncomingMessagePipeline(
             rawText = rawText,
             intent = intent,
         )
-        val recordPolicy = resolveRecordPolicy(intent, request.recordPolicyHint, auditModeResolver(dispatchContext))
+        val recordPolicy = if (intent == IncomingMessageIntent.Command || keywordReply != null) {
+            IncomingMessageRecordPolicy.Audit
+        } else {
+            resolveRecordPolicy(intent, request.recordPolicyHint, auditModeResolver(dispatchContext))
+        }
         if (recordPolicy == IncomingMessageRecordPolicy.None) {
-            dispatch(dispatchContext, commandText, linkUrls, hasSupportedLinks)
+            dispatch(dispatchContext, commandText, linkUrls, hasSupportedLinks, config)
             return
         }
         // 审计存在只表示收到了消息，不表示命令/链接已经执行。串行化同一 trace 的重投，
         // 未开始的消息可在重投时恢复；已经开始的处理可能有副作用，不自动重放。
         val started = processingLocks[(traceId.hashCode() and Int.MAX_VALUE) % processingLocks.size].withLock {
             if (synchronized(startedTraces) { traceId in startedTraces }) return@withLock false
-            auditRecorder.recordMessage(
-                IncomingAuditWriteRequest(
-                    sourcePlugin = sourcePlugin,
-                    message = message,
-                    traceId = traceId,
-                    replyToMessageId = replyToMessageId,
-                    intent = intent,
-                    recordPolicy = recordPolicy,
-                    receivedAtEpochSeconds = request.receivedAtEpochSeconds ?: System.currentTimeMillis() / 1000,
-                    dedupeKey = request.dedupeKey,
-                    sourceEventId = request.sourceEventId,
-                ),
+            val coroutine = currentCoroutineContext()
+            coroutine.ensureActive()
+            val auditRequest = IncomingAuditWriteRequest(
+                sourcePlugin = sourcePlugin,
+                message = message,
+                traceId = traceId,
+                replyToMessageId = replyToMessageId,
+                intent = intent,
+                recordPolicy = recordPolicy,
+                receivedAtEpochSeconds = request.receivedAtEpochSeconds ?: System.currentTimeMillis() / 1000,
+                dedupeKey = request.dedupeKey,
+                sourceEventId = request.sourceEventId,
             )
-            currentCoroutineContext().ensureActive()
-            if (!auditRecorder.tryBeginDispatch(traceId)) {
-                return@withLock false
+            val beginDispatch = {
+                auditRecorder.recordMessage(auditRequest)
+                coroutine.ensureActive()
+                auditRecorder.tryBeginDispatch(traceId)
             }
+            val claimed = if (keywordReply == null && !forgetCommand) beginDispatch() else {
+                val messageId = message.messageId.trim().ifEmpty { traceId }
+                KeywordResponseRepository.tryBeginMessage(message.target, messageId, beginDispatch)
+            }
+            if (!claimed) return@withLock false
             synchronized(startedTraces) {
                 if (startedTraces.size >= 4_096) {
                     startedTraces.iterator().also { it.next(); it.remove() }
@@ -171,7 +198,7 @@ internal class IncomingMessagePipeline(
         }
         if (!started) return
         try {
-            dispatch(dispatchContext, commandText, linkUrls, hasSupportedLinks)
+            dispatch(dispatchContext, commandText, linkUrls, hasSupportedLinks, config, keywordReply, forgetCommand)
             currentCoroutineContext().ensureActive()
             auditRecorder.markDispatchCompleted(traceId)
         } catch (error: Throwable) {
@@ -187,6 +214,9 @@ internal class IncomingMessagePipeline(
         commandText: String,
         linkUrls: List<String>,
         hasSupportedLinks: Boolean,
+        config: MainDynamicConfig,
+        keywordReply: KeywordReply? = null,
+        forgetCommand: Boolean = false,
     ) {
         val (message, sourcePlugin, traceId, replyToMessageId, commandContext, rawText, intent) = dispatchContext
         eventBus.broadcast(
@@ -199,7 +229,7 @@ internal class IncomingMessagePipeline(
         )
 
         if (intent == IncomingMessageIntent.Command) {
-            if (shouldDispatchCommand(commandContext)) {
+            if (forgetCommand || shouldDispatchCommand(commandContext)) {
                 eventBus.dispatch(
                     CommandEvent(
                         sourcePlugin = sourcePlugin,
@@ -210,6 +240,9 @@ internal class IncomingMessagePipeline(
                     ),
                 )
             }
+        } else if (keywordReply != null) {
+            keywordResponseService?.respond(dispatchContext, keywordReply, config)
+            return
         } else if (rawText.isNotBlank() || hasSupportedLinks) {
             eventBus.dispatch(
                 IncomingTextMessageEvent(
@@ -323,9 +356,9 @@ internal class IncomingMessagePipeline(
         return copy(accountId = normalized)
     }
 
-    private suspend fun shouldDispatchCommand(context: CommandContext): Boolean {
+    private suspend fun shouldDispatchCommand(context: CommandContext, requireCanonical: Boolean = false): Boolean {
         val mode = configProvider().command.receiveMode
-        if (mode == CommandReceiveMode.ANY) return true
+        if (mode == CommandReceiveMode.ANY && !requireCanonical) return true
         val selection = incomingBotAccountSelector.select(context)
         if (selection.currentBotAccountId == null) return true
         if (selection.currentBotMentioned) return true
@@ -376,11 +409,16 @@ internal class IncomingMessagePipeline(
 
     private fun IncomingMessage.commandMentionedAccountIds(): Set<String> {
         val botId = botAccountId?.trim()?.takeIf { it.isNotBlank() }
-        if (target.kind != TargetKind.USER || botId == null) {
-            return mentions.mapNotNullTo(linkedSetOf()) { it.trim().takeIf(String::isNotBlank) }
-        }
         return mentions.mapNotNullTo(linkedSetOf()) { it.trim().takeIf(String::isNotBlank) }
-            .also { it += botId }
+            .also { if (target.kind == TargetKind.USER && botId != null) it += botId }
+    }
+
+    private fun CommandContext.withKeywordMention(message: IncomingMessage): CommandContext {
+        val botId = botAccountId ?: return this
+        if (botId in mentionedAccountIds) return this
+        return if (message.segments.any { it is IncomingMessageSegment.Mention && !it.all && it.targetId.trim() == botId }) {
+            copy(mentionedAccountIds = mentionedAccountIds + botId)
+        } else this
     }
 
     private fun IncomingMessage.commandText(): String {
@@ -410,6 +448,7 @@ internal class IncomingMessagePipeline(
                     }
                     builder.append(segment.text)
                 }
+                is IncomingMessageSegment.Reply -> Unit
                 else -> {
                     if (builder.isEmpty() && !seenBotMention) return normalizedText
                 }

@@ -15,6 +15,8 @@ import top.colter.dynamic.core.plugin.PluginDescriptor
 import top.colter.dynamic.plugin.PluginInfo
 import top.colter.dynamic.plugin.PluginInstallResult
 import top.colter.dynamic.plugin.PluginScanner
+import top.colter.dynamic.plugin.hasCompatiblePluginApi
+import top.colter.dynamic.plugin.supportedPluginApiMajors
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.InetSocketAddress
@@ -276,7 +278,7 @@ public class PluginCatalogService(
         val selectedTag = if (source.tagsByApiMajor.isEmpty()) {
             source.tag
         } else {
-            source.tagsByApiMajor[CORE_PLUGIN_API_VERSION.substringBefore('.')]
+            supportedPluginApiMajors.firstNotNullOfOrNull { source.tagsByApiMajor[it.toString()] }
                 ?: error("插件没有适用于当前 API 的发布源：repo=${source.repository}，api=$CORE_PLUGIN_API_VERSION")
         }
         val releasePath = selectedTag
@@ -401,7 +403,7 @@ public class PluginCatalogService(
     }
 
     private fun requireInstallable(item: PluginCatalogItem) {
-        require(item.apiVersion.hasCompatibleApiMajor()) {
+        require(item.apiVersion.hasCompatiblePluginApi()) {
             "插件 API 版本不兼容：pluginId=${item.id}，catalog=${item.apiVersion}，current=$CORE_PLUGIN_API_VERSION"
         }
         requireHttpsUrl(item.downloadUrl, "插件下载地址")
@@ -484,7 +486,7 @@ public class PluginCatalogService(
     }
 
     private fun PluginCatalogItem.catalogStatus(installed: PluginInfo?): PluginCatalogStatus {
-        if (!apiVersion.hasCompatibleApiMajor()) return PluginCatalogStatus.INCOMPATIBLE
+        if (!apiVersion.hasCompatiblePluginApi()) return PluginCatalogStatus.INCOMPATIBLE
         if (installed == null) return PluginCatalogStatus.NOT_INSTALLED
         return if (comparePluginVersions(version, installed.descriptor.version) > 0) {
             PluginCatalogStatus.UPDATE_AVAILABLE
@@ -829,9 +831,6 @@ private enum class PluginCatalogStatus {
     INCOMPATIBLE,
     RESOLVE_FAILED,
 }
-
-private fun String.hasCompatibleApiMajor(): Boolean =
-    substringBefore('.').toIntOrNull() == CORE_PLUGIN_API_VERSION.substringBefore('.').toIntOrNull()
 
 private fun requireHttpsUrl(url: String, label: String) {
     val scheme = runCatching { URI(url).scheme }.getOrNull()
