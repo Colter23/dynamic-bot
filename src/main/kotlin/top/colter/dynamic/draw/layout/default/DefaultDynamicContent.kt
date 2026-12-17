@@ -1,5 +1,6 @@
 ﻿package top.colter.dynamic.draw.layout.default
 
+import org.jetbrains.skia.Canvas
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.paragraph.Alignment
 import org.jetbrains.skia.paragraph.TextStyle
@@ -16,19 +17,32 @@ import top.colter.dynamic.core.data.TextBlock
 import top.colter.dynamic.draw.DrawConfig
 import top.colter.skiko.Dp
 import top.colter.skiko.Modifier
+import top.colter.skiko.background
+import top.colter.skiko.data.LayoutAlignment
 import top.colter.skiko.data.RichParagraphBuilder
 import top.colter.skiko.data.TextEmphasis
 import top.colter.skiko.dp
 import top.colter.skiko.fillMaxWidth
+import top.colter.skiko.fillWidth
+import top.colter.skiko.height
 import top.colter.skiko.layout.AutoSizeRichText
+import top.colter.skiko.layout.BalancedRichTextFontSizeSelector
+import top.colter.skiko.layout.Box
+import top.colter.skiko.layout.Column
 import top.colter.skiko.layout.Layout
+import top.colter.skiko.layout.LayoutBounds
+import top.colter.skiko.layout.RichTextFontSizeSelector
+import top.colter.skiko.layout.Row
+import top.colter.skiko.layout.Text
 import top.colter.skiko.margin
+import top.colter.skiko.maxWidth
 import top.colter.skiko.px
 import top.colter.skiko.withAlpha
 
 private const val SHORT_CONTENT_CHARS = 16
 private const val NORMAL_CONTENT_CHARS = 120
 private const val LONG_CONTENT_CHARS = 420
+private const val MAX_CONTENT_LINES = 50
 private const val MAX_CONTENT_FONT_SIZE = 48f
 private const val NORMAL_CONTENT_FONT_SIZE = 36f
 private const val MIN_CONTENT_FONT_SIZE = 30f
@@ -49,18 +63,73 @@ internal fun Layout.drawDynamicContent(
     config: DrawConfig,
     bottomSpacing: Dp = 0.dp,
 ) {
-    if (content.nodes.isEmpty()) return
-
     val contentParts = content.resolveParts(config)
+    if (contentParts.isEmpty()) return
+
     val fontSizeRange = dynamicContentFontSizeRange(content)
-    AutoSizeRichText(
-        minFontSize = fontSizeRange.min,
-        maxFontSize = fontSizeRange.max,
-        fontSizeStep = FONT_SIZE_STEP.dp,
-        intrinsicAlignment = Alignment.JUSTIFY,
-        modifier = Modifier().margin(bottom = bottomSpacing).fillMaxWidth(),
-    ) { fontSize ->
-        buildDynamicContentParagraph(contentParts, config, fontSize)
+    Column(modifier = Modifier().fillMaxWidth().margin(bottom = bottomSpacing)) {
+        val note = DynamicContentOverflowNote(this, config.theme.mutedTextColor)
+        AutoSizeRichText(
+            minFontSize = fontSizeRange.min,
+            maxFontSize = fontSizeRange.max,
+            fontSizeStep = FONT_SIZE_STEP.dp,
+            maxLinesCount = MAX_CONTENT_LINES,
+            intrinsicAlignment = Alignment.JUSTIFY,
+            modifier = Modifier().fillMaxWidth(),
+            fontSizeSelector = RichTextFontSizeSelector { candidates, contentWidth ->
+                BalancedRichTextFontSizeSelector.select(candidates, contentWidth).also {
+                    note.visible = it.layout.didExceedMaxLines
+                }
+            },
+        ) { fontSize ->
+            buildDynamicContentParagraph(contentParts, config, fontSize)
+        }
+        // The note is measured after the body has selected its final layout.
+        child.add(note)
+    }
+}
+
+private class DynamicContentOverflowNote(parent: Layout, color: Int) :
+    Layout(modifier = Modifier().fillMaxWidth(), parentLayout = parent) {
+    var visible = false
+
+    private val footer by lazy {
+        Row(modifier = Modifier().fillMaxWidth().margin(top = 12.dp)) {
+            val ruleColor = color.withAlpha(0.35f)
+            overflowNoteRule(ruleColor, LayoutAlignment.RIGHT)
+            Text(
+                text = "后续正文已省略",
+                color = color,
+                fontSize = 24.dp,
+                alignment = LayoutAlignment.CENTER,
+                modifier = Modifier().margin(horizontal = 16.dp),
+            )
+            overflowNoteRule(ruleColor, LayoutAlignment.LEFT)
+        }
+        child.single()
+    }
+
+    override fun measure(deep: Boolean) {
+        preMeasure()
+        height = if (visible) footer.also { it.measure(deep) }.boxHeight else 0.dp
+        finishMeasure()
+    }
+
+    override fun place(bounds: LayoutBounds) {
+        if (visible) footer.place(bounds)
+    }
+
+    override fun draw(canvas: Canvas) {
+        if (visible) super.draw(canvas)
+    }
+}
+
+private fun Layout.overflowNoteRule(color: Int, alignment: LayoutAlignment) {
+    Box(modifier = Modifier().fillWidth(), alignment = LayoutAlignment.CENTER) {
+        Box(
+            modifier = Modifier().fillMaxWidth().maxWidth(36.dp).height(1.5f.dp).background(color),
+            alignment = alignment,
+        )
     }
 }
 
@@ -144,6 +213,20 @@ private fun DynamicContent.resolveParts(config: DrawConfig): List<DynamicContent
                         add(DynamicContentPart.Emoji(it.text, config.image(image)))
                     }
                 }
+            }
+        }
+
+        // Trailing blank lines should not consume the body line limit.
+        while (true) {
+            val tail = lastOrNull() as? DynamicContentPart.Text ?: break
+            val trimmed = tail.text.trimEnd()
+            if (trimmed.isEmpty()) {
+                removeAt(lastIndex)
+            } else {
+                if (trimmed.length != tail.text.length) {
+                    this[lastIndex] = tail.copy(text = trimmed)
+                }
+                break
             }
         }
     }

@@ -1,9 +1,13 @@
 package top.colter.dynamic.draw
 
+import kotlin.math.abs
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Color
 import org.jetbrains.skia.Image
 import top.colter.dynamic.DrawFontSettings
@@ -118,6 +122,89 @@ class DrawTest {
 
         assertEquals(1.5f, Dp.factor)
         assertTrue(image.width > 1000)
+    }
+
+    @Test
+    fun `draw should show a note only when dynamic text exceeds fifty lines`() {
+        val publisher = previewPublisher(id = "long-text-up", name = "长文记录本", header = "header1.png")
+        val images = imageGrid(count = 2)
+        val entries = listOf(
+            "沿着河边慢慢走了一段。",
+            "街角花店换了新的橱窗。",
+            "等到日落才想起要回家。",
+            "相机里还留着今天的风景。",
+        )
+        fun update(
+            lineCount: Int,
+            withImages: Boolean = false,
+            withTrailingWhitespace: Boolean = false,
+        ) = dynamicUpdate(
+            id = "preview-truncated-text",
+            publisher = publisher,
+            payload = DynamicPayload(
+                title = "周末手记",
+                blocks = buildList {
+                    val body = (1..lineCount).joinToString("\n") { line ->
+                        "第 $line 则：${entries[(line - 1) % entries.size]}"
+                    }
+                    add(if (withTrailingWhitespace) {
+                        richTextBlock(text("$body \n"), text("\n"), text(" \t"))
+                    } else {
+                        TextBlock(DynamicContent.text(body))
+                    })
+                    if (withImages) add(images)
+                },
+            ),
+        )
+
+        val fitting = update(50)
+        val fittingWithTrailingWhitespace = update(50, withTrailingWhitespace = true)
+        val overflowing = update(51)
+        val muchLonger = update(60)
+        val preview = update(60, withImages = true)
+        cacheMedia(preview)
+        for (layout in listOf("default", "minimal")) {
+            val themeColors = if (layout == "default") DEFAULT_THEME_COLORS else DARK_THEME_COLORS
+            val config = drawConfig(layout, DrawOrnament.LOGO, themeColors)
+            val noteColor = config.theme.mutedTextColor
+            val fittingHeight = renderDynamicImage(fitting, config).use {
+                assertNull(it.footerTextSpan(noteColor), "$layout: exactly fifty lines should not show a note")
+                it.height
+            }
+            renderDynamicImage(fittingWithTrailingWhitespace, config).use {
+                assertNull(it.footerTextSpan(noteColor), "$layout: trailing blank lines should not show a note")
+                assertEquals(fittingHeight, it.height, "$layout: trailing blank lines should not add height")
+            }
+            val overflowingHeight = renderDynamicImage(overflowing, config).use {
+                val note = assertNotNull(it.footerTextSpan(noteColor), "$layout: the note must be painted")
+                val offset = abs((note.first + note.last + 1) / 2f - it.width / 2f)
+                assertTrue(offset <= 4.dp.px, "$layout: the note must be centered (offset: $offset px)")
+                it.height
+            }
+            renderDynamicImage(muchLonger, config).use { image ->
+                assertTrue(overflowingHeight > fittingHeight, "$layout: only overflow should add space for the note")
+                assertEquals(overflowingHeight, image.height, "$layout: hidden lines should not increase height")
+            }
+            renderDynamicImage(preview, config).use { image ->
+                image.encodeToData()!!.use { data ->
+                    testOutput.resolve("${layout}_dynamic_truncation.png").writeBytes(data.bytes)
+                }
+            }
+        }
+    }
+
+    private fun Image.footerTextSpan(color: Int): IntRange? = Bitmap.makeFromImage(this).use { bitmap ->
+        val top = (height - 110.dp.px.toInt()).coerceAtLeast(0)
+        var left = width
+        var right = -1
+        for (y in top until height) {
+            for (x in 0 until width) {
+                if (bitmap.getColor(x, y) != color) continue
+                left = minOf(left, x)
+                right = maxOf(right, x)
+            }
+        }
+        if (left <= right) left..right else null
     }
 
     private fun dynamicPreviews(): List<PreviewCase> {
