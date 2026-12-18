@@ -82,6 +82,9 @@ import top.colter.dynamic.core.data.TargetKind
 import top.colter.dynamic.core.data.TextMatchMode
 import top.colter.dynamic.core.event.SubscriptionChangedEvent
 import top.colter.dynamic.core.event.SubscriptionChangeType
+import top.colter.dynamic.core.link.LinkResolution
+import top.colter.dynamic.core.link.LinkResolver
+import top.colter.dynamic.core.link.ParsedLink
 import top.colter.dynamic.core.plugin.PluginDescriptor
 import top.colter.dynamic.core.plugin.FollowActionResult
 import top.colter.dynamic.core.plugin.FollowActionStatus
@@ -636,6 +639,41 @@ class AdminServerTest {
         assertNotNull(SubscriberRepository.findByAddress(TargetAddress.of("qq", TargetKind.GROUP, "100")))
         assertEquals(0, plugin.queryFollowStateCalls)
         assertEquals(1, plugin.followPublisherCalls)
+    }
+
+    @Test
+    fun createSubscriptionShouldValidateLinkParseModesBeforeAnyMutation() = runBlocking {
+        initDb("admin-create-subscription-link-parse-modes")
+        val plugin = FakePublisherFollowPlugin()
+        val service = service(plugin)
+        val address = TargetAddress.of("qq", TargetKind.GROUP, "100")
+        val request = CreateSubscriptionRequest(
+            subscriberPlatform = "qq",
+            targetKind = "GROUP",
+            subscriberTargetId = "100",
+            subscriberLinkParseTriggerMode = "MENTION_ONLY",
+            subscriberLinkParsePlatformModes = mapOf("bilibili" to "ALWAYS"),
+            publisherPlatform = "bilibili",
+            publisherExternalId = "123",
+        )
+
+        assertFailsWith<IllegalArgumentException> {
+            service.createSubscription(request.copy(subscriberLinkParsePlatformModes = mapOf("bilibili" to "INVALID")))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            service.createSubscription(request.copy(subscriberLinkParseTriggerMode = "INVALID"))
+        }
+        assertTrue(PublisherRepository.findAll().isEmpty())
+        assertNull(SubscriberRepository.findByAddress(address))
+        assertTrue(LinkParseTargetConfigRepository.findAll().isEmpty())
+        assertTrue(SubscriptionRepository.findAll().isEmpty())
+        assertEquals(0, plugin.fetchPublisherInfoCalls)
+        assertEquals(0, plugin.followPublisherCalls)
+
+        service.createSubscription(request)
+        val config = assertNotNull(LinkParseTargetConfigRepository.findByAddress(address))
+        assertEquals(LinkParseTriggerMode.MENTION_ONLY, config.triggerMode)
+        assertEquals(mapOf("bilibili" to LinkParseTriggerMode.ALWAYS), config.platformTriggerModes)
     }
 
     @Test
@@ -2107,6 +2145,186 @@ class AdminServerTest {
     }
 
     @Test
+    fun linkParseResolversEndpointShouldListLoadedResolverPlugins() = testApplication {
+        initDb("admin-link-parse-resolvers")
+        val service = AdminService(
+            pluginProvider = { emptyList() },
+            linkResolverProvider = {
+                listOf(
+                    PluginHandle(
+                        PluginInfo(
+                            descriptor = PluginDescriptor("heibox-publisher", "小黑盒社区", "0.1.1", "Heibox"),
+                            capabilities = setOf(PluginCapability.LINK_RESOLVER),
+                            state = PluginState.LOADED,
+                            sourceJarPath = "plugins/heibox.jar",
+                        ),
+                        FakeAdminLinkResolver("heibox"),
+                    ),
+                    PluginHandle(
+                        PluginInfo(
+                            descriptor = PluginDescriptor("bilibili-publisher", "Bilibili 动态源插件", "0.0.8", "Bili"),
+                            capabilities = setOf(PluginCapability.LINK_RESOLVER),
+                            state = PluginState.ACTIVE,
+                            sourceJarPath = "plugins/bilibili.jar",
+                        ),
+                        FakeAdminLinkResolver("bilibili"),
+                    ),
+                )
+            },
+            publisherLookupResolver = { null },
+            publisherFollowResolver = { null },
+            configProvider = { MainDynamicConfig() },
+        )
+        application {
+            adminModule(
+                AdminServerContext(
+                    token = "test-token",
+                    service = service,
+                    loginService = AdminLoginService(loginProviderResolver = { null }),
+                ),
+            )
+        }
+
+        val response = client.get("/api/link-parse-resolvers") {
+            header(HttpHeaders.Authorization, "Bearer test-token")
+        }
+
+        assertEquals(HttpStatusCode.OK, response.status)
+        val body = response.bodyAsText()
+        assertTrue(body.contains("\"platformId\":\"bilibili\""))
+        assertTrue(body.contains("\"pluginName\":\"Bilibili 动态源插件\""))
+        assertTrue(body.contains("\"platformId\":\"heibox\""))
+        assertTrue(body.contains("\"pluginState\":\"LOADED\""))
+        assertTrue(body.indexOf("\"bilibili\"") < body.indexOf("\"heibox\""))
+    }
+
+    @Test
+    fun updateSubscriberShouldManagePlatformLinkParseModesWithoutClearingOnFallback() = runBlocking {
+        initDb("admin-update-subscriber-platform-link-parse")
+        val subscriber = SubscriberRepository.ensure(TargetAddress.of("qq", TargetKind.GROUP, "100"), "group")
+        val service = service(
+            plugin = FakePublisherFollowPlugin(),
+            config = MainDynamicConfig(
+                linkParsing = LinkParsingConfig(fallbackTriggerMode = LinkParseTriggerMode.DISABLED),
+            ),
+        )
+
+        val updated = service.updateSubscriber(
+            subscriber.id,
+            UpdateSubscriberRequest(
+                linkParseTriggerMode = "MENTION_ONLY",
+                linkParsePlatformModes = mapOf(
+                    "Bilibili" to "ALWAYS",
+                    "heibox" to "MENTION_ONLY",
+                    "weibo" to "INHERIT",
+                ),
+            ),
+        )
+
+        assertEquals("MENTION_ONLY", updated.linkParseTriggerMode)
+        assertEquals("CUSTOM", updated.linkParseConfigSource)
+        assertEquals(mapOf("bilibili" to "ALWAYS", "heibox" to "MENTION_ONLY"), updated.linkParsePlatformModes)
+
+        // 仅清除默认覆盖时，必须保留按插件覆盖
+        val clearedDefault = service.updateSubscriber(
+            subscriber.id,
+            UpdateSubscriberRequest(clearLinkParseTrigger = true),
+        )
+        assertNull(clearedDefault.linkParseTriggerMode)
+        assertEquals("FALLBACK", clearedDefault.linkParseConfigSource)
+        assertEquals("DISABLED", clearedDefault.effectiveLinkParseTriggerMode)
+        assertEquals(mapOf("bilibili" to "ALWAYS", "heibox" to "MENTION_ONLY"), clearedDefault.linkParsePlatformModes)
+
+        // 批量设置默认链接解析为 INHERIT 时，同样保留已有按插件覆盖
+        service.batchSubscribers(
+            BatchAdminActionRequest(
+                ids = listOf(subscriber.id),
+                action = "SET_LINK_PARSE",
+                linkParseTriggerMode = "INHERIT",
+            ),
+        )
+        assertEquals(
+            mapOf("bilibili" to LinkParseTriggerMode.ALWAYS, "heibox" to LinkParseTriggerMode.MENTION_ONLY),
+            LinkParseTargetConfigRepository.findByAddress(subscriber.address)?.platformTriggerModes,
+        )
+
+        // 非法模式校验必须在写库前失败，不影响现有数据
+        assertFailsWith<IllegalArgumentException> {
+            service.updateSubscriber(
+                subscriber.id,
+                UpdateSubscriberRequest(
+                    name = "不应写入",
+                    linkParsePlatformModes = mapOf("bilibili" to "INVALID_MODE"),
+                ),
+            )
+        }
+        assertEquals("group", SubscriberRepository.findById(subscriber.id)?.name)
+        assertEquals(
+            mapOf("bilibili" to LinkParseTriggerMode.ALWAYS, "heibox" to LinkParseTriggerMode.MENTION_ONLY),
+            LinkParseTargetConfigRepository.findByAddress(subscriber.address)?.platformTriggerModes,
+        )
+
+        // 传入空 map 清空所有插件覆盖后，整条配置随之清空
+        val clearedAll = service.updateSubscriber(
+            subscriber.id,
+            UpdateSubscriberRequest(linkParsePlatformModes = emptyMap()),
+        )
+        assertTrue(clearedAll.linkParsePlatformModes.isEmpty())
+        assertNull(LinkParseTargetConfigRepository.findByAddress(subscriber.address))
+
+        // 删除消息目标时级联清理按插件覆盖
+        service.updateSubscriber(
+            subscriber.id,
+            UpdateSubscriberRequest(linkParsePlatformModes = mapOf("bilibili" to "ALWAYS")),
+        )
+        service.deleteSubscriber(subscriber.id)
+        assertNull(LinkParseTargetConfigRepository.findByAddress(subscriber.address))
+    }
+
+    @Test
+    fun createSubscriberAndSubscriptionExportImportShouldPreservePlatformLinkParseModes() = runBlocking {
+        initDb("admin-platform-link-parse-export-import")
+        val service = service(FakePublisherFollowPlugin())
+        val createdSubscriber = service.createSubscriber(
+            CreateSubscriberRequest(
+                platformId = "qq",
+                targetKind = "GROUP",
+                externalId = "300",
+                linkParsePlatformModes = mapOf(
+                    "bilibili" to "ALWAYS",
+                    "heibox" to "MENTION_ONLY",
+                ),
+            ),
+        )
+
+        assertNull(createdSubscriber.linkParseTriggerMode)
+        assertEquals("FALLBACK", createdSubscriber.linkParseConfigSource)
+        assertEquals(mapOf("bilibili" to "ALWAYS", "heibox" to "MENTION_ONLY"), createdSubscriber.linkParsePlatformModes)
+
+        val createdSub = service.createSubscription(
+            CreateSubscriptionRequest(
+                subscriberId = createdSubscriber.id,
+                publisherPlatform = "bilibili",
+                publisherExternalId = "123",
+            ),
+        )
+        val exported = service.exportSubscriptions(SubscriptionExportRequest(listOf(createdSub.subscription.id)))
+        assertEquals(
+            mapOf("bilibili" to "ALWAYS", "heibox" to "MENTION_ONLY"),
+            exported.subscriptions.single().linkParsePlatformModes,
+        )
+
+        initDb("admin-platform-link-parse-import-target")
+        val imported = service.importSubscriptions(exported)
+        assertEquals(1, imported.created)
+        val importedSubscriber = service.subscribers().single()
+        assertEquals(
+            mapOf("bilibili" to "ALWAYS", "heibox" to "MENTION_ONLY"),
+            importedSubscriber.linkParsePlatformModes,
+        )
+    }
+
+    @Test
     fun updatePublisherShouldSetClearAndListDrawTheme() {
         initDb("admin-publisher-theme")
         val publisher = PublisherRepository.upsertInfo(testPublisherInfo(name = "demo-up")).value
@@ -2755,6 +2973,14 @@ class AdminServerTest {
             drawAssetRegistry = drawAssetRegistry,
             pluginManager = pluginManager,
         )
+    }
+
+    private class FakeAdminLinkResolver(platform: String) : LinkResolver {
+        override val platformId: PlatformId = PlatformId.of(platform)
+        override fun matchesLink(inputUrl: String): Boolean = false
+        override suspend fun parseLink(inputUrl: String): ParsedLink? = null
+        override suspend fun resolveLink(parsedLink: ParsedLink): LinkResolution =
+            LinkResolution.Failed(parsedLink, "unused")
     }
 
     private class FakeAdminPagePlugin : MessageSinkPlugin, PluginAdminPageProvider, PluginAdminApiProvider {

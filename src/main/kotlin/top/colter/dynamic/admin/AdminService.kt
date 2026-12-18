@@ -58,6 +58,8 @@ import top.colter.dynamic.core.data.policyType
 import top.colter.dynamic.event.EventBus
 import top.colter.dynamic.core.event.SubscriptionChangedEvent
 import top.colter.dynamic.core.event.SubscriptionChangeType
+import top.colter.dynamic.core.link.LinkResolver
+import top.colter.dynamic.link.normalizeLinkParseResolverPlatformId
 import top.colter.dynamic.message.OutboundMessageService
 import top.colter.dynamic.message.RENDER_VARIANT_MANUAL_FORWARD
 import top.colter.dynamic.core.plugin.AccountRoutedMessageSinkPlugin
@@ -152,6 +154,7 @@ public class AdminService(
     private val messageSinkProvider: () -> List<PluginHandle<MessageSinkPlugin>> = { emptyList() },
     private val publisherLoginProvider: () -> List<PluginHandle<PublisherLoginProvider>> = { emptyList() },
     private val publisherLookupProvider: () -> List<PluginHandle<PublisherLookupPlugin>> = { emptyList() },
+    private val linkResolverProvider: () -> List<PluginHandle<LinkResolver>> = { emptyList() },
     private val publisherLookupResolver: (String) -> PublisherLookupPlugin?,
     private val publisherFollowResolver: (String) -> PublisherFollowPlugin?,
     private val configurablePluginProvider: () -> List<PluginHandle<ConfigurablePlugin<*>>> = { emptyList() },
@@ -252,6 +255,7 @@ public class AdminService(
         messageSinkProvider = { pluginManager.getMessageSinkPlugins() },
         publisherLoginProvider = { pluginManager.getPublisherLoginProviders() },
         publisherLookupProvider = { pluginManager.getPublisherLookupPlugins() },
+        linkResolverProvider = { pluginManager.getLinkResolverPlugins(activeOnly = false) },
         publisherLookupResolver = { platformId -> pluginManager.findPublisherLookupPlugin(platformId) },
         publisherFollowResolver = { platformId -> pluginManager.findPublisherFollowPlugin(platformId) },
         configurablePluginProvider = { pluginManager.getConfigurablePlugins() },
@@ -1336,12 +1340,30 @@ public class AdminService(
         return SubscriberRepository.findAll()
             .sortedWith(compareBy<Subscriber> { it.platformId.value }.thenBy { it.kind.name }.thenBy { it.externalId })
             .map { subscriber ->
+                val linkParseConfig = linkParseConfigs[subscriber.address.stableValue()]
                 subscriber.toDto(
                     subscriptionCount = subscriptionCounts[subscriber.id]?.toLong() ?: 0,
-                    linkParseTriggerMode = linkParseConfigs[subscriber.address.stableValue()]?.triggerMode,
+                    linkParseTriggerMode = linkParseConfig?.triggerMode,
+                    linkParsePlatformModes = linkParseConfig?.platformTriggerModes.orEmpty(),
                     fallbackTriggerMode = fallbackTriggerMode,
                 )
             }
+    }
+
+    public fun linkParseResolvers(): List<LinkParseResolverDto> {
+        return linkResolverProvider()
+            .groupBy { normalizeLinkParseResolverPlatformId(it.instance.platformId.value) }
+            .filterKeys { it.isNotBlank() }
+            .map { (platformId, handles) ->
+                val primary = handles.firstOrNull { it.info.state == PluginState.ACTIVE } ?: handles.first()
+                LinkParseResolverDto(
+                    platformId = platformId,
+                    pluginId = handles.joinToString(",") { it.info.descriptor.id },
+                    pluginName = handles.joinToString("、") { it.info.descriptor.name },
+                    pluginState = primary.info.state.name,
+                )
+            }
+            .sortedWith(compareBy<LinkParseResolverDto> { it.platformId }.thenBy { it.pluginId })
     }
 
     public fun subscriberTargetPlatforms(): List<SubscriberTargetPlatformDto> {
@@ -1432,16 +1454,25 @@ public class AdminService(
         val entityState = request.state?.let { parseSubscriberState(it) }
             ?: existed?.state
             ?: SubscriberState.ACTIVE
+        val triggerMode = parseLinkParseTriggerModeOrNull(request.linkParseTriggerMode)
+        val platformModes = request.linkParsePlatformModes?.let(::parseLinkParsePlatformModes)
         val upsert = SubscriberRepository.upsert(
             address = address,
             name = name,
             avatar = targetProfile?.avatar,
             state = entityState,
         )
-        parseLinkParseTriggerModeOrNull(request.linkParseTriggerMode)?.let { mode ->
+        triggerMode?.let { mode ->
             LinkParseTargetConfigRepository.upsert(
                 address = address,
                 triggerMode = mode,
+                updatedBy = "web-admin",
+            )
+        }
+        if (platformModes != null && platformModes.isNotEmpty()) {
+            LinkParseTargetConfigRepository.replacePlatformTriggerModes(
+                address = address,
+                platformTriggerModes = platformModes,
                 updatedBy = "web-admin",
             )
         }
@@ -1451,21 +1482,34 @@ public class AdminService(
         }
         return upsert.value.toDto(
             linkParseTriggerMode = linkParseConfig?.triggerMode,
+            linkParsePlatformModes = linkParseConfig?.platformTriggerModes.orEmpty(),
             fallbackTriggerMode = configProvider().linkParsing.fallbackTriggerMode,
         )
     }
 
     public fun updateSubscriber(id: Int, request: UpdateSubscriberRequest): SubscriberDto {
         val subscriber = SubscriberRepository.findById(id) ?: throw NoSuchElementException("未找到消息目标：$id")
+        val nextState = request.state?.let { parseSubscriberState(it) } ?: subscriber.state
+        val nextTriggerMode = if (request.clearLinkParseTrigger) {
+            null
+        } else {
+            parseLinkParseTriggerModeOrNull(request.linkParseTriggerMode)
+        }
+        val shouldUpdatePlatformModes = request.clearLinkParsePlatformModes || request.linkParsePlatformModes != null
+        val nextPlatformModes = if (request.clearLinkParsePlatformModes) {
+            emptyMap()
+        } else {
+            request.linkParsePlatformModes?.let(::parseLinkParsePlatformModes)
+        }
         val updated = subscriber.copy(
             name = request.name?.trim()?.takeIf { it.isNotBlank() } ?: subscriber.name,
-            state = request.state?.let { parseSubscriberState(it) } ?: subscriber.state,
+            state = nextState,
         )
         SubscriberRepository.replace(updated)
         if (request.clearLinkParseTrigger) {
-            LinkParseTargetConfigRepository.deleteByAddress(updated.address)
+            LinkParseTargetConfigRepository.clearDefaultTriggerMode(updated.address)
         } else {
-            parseLinkParseTriggerModeOrNull(request.linkParseTriggerMode)?.let { mode ->
+            nextTriggerMode?.let { mode ->
                 LinkParseTargetConfigRepository.upsert(
                     address = updated.address,
                     triggerMode = mode,
@@ -1473,12 +1517,20 @@ public class AdminService(
                 )
             }
         }
+        if (shouldUpdatePlatformModes) {
+            LinkParseTargetConfigRepository.replacePlatformTriggerModes(
+                address = updated.address,
+                platformTriggerModes = nextPlatformModes.orEmpty(),
+                updatedBy = "web-admin",
+            )
+        }
         val linkParseConfig = LinkParseTargetConfigRepository.findByAddress(updated.address)
         logger.info {
             "后台消息目标已更新：subscriberId=$id，target=${updated.address.stableValue()}，state=${updated.state}"
         }
         return (SubscriberRepository.findById(id) ?: updated).toDto(
             linkParseTriggerMode = linkParseConfig?.triggerMode,
+            linkParsePlatformModes = linkParseConfig?.platformTriggerModes.orEmpty(),
             fallbackTriggerMode = configProvider().linkParsing.fallbackTriggerMode,
         )
     }
@@ -1498,6 +1550,7 @@ public class AdminService(
         }
         return updated.toDto(
             linkParseTriggerMode = linkParseConfig?.triggerMode,
+            linkParsePlatformModes = linkParseConfig?.platformTriggerModes.orEmpty(),
             fallbackTriggerMode = configProvider().linkParsing.fallbackTriggerMode,
         )
     }
@@ -1588,6 +1641,7 @@ public class AdminService(
                         .sortedBy { it.id }
                         .map { SubscriptionExportFilterRule(action = it.action, condition = it.condition) },
                     linkParseTriggerMode = linkParseConfig?.triggerMode?.name,
+                    linkParsePlatformModes = linkParseConfig?.platformTriggerModes?.mapValues { it.value.name }.orEmpty(),
                 )
             },
         )
@@ -1719,6 +1773,7 @@ public class AdminService(
     ) {
         filterRules.forEach { DynamicFilterRuleRepository.validateCondition(it.condition) }
         parseLinkParseTriggerModeOrNull(item.linkParseTriggerMode)
+        parseLinkParsePlatformModes(item.linkParsePlatformModes)
         item.publisher.themeColors
             ?.trim()
             ?.takeIf { it.isNotBlank() }
@@ -1766,6 +1821,8 @@ public class AdminService(
         importContext: SubscriptionImportContext? = null,
         assumeBilibiliLiveSupport: Boolean = false,
     ): CreateSubscriptionResponse {
+        val triggerMode = parseLinkParseTriggerModeOrNull(request.subscriberLinkParseTriggerMode)
+        val platformModes = request.subscriberLinkParsePlatformModes?.let(::parseLinkParsePlatformModes)
         val warnings = mutableListOf<String>()
         val publisherUpsert = if (request.publisherId != null) {
             val publisher = PublisherRepository.findById(request.publisherId)
@@ -1880,9 +1937,17 @@ public class AdminService(
                 )
             }
         }
-        parseLinkParseTriggerModeOrNull(request.subscriberLinkParseTriggerMode)?.let { mode ->
+        triggerMode?.let { mode ->
             LinkParseTargetConfigRepository.upsert(
                 address = subscriberUpsert.value.address,
+                triggerMode = mode,
+                updatedBy = "web-admin",
+            )
+        }
+        platformModes?.forEach { (platformId, mode) ->
+            LinkParseTargetConfigRepository.upsertPlatformTriggerMode(
+                address = subscriberUpsert.value.address,
+                resolverPlatformId = platformId,
                 triggerMode = mode,
                 updatedBy = "web-admin",
             )
@@ -3052,6 +3117,7 @@ private fun DrawThemePalette.toDto(): PublisherDrawThemeDto = PublisherDrawTheme
 private fun Subscriber.toDto(
     subscriptionCount: Long = 0,
     linkParseTriggerMode: LinkParseTriggerMode? = null,
+    linkParsePlatformModes: Map<String, LinkParseTriggerMode> = emptyMap(),
     fallbackTriggerMode: LinkParseTriggerMode = LinkParseTriggerMode.MENTION_ONLY,
 ): SubscriberDto = SubscriberDto(
     id = id,
@@ -3070,6 +3136,9 @@ private fun Subscriber.toDto(
     linkParseTriggerMode = linkParseTriggerMode?.name,
     effectiveLinkParseTriggerMode = (linkParseTriggerMode ?: fallbackTriggerMode).name,
     linkParseConfigSource = if (linkParseTriggerMode == null) "FALLBACK" else "CUSTOM",
+    linkParsePlatformModes = linkParsePlatformModes.entries
+        .sortedBy { it.key }
+        .associate { it.key to it.value.name },
 )
 
 private fun Collection<MessageTargetWithPlugin>.toSubscriberTargetDto(): SubscriberTargetDto {
@@ -3430,6 +3499,24 @@ private fun parseLinkParseTriggerModeOrNull(value: String?): LinkParseTriggerMod
     return parseEnum<LinkParseTriggerMode>(normalized, "linkParseTriggerMode")
 }
 
+private fun parseLinkParsePlatformModes(raw: Map<String, String>): Map<String, LinkParseTriggerMode> {
+    val parsed = linkedMapOf<String, LinkParseTriggerMode>()
+    val seenKeys = linkedSetOf<String>()
+    raw.forEach { (rawKey, rawValue) ->
+        val platformId = normalizeLinkParseResolverPlatformId(rawKey)
+        require(platformId.isNotBlank()) { "linkParsePlatformModes 平台 ID 不能为空" }
+        require(seenKeys.add(platformId)) { "linkParsePlatformModes 平台 ID 重复：$platformId" }
+        val normalizedValue = rawValue.trim()
+        if (normalizedValue.isBlank() || normalizedValue.equals("INHERIT", ignoreCase = true)) {
+            return@forEach
+        }
+        parsed[platformId] = parseEnum<LinkParseTriggerMode>(normalizedValue, "linkParsePlatformModes[$platformId]")
+    }
+    return parsed.entries
+        .sortedBy { it.key }
+        .associateTo(linkedMapOf()) { it.key to it.value }
+}
+
 private data class LegacyDynamicSubscriptionParseResult(
     val document: SubscriptionExportDocument,
     val warnings: List<String> = emptyList(),
@@ -3724,6 +3811,7 @@ private fun SubscriptionExportItem.toCreateSubscriptionRequest(): CreateSubscrip
         subscriberThreadId = targetAddress.threadId,
         subscriberAccountId = targetAddress.accountId,
         subscriberLinkParseTriggerMode = linkParseTriggerMode,
+        subscriberLinkParsePlatformModes = linkParsePlatformModes.takeIf { it.isNotEmpty() },
         publisherPlatform = publisherKey.platformId.value,
         publisherKind = publisherKey.kind.name,
         publisherExternalId = publisherKey.externalId,

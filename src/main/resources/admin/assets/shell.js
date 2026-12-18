@@ -435,6 +435,12 @@ const $ = id => document.getElementById(id);
         `<option value="${mode}"${mode === selected ? " selected" : ""}>${esc(linkParseModeLabel(mode))}</option>`
       ).join("");
     }
+    function linkParsePluginModeOptions(selected, inheritLabel = "跟随目标默认") {
+      return ["INHERIT", "DISABLED", "MENTION_ONLY", "ALWAYS"].map(mode => {
+        const text = mode === "INHERIT" ? inheritLabel : linkParseModeLabel(mode);
+        return `<option value="${mode}"${mode === selected ? " selected" : ""}>${esc(text)}</option>`;
+      }).join("");
+    }
     function subscriberTargetAddressKey(platformId, kind, externalId, scopeId, threadId) {
       return [platformId, kind, externalId, scopeId || "", threadId || ""].join("\u001F");
     }
@@ -451,6 +457,12 @@ const $ = id => document.getElementById(id);
         state.cache.subscriberTargetPlatforms = await api("/subscriber-target-platforms").catch(() => []);
       }
       return state.cache.subscriberTargetPlatforms || [];
+    }
+    async function loadLinkParseResolvers(force = false) {
+      if (force || !state.cache.linkParseResolvers) {
+        state.cache.linkParseResolvers = await api("/link-parse-resolvers").catch(() => []);
+      }
+      return state.cache.linkParseResolvers || [];
     }
     function targetSources(target) {
       return Array.isArray(target && target.sources) ? target.sources : [];
@@ -1336,8 +1348,10 @@ const $ = id => document.getElementById(id);
       matchesAnyContains,
       linkParseModeLabel,
       linkParseModeOptions,
+      linkParsePluginModeOptions,
       loadSubscriberTargets,
       loadSubscriberTargetPlatforms,
+      loadLinkParseResolvers,
       cachedSubscriberTargetCandidates,
       loadSubscriberTargetCandidates,
       clearSubscriberTargetCandidateCache,

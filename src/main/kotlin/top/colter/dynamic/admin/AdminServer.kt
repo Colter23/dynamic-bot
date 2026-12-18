@@ -558,6 +558,10 @@ public fun Application.adminModule(context: AdminServerContext) {
                 if (!call.ensureAuthorized(context)) return@get
                 call.respondApi { context.service.subscriberTargetPlatforms() }
             }
+            get("/link-parse-resolvers") {
+                if (!call.ensureAuthorized(context)) return@get
+                call.respondApi { context.service.linkParseResolvers() }
+            }
             get("/subscriber-targets") {
                 if (!call.ensureAuthorized(context)) return@get
                 call.respondApi {
