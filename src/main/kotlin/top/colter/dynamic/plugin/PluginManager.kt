@@ -715,6 +715,10 @@ public class PluginManager(
         return activeExtensionHandles<LinkResolver>().map { it.instance }
     }
 
+    public fun getLinkResolverPlugins(activeOnly: Boolean = false): List<PluginHandle<LinkResolver>> {
+        return extensionHandles(activeOnly = activeOnly)
+    }
+
     public suspend fun loadQuotedMessage(request: QuotedMessageRequest): QuotedMessageContent? {
         val provider = activeExtensionHandles<QuotedMessageContentProvider>()
             .firstOrNull {

@@ -122,6 +122,8 @@ public class LinkParseService(
         inReplyTo: String? = null,
         correlationId: String? = null,
         onForwardingStarted: suspend (ParsedLink) -> Unit = {},
+        resolverFilter: (LinkResolver) -> Boolean = { true },
+        shouldDedupe: (ParsedLink) -> Boolean = { true },
     ): LinkParseBatchResult {
         val startedNanos = System.nanoTime()
         if (maxLinks <= 0) return recordLinkProcessing(
@@ -141,11 +143,19 @@ public class LinkParseService(
             startedNanos = startedNanos,
         )
 
-        val resolvers = resolversProvider()
-        if (resolvers.isEmpty()) {
+        val allResolvers = resolversProvider()
+        if (allResolvers.isEmpty()) {
             return recordLinkProcessing(
                 correlationId = correlationId,
                 result = LinkParseBatchResult.failed("没有可用的链接解析插件"),
+                startedNanos = startedNanos,
+            )
+        }
+        val resolvers = allResolvers.filter(resolverFilter)
+        if (resolvers.isEmpty()) {
+            return recordLinkProcessing(
+                correlationId = correlationId,
+                result = LinkParseBatchResult.noSupportedLink(),
                 startedNanos = startedNanos,
             )
         }
@@ -160,7 +170,7 @@ public class LinkParseService(
             supportedLinks += 1
 
             val parsedLink = candidate.parsedLink
-            if (dedupe != null && dedupeTtlMs > 0 && !dedupe.markIfNew(dedupeKey(context, parsedLink), dedupeTtlMs)) {
+            if (dedupe != null && dedupeTtlMs > 0 && shouldDedupe(parsedLink) && !dedupe.markIfNew(dedupeKey(context, parsedLink), dedupeTtlMs)) {
                 results += LinkParseItemResult.Duplicate(parsedLink)
                 continue
             }
@@ -235,6 +245,24 @@ public class LinkParseService(
             .map(String::trim)
             .filter(String::isNotBlank)
             .any { url -> resolvers.any { resolver -> resolver.safeMatchesLink(url) } }
+    }
+
+    internal fun matchedResolverPlatformIds(urls: List<String>, maxLinks: Int = 1): List<String> {
+        if (maxLinks <= 0) return emptyList()
+        val resolvers = resolversProvider()
+        if (resolvers.isEmpty()) return emptyList()
+        val matched = linkedSetOf<String>()
+        urls.asSequence()
+            .map(String::trim)
+            .filter(String::isNotBlank)
+            .forEach { url ->
+                resolvers.forEach { resolver ->
+                    if (resolver.safeMatchesLink(url)) {
+                        matched += normalizeLinkParseResolverPlatformId(resolver.platformId.value)
+                    }
+                }
+            }
+        return matched.toList()
     }
 
     private suspend fun parseUrl(url: String, resolvers: List<LinkResolver>): ParsedLinkCandidate? {

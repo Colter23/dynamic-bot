@@ -445,6 +445,14 @@ public data class PublisherDrawThemeDto(
 )
 
 @Serializable
+public data class LinkParseResolverDto(
+    val platformId: String,
+    val pluginId: String,
+    val pluginName: String,
+    val pluginState: String,
+)
+
+@Serializable
 public data class SubscriberDto(
     val id: Int,
     val platformId: String,
@@ -462,6 +470,7 @@ public data class SubscriberDto(
     val linkParseTriggerMode: String? = null,
     val effectiveLinkParseTriggerMode: String = "MENTION_ONLY",
     val linkParseConfigSource: String = "FALLBACK",
+    val linkParsePlatformModes: Map<String, String> = emptyMap(),
 )
 
 @Serializable
@@ -551,6 +560,7 @@ public data class SubscriptionExportItem(
     val policy: SubscriptionPolicy = SubscriptionPolicy.default(),
     val filterRules: List<SubscriptionExportFilterRule> = emptyList(),
     val linkParseTriggerMode: String? = null,
+    val linkParsePlatformModes: Map<String, String> = emptyMap(),
     val publisherLookupMode: String? = null,
 )
 
@@ -871,6 +881,8 @@ public data class UpdateSubscriberRequest(
     val state: String? = null,
     val linkParseTriggerMode: String? = null,
     val clearLinkParseTrigger: Boolean = false,
+    val linkParsePlatformModes: Map<String, String>? = null,
+    val clearLinkParsePlatformModes: Boolean = false,
 )
 
 @Serializable
@@ -884,6 +896,7 @@ public data class CreateSubscriberRequest(
     val name: String? = null,
     val state: String? = null,
     val linkParseTriggerMode: String? = null,
+    val linkParsePlatformModes: Map<String, String>? = null,
 )
 
 @Serializable
@@ -896,6 +909,7 @@ public data class CreateSubscriptionRequest(
     val subscriberThreadId: String? = null,
     val subscriberAccountId: String? = null,
     val subscriberLinkParseTriggerMode: String? = null,
+    val subscriberLinkParsePlatformModes: Map<String, String>? = null,
     val publisherPlatform: String? = null,
     val publisherKind: String? = null,
     val publisherExternalId: String? = null,

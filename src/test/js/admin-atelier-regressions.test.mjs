@@ -5,7 +5,7 @@ import vm from "node:vm";
 
 async function loadAdminScript(path, globals, bootstrapMarker) {
   let source = await readFile(new URL(`../../main/resources/admin/${path}`, import.meta.url), "utf8");
-  if (path.endsWith("pages/subscriptions.js")) {
+  if (path.endsWith("pages/subscriptions.js") || path.endsWith("pages/entities.js")) {
     const bulkSource = await readFile(new URL("../../main/resources/admin/assets/bulk-selection.js", import.meta.url), "utf8");
     source = bulkSource.replace(/^export /gm, "") + source;
   }
@@ -358,4 +358,110 @@ test("A response for an image removed during loading never allocates a Blob URL"
   await loading;
   media.flush();
   assert.deepEqual(media.created, []);
+});
+
+test("Entity editor per-plugin link parse rules render both classic and atelier controls and sync state", async () => {
+  const page = await loadAdminScript("pages/entities.js", {
+    document: { getElementById: () => null },
+    WeakMap,
+    Map,
+    Set,
+  });
+  vm.runInContext(`
+    esc = value => String(value ?? "");
+    attr = value => String(value ?? "");
+    label = value => value;
+    platformTag = (id, text) => "<span class=\\"plat\\">" + text + "</span>";
+    linkParseModeLabel = value => ({ INHERIT: "使用全局回退", DISABLED: "不解析", MENTION_ONLY: "必须 @bot", ALWAYS: "匹配链接即解析" }[value] || value);
+    linkParsePluginModeOptions = (selected, inheritLabel) => ["INHERIT", "DISABLED", "MENTION_ONLY", "ALWAYS"]
+      .map(mode => "<option value=\\"" + mode + "\\"" + (mode === selected ? " selected" : "") + ">" + (mode === "INHERIT" ? inheritLabel : linkParseModeLabel(mode)) + "</option>")
+      .join("");
+    ctx = { ui: { syncGlidePill() {} } };
+  `, page);
+
+  const merged = JSON.parse(JSON.stringify(page.mergeLinkParseResolverRows(
+    [
+      { platformId: "heibox", pluginId: "heibox-publisher", pluginName: "小黑盒社区", pluginState: "ACTIVE" },
+      { platformId: "bilibili", pluginId: "bilibili-publisher", pluginName: "Bilibili 动态源插件", pluginState: "ACTIVE" },
+    ],
+    { bilibili: "ALWAYS", legacy: "DISABLED" },
+  )));
+  assert.deepEqual(merged.map(row => row.platformId), ["bilibili", "heibox", "legacy"]);
+  assert.equal(merged[2].pluginState, "MISSING");
+
+  const html = page.linkParsePlatformSectionHtml(
+    merged,
+    { bilibili: "ALWAYS", heibox: "MENTION_ONLY" },
+    "跟随目标默认（不解析）",
+    "editSubLinkParse",
+  );
+  assert.match(html, /class="at-dlg-native-sync at-lp-platform-select" data-link-parse-platform="bilibili"/);
+  assert.match(html, /class="at-dlg-pills at-dlg-pills-wrap at-compact-pills at-lp-platform-pills" data-lp-platform-pills="heibox"/);
+  assert.match(html, /id="editSubLinkParsePlatformReset"/);
+
+  const makeRow = (platformId, initialMode) => {
+    const inheritOpt = { textContent: "跟随目标默认" };
+    const select = {
+      value: initialMode,
+      dataset: { linkParsePlatform: platformId },
+      querySelector: selector => selector === 'option[value="INHERIT"]' ? inheritOpt : null,
+    };
+    const buttons = ["INHERIT", "DISABLED", "MENTION_ONLY", "ALWAYS"].map(mode => ({
+      dataset: { lpPlatformMode: mode },
+      attrs: {},
+      classList: { active: mode === initialMode, toggle(name, enabled) { this[name] = enabled; } },
+      setAttribute(name, value) { this.attrs[name] = value; },
+    }));
+    const bar = {
+      querySelectorAll: () => buttons,
+      querySelector: () => null,
+    };
+    const row = {
+      classList: { toggle(name, enabled) { this[name] = enabled; } },
+      querySelector(selector) {
+        if (selector === "[data-link-parse-platform]") return select;
+        if (selector === "[data-lp-platform-pills]") return bar;
+        return null;
+      },
+      select,
+      buttons,
+      inheritOpt,
+    };
+    return row;
+  };
+
+  const biliRow = makeRow("bilibili", "ALWAYS");
+  const heiboxRow = makeRow("heibox", "INHERIT");
+  const resetBtn = { disabled: false };
+  const container = {
+    querySelector: selector => selector === "#testReset" ? resetBtn : null,
+    querySelectorAll: selector => {
+      if (selector === "[data-link-parse-platform-row]") return [biliRow, heiboxRow];
+      if (selector === "[data-link-parse-platform]") return [biliRow.select, heiboxRow.select];
+      return [];
+    },
+  };
+
+  const bound = page.bindLinkParsePlatformSection(container, {
+    resetId: "testReset",
+    resolveInheritLabel: mode => `跟随目标默认（${mode}）`,
+  });
+  assert.equal(resetBtn.disabled, false);
+
+  heiboxRow.buttons[2].onclick();
+  assert.equal(heiboxRow.select.value, "MENTION_ONLY");
+  assert.equal(heiboxRow.classList["is-overridden"], true);
+  assert.deepEqual(JSON.parse(JSON.stringify(page.collectLinkParsePlatformModes(container))), {
+    bilibili: "ALWAYS",
+    heibox: "MENTION_ONLY",
+  });
+
+  bound.syncDefaultDisplay("ALWAYS");
+  assert.equal(biliRow.inheritOpt.textContent, "跟随目标默认（ALWAYS）");
+
+  resetBtn.onclick();
+  assert.equal(biliRow.select.value, "INHERIT");
+  assert.equal(heiboxRow.select.value, "INHERIT");
+  assert.equal(resetBtn.disabled, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(page.collectLinkParsePlatformModes(container))), {});
 });
