@@ -43,11 +43,45 @@ internal class LinkAutoParseListener(
             null -> Unit
         }
 
-        val triggerMode = LinkParseTargetConfigRepository.findEffectiveByAddress(event.context.target)?.triggerMode
-            ?: linkParsing.fallbackTriggerMode
-        if (!triggerMode.allows(event)) {
-            logTriggerBlocked(event, triggerMode)
-            return
+        val targetConfig = LinkParseTargetConfigRepository.findEffectiveByAddress(event.context.target)
+        val defaultMode = targetConfig?.triggerMode ?: linkParsing.fallbackTriggerMode
+        val linkUrls = event.linkUrls.ifEmpty { LinkUrlExtractor.extract(event.rawText) }
+        val resolverFilter: (top.colter.dynamic.core.link.LinkResolver) -> Boolean
+        val autoDedupe: LinkParseDedupe?
+        val shouldDedupe: (top.colter.dynamic.core.link.ParsedLink) -> Boolean
+
+        if (targetConfig == null || targetConfig.platformTriggerModes.isEmpty()) {
+            if (!defaultMode.allows(event)) {
+                logTriggerBlocked(event, defaultMode)
+                return
+            }
+            resolverFilter = { true }
+            autoDedupe = dedupe.takeIf { defaultMode == LinkParseTriggerMode.ALWAYS }
+            shouldDedupe = { true }
+        } else {
+            val modeForPlatform: (String) -> LinkParseTriggerMode = { platformId ->
+                targetConfig.effectiveTriggerMode(platformId, linkParsing.fallbackTriggerMode)
+            }
+            val matchedPlatforms = linkParseService.matchedResolverPlatformIds(linkUrls, linkParsing.maxLinksPerMessage)
+            if (matchedPlatforms.isEmpty()) {
+                if (!defaultMode.allows(event)) {
+                    logTriggerBlocked(event, defaultMode)
+                    return
+                }
+            } else {
+                val (allowedPlatforms, blockedPlatforms) = matchedPlatforms.partition { platformId ->
+                    modeForPlatform(platformId).allows(event)
+                }
+                blockedPlatforms.forEach { platformId ->
+                    logPlatformTriggerBlocked(event, platformId, modeForPlatform(platformId))
+                }
+                if (allowedPlatforms.isEmpty()) {
+                    return
+                }
+            }
+            resolverFilter = { resolver -> modeForPlatform(resolver.platformId.value).allows(event) }
+            autoDedupe = dedupe
+            shouldDedupe = { parsedLink -> modeForPlatform(parsedLink.platformId.value) == LinkParseTriggerMode.ALWAYS }
         }
 
         var progressReceipt: LinkParseProgressReceipt? = null
@@ -57,8 +91,6 @@ internal class LinkAutoParseListener(
                 progressReceipt = progressMessenger.send(event, linkParsing.progressReply)
             }
         }
-        val autoDedupe = dedupe.takeIf { triggerMode == LinkParseTriggerMode.ALWAYS }
-        val linkUrls = event.linkUrls.ifEmpty { LinkUrlExtractor.extract(event.rawText) }
         val finalResult = try {
             sendProgressOnce()
             linkParseService.parseAndDispatch(
@@ -76,6 +108,8 @@ internal class LinkAutoParseListener(
                 onForwardingStarted = {
                     sendProgressOnce()
                 },
+                resolverFilter = resolverFilter,
+                shouldDedupe = shouldDedupe,
             ).also { result = it }
         } finally {
             if (linkParsing.progressReply.recallOnComplete || result?.hasForwarded != true) {
@@ -164,6 +198,23 @@ internal class LinkAutoParseListener(
             }
             LinkParseTriggerMode.MENTION_ONLY -> autoParseLogger.debug {
                 "链接自动解析未触发：需要在同一条消息中 @ 当前 bot target=${context.target.stableValue()} botAccountId=${context.botAccountId ?: "未知"} mentionedAccountIds=${context.mentionedAccountIds.joinToString(",").ifBlank { "无" }}"
+            }
+            LinkParseTriggerMode.ALWAYS -> Unit
+        }
+    }
+
+    private fun logPlatformTriggerBlocked(
+        event: IncomingTextMessageEvent,
+        platformId: String,
+        triggerMode: LinkParseTriggerMode,
+    ) {
+        val context = event.context
+        when (triggerMode) {
+            LinkParseTriggerMode.DISABLED -> autoParseLogger.debug {
+                "链接自动解析未触发：当前消息目标已关闭该插件链接解析 target=${context.target.stableValue()} platform=$platformId"
+            }
+            LinkParseTriggerMode.MENTION_ONLY -> autoParseLogger.debug {
+                "链接自动解析未触发：该插件需要在同一条消息中 @ 当前 bot target=${context.target.stableValue()} platform=$platformId botAccountId=${context.botAccountId ?: "未知"} mentionedAccountIds=${context.mentionedAccountIds.joinToString(",").ifBlank { "无" }}"
             }
             LinkParseTriggerMode.ALWAYS -> Unit
         }
