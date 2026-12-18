@@ -70,19 +70,23 @@ private fun blockBottomSpacing(
 }
 
 
-private fun Layout.drawDynamicImages(
+internal fun Layout.drawDynamicImages(
     pics: List<ImageItem>,
     config: DrawConfig,
     modifier: Modifier = Modifier().fillMaxWidth(),
+    flat: Boolean = false,
 ) {
     val imgList = pics.map { it to config.image(it.image) }
     val colors = mediaCardColors(config.theme)
-    val imgModifier = Modifier().background(colors.cardColor).border(2.dp, 10.dp, colors.borderColor).shadows(Shadow.ELEVATION_1)
+    val imgModifier = Modifier()
+    if (!flat) {
+        imgModifier.background(colors.cardColor).border(2.dp, 10.dp, colors.borderColor).shadows(Shadow.ELEVATION_1)
+    }
     if (imgList.size == 1) imgModifier.fillMaxWidth()
     val lineCount = if (imgList.size == 1) 1 else if (imgList.size == 2 || imgList.size == 4) 2 else 3
     Grid(
         maxLineCount = lineCount,
-        space = 15.dp,
+        space = if (flat) 11.dp else 15.dp,
         lockRatio = imgList.size != 1,
         modifier = modifier
     ) {
@@ -99,6 +103,7 @@ private fun Layout.drawDynamicImages(
                 },
                 cropTop = longImage,
                 colors = colors,
+                flat = flat,
                 modifier = imgModifier
             )
         }
@@ -112,9 +117,14 @@ private fun Layout.DynamicImageTile(
     ratio: Float = 0f,
     cropTop: Boolean = false,
     colors: MediaCardColors,
+    flat: Boolean,
     modifier: Modifier,
 ) = Box(modifier = modifier) {
-    val imgModifier = Modifier().border(2.dp, 10.dp, colors.coverBorderColor)
+    val imgModifier = if (flat) {
+        Modifier().radius(if (lineCount == 1) 24.dp else 15.dp)
+    } else {
+        Modifier().border(2.dp, 10.dp, colors.coverBorderColor)
+    }
 
     // 原比例图片限高，长图预览使用固定比例，避免等比缩放成左侧窄条。
     if (ratio == 0f && image.height > image.width * 2) imgModifier.maxHeight(2000.dp)
@@ -239,7 +249,7 @@ private fun DynamicMediaCard.metricText(key: String, suffix: String): String {
     return if (value.isBlank()) "" else "$value$suffix"
 }
 
-private fun Long.toDurationText(): String {
+internal fun Long.toDurationText(): String {
     val minutes = this / 60
     val seconds = this % 60
     return "%02d:%02d".format(minutes, seconds)

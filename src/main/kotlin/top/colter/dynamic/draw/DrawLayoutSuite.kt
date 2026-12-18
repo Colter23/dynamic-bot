@@ -8,6 +8,7 @@ import top.colter.dynamic.core.config.ConfigFieldOption
 import top.colter.dynamic.core.data.SourceUpdate
 import top.colter.dynamic.draw.layout.default.DefaultDrawLayoutSuite
 import top.colter.dynamic.draw.layout.minimal.MinimalDrawLayoutSuite
+import top.colter.dynamic.draw.layout.starletter.StarLetterDrawLayoutSuite
 import top.colter.skiko.Dp
 import top.colter.skiko.dp
 
@@ -28,6 +29,7 @@ public object DrawLayoutRegistry {
     private val suites: MutableMap<String, DrawLayoutSuite> = linkedMapOf(
         DefaultDrawLayoutSuite.id to DefaultDrawLayoutSuite,
         MinimalDrawLayoutSuite.id to MinimalDrawLayoutSuite,
+        StarLetterDrawLayoutSuite.id to StarLetterDrawLayoutSuite,
     )
 
     fun register(suite: DrawLayoutSuite) {

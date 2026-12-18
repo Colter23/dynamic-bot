@@ -593,7 +593,7 @@ class DrawTest {
             id = "cv-preview-long",
             url = "https://www.bilibili.com/read/cv-preview-long",
             title = "一篇关于动态转发绘图的长说明",
-            description = "这条链接没有封面，所以测试会把标题提到动态标题位置，并把较长的简介作为正文绘制。这样可以观察链接解析结果在没有封面时是否仍然有完整的信息层级：先看到标题，再读到正文，最后通过一个紧凑的小卡片知道它来自哪个页面。",
+            description = "这条链接没有封面，所以测试会把标题提到动态标题位置，并把较长的简介作为正文绘制。这样可以观察链接解析结果在没有封面时是否仍然有完整的信息层级：先看到标题，再读到正文，最后通过一个紧凑的小卡片知道它来自哪个页面。还要检查链接换行之后，点赞数和评论数能否完整显示。",
             badge = "专栏",
             publisher = previewPublisher(
                 id = "link-article-up",

@@ -109,7 +109,7 @@ internal fun Layout.drawLiveMediaCard(
     }
 }
 
-private fun LivePayload.statusLabel(): String {
+internal fun LivePayload.statusLabel(): String {
     statusText?.takeIf { it.isNotBlank() }?.let { return it }
     return when (status) {
         LiveStatus.OPEN -> "直播中"
