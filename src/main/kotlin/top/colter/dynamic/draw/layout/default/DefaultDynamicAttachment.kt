@@ -75,53 +75,51 @@ internal fun Layout.drawDynamicImages(
     config: DrawConfig,
     modifier: Modifier = Modifier().fillMaxWidth(),
     flat: Boolean = false,
+    cornerRadius: Dp = if (pics.size == 1) 24.dp else 15.dp,
 ) {
-    val imgList = pics.map { it to config.image(it.image) }
     val colors = mediaCardColors(config.theme)
     val imgModifier = Modifier()
     if (!flat) {
         imgModifier.background(colors.cardColor).border(2.dp, 10.dp, colors.borderColor).shadows(Shadow.ELEVATION_1)
     }
-    if (imgList.size == 1) imgModifier.fillMaxWidth()
-    val lineCount = if (imgList.size == 1) 1 else if (imgList.size == 2 || imgList.size == 4) 2 else 3
+    if (pics.size == 1) imgModifier.fillMaxWidth()
+    val lineCount = if (pics.size == 1) 1 else if (pics.size == 2 || pics.size == 4) 2 else 3
     Grid(
         maxLineCount = lineCount,
         space = if (flat) 11.dp else 15.dp,
-        lockRatio = imgList.size != 1,
+        lockRatio = pics.size != 1,
         modifier = modifier
     ) {
-        for ((pic, image) in imgList) {
-            val longImage = pic.isLongImage(image)
-            DynamicImageTile(
-                image = image,
-                badge = pic.badge,
+        for (pic in pics) {
+            drawDynamicImageTile(
+                pic = pic,
+                image = config.image(pic.image),
                 lineCount = lineCount,
-                ratio = when {
-                    imgList.size == 1 && longImage -> singleLongImagePreviewRatio
-                    imgList.size == 1 -> 0f
-                    else -> Ratio.SQUARE
-                },
-                cropTop = longImage,
                 colors = colors,
-                flat = flat,
+                flatRadius = cornerRadius.takeIf { flat },
                 modifier = imgModifier
             )
         }
     }
 }
 
-private fun Layout.DynamicImageTile(
+internal fun Layout.drawDynamicImageTile(
+    pic: ImageItem,
     image: Image,
-    badge: String? = null,
     lineCount: Int,
-    ratio: Float = 0f,
-    cropTop: Boolean = false,
     colors: MediaCardColors,
-    flat: Boolean,
+    flatRadius: Dp?,
     modifier: Modifier,
 ) = Box(modifier = modifier) {
-    val imgModifier = if (flat) {
-        Modifier().radius(if (lineCount == 1) 24.dp else 15.dp)
+    val badge = pic.badge
+    val cropTop = pic.isLongImage(image)
+    val ratio = when {
+        lineCount > 1 -> Ratio.SQUARE
+        cropTop -> singleLongImagePreviewRatio
+        else -> 0f
+    }
+    val imgModifier = if (flatRadius != null) {
+        Modifier().radius(flatRadius)
     } else {
         Modifier().border(2.dp, 10.dp, colors.coverBorderColor)
     }

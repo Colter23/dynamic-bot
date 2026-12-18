@@ -76,11 +76,13 @@ public object DynamicImageCache : DynamicImageResolver {
     }
 
     public fun putPlaceholder(image: MediaRef) {
-        storeMemory(image.uri, placeholderBytes)
+        storeMemory(image.uri, null)
     }
 
-    public fun bytes(image: MediaRef): ByteArray {
-        memory(image.uri)?.let { return it }
+    public fun bytes(image: MediaRef): ByteArray = sourceBytes(image) ?: placeholderBytes
+
+    private fun sourceBytes(image: MediaRef): ByteArray? {
+        memory(image.uri)?.let { return it.bytes }
 
         trackedFile(image.uri)?.readAndTouch(maxReadBytes)?.let { bytes ->
             storeMemory(image.uri, bytes)
@@ -92,12 +94,12 @@ public object DynamicImageCache : DynamicImageResolver {
             return bytes
         }
 
-        return placeholderBytes
+        return null
     }
 
-    override fun image(image: MediaRef): Image {
-        return decode(bytes(image.forDrawing())) ?: placeholderImage()
-    }
+    override fun image(image: MediaRef): Image = imageOrNull(image) ?: placeholderImage()
+
+    override fun imageOrNull(image: MediaRef): Image? = sourceBytes(image.forDrawing())?.let(::decode)
 
     public fun loadFromDisk(image: MediaRef, platformId: String, imageType: MediaKind): Boolean {
         val path = pathFor(platformId, imageType, image.uri)
@@ -196,19 +198,19 @@ public object DynamicImageCache : DynamicImageResolver {
             .ifBlank { "unknown" }
     }
 
-    private fun memory(uri: String): ByteArray? = synchronized(lock) {
-        images[uri]?.bytes
+    private fun memory(uri: String): MemoryImage? = synchronized(lock) {
+        images[uri]
     }
 
-    private fun storeMemory(uri: String, bytes: ByteArray) {
+    private fun storeMemory(uri: String, bytes: ByteArray?) {
         synchronized(lock) {
             val previous = images.remove(uri)
             if (previous != null) currentMemoryBytes -= previous.size
 
-            val size = bytes.size.toLong()
-            if (maxMemoryEntries > 0 && size <= maxMemoryBytes) {
-                images[uri] = MemoryImage(bytes, size)
-                currentMemoryBytes += size
+            val entry = MemoryImage(bytes)
+            if (maxMemoryEntries > 0 && entry.size <= maxMemoryBytes) {
+                images[uri] = entry
+                currentMemoryBytes += entry.size
             }
             trimMemoryLocked()
         }
@@ -317,10 +319,10 @@ public object DynamicImageCache : DynamicImageResolver {
         }
     }
 
-    private data class MemoryImage(
-        val bytes: ByteArray,
-        val size: Long,
-    )
+    // 空条目记录已知的加载失败，由调用方选择占位图或无图排版。
+    private data class MemoryImage(val bytes: ByteArray?) {
+        val size: Long = bytes?.size?.toLong() ?: 0L
+    }
 
     private const val DEFAULT_MAX_MEMORY_BYTES: Long = 128L * 1024L * 1024L
     private const val DEFAULT_MAX_MEMORY_ENTRIES: Int = 512

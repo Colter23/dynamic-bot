@@ -21,6 +21,9 @@ import kotlin.math.roundToInt
 
 public fun interface DynamicImageResolver {
     public fun image(image: MediaRef): Image
+
+    /** 布局可省略图片时使用。提供占位图的解析器应在原图不可用时返回 null。 */
+    public fun imageOrNull(image: MediaRef): Image? = image(image)
 }
 
 public data class DrawConfig(

@@ -16,8 +16,8 @@ import top.colter.dynamic.DrawOrnament
 import top.colter.dynamic.DrawSettings
 import top.colter.dynamic.core.data.*
 import top.colter.dynamic.core.link.LinkPreview
-import top.colter.dynamic.draw.layout.starletter.schedule
-import top.colter.dynamic.draw.layout.starletter.ticketDetails
+import top.colter.dynamic.draw.layout.schedule
+import top.colter.dynamic.draw.layout.ticketDetails
 import top.colter.dynamic.loadTestImage
 import top.colter.dynamic.testDynamicUpdate
 import top.colter.dynamic.testMedia
@@ -140,20 +140,20 @@ class StarLetterDrawLayoutTest {
                 for (sample in listOf(update, repost)) {
                     renderDynamicImage(sample, config).use { image ->
                         assertEquals((1000 * scale).toInt(), image.width)
-                        assertEquals(update.link, image.readLink())
+                        assertEquals(update.link, image.decodeQrCode().text)
                     }
                 }
             }
         }
     }
+}
 
-    private fun Image.readLink(): String {
-        val bitmap = encodeToData()!!.use { ImageIO.read(it.bytes.inputStream()) }
-        val pixels = bitmap.getRGB(0, 0, width, height, null, 0, width)
-        val source = RGBLuminanceSource(width, height, pixels)
-        return QRCodeReader().decode(
-            BinaryBitmap(HybridBinarizer(source)),
-            mapOf(DecodeHintType.TRY_HARDER to true),
-        ).text
-    }
+internal fun Image.decodeQrCode(tryHarder: Boolean = true): com.google.zxing.Result {
+    val bitmap = encodeToData()!!.use { ImageIO.read(it.bytes.inputStream()) }
+    val pixels = bitmap.getRGB(0, 0, width, height, null, 0, width)
+    val source = RGBLuminanceSource(width, height, pixels)
+    return QRCodeReader().decode(
+        BinaryBitmap(HybridBinarizer(source)),
+        if (tryHarder) mapOf(DecodeHintType.TRY_HARDER to true) else emptyMap(),
+    )
 }

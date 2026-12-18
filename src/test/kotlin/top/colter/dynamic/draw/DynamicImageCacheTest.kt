@@ -10,6 +10,8 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import top.colter.dynamic.core.data.MediaKind
 import top.colter.dynamic.core.data.MediaRef
@@ -75,6 +77,25 @@ class DynamicImageCacheTest {
 
         assertTrue(image.width > 0)
         assertTrue(image.height > 0)
+    }
+
+    @Test
+    fun optionalImageShouldSkipUnavailablePreviewsAndRecoverWhenReplaced() {
+        DynamicImageCache.configure(createTempDirectory("dynamic-image-cache-optional"))
+        val preview = MediaRef("memory:preview", MediaKind.COVER)
+        val cover = MediaRef("memory:original", MediaKind.COVER, previewUri = preview.uri)
+        DynamicImageCache.put(cover, pngBytes(Color.BLUE))
+        assertNull(DynamicImageCache.imageOrNull(cover))
+
+        DynamicImageCache.putPlaceholder(preview)
+        assertTrue(DynamicImageCache.contains(preview))
+        assertNull(DynamicImageCache.imageOrNull(cover))
+        DynamicImageCache.image(cover).use { assertTrue(it.width > 0) }
+        DynamicImageCache.put(preview, byteArrayOf(1, 2, 3))
+        assertNull(DynamicImageCache.imageOrNull(cover))
+
+        DynamicImageCache.put(preview, pngBytes(Color.RED))
+        assertNotNull(DynamicImageCache.imageOrNull(cover)).use { assertEquals(2, it.width) }
     }
 
     @Test

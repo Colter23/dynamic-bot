@@ -1,6 +1,5 @@
 package top.colter.dynamic.draw.layout.starletter
 
-import kotlin.math.round
 import org.jetbrains.skia.Color
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.Paint
@@ -12,31 +11,16 @@ import top.colter.dynamic.core.data.MediaCardStyle
 import top.colter.dynamic.draw.DrawConfig
 import top.colter.dynamic.draw.DrawTheme
 import top.colter.dynamic.draw.layout.default.component.MediaLabelText
-import top.colter.dynamic.draw.layout.default.toDurationText
-import top.colter.dynamic.util.formatMetricInfo
+import top.colter.dynamic.draw.layout.RESERVATION_PREFIX
+import top.colter.dynamic.draw.layout.SUMMARY_SEPARATOR
+import top.colter.dynamic.draw.layout.drawInlineQrCode
+import top.colter.dynamic.draw.layout.summaryFields
+import top.colter.dynamic.draw.layout.ticketDetails
 import top.colter.skiko.*
 import top.colter.skiko.data.LayoutAlignment
 import top.colter.skiko.data.Ratio
 import top.colter.skiko.data.TextEmphasis
 import top.colter.skiko.layout.*
-
-internal fun Layout.letterCode(code: Image) {
-    // 直接按整数像素落图，避免图片缩放在二维码模块之间引入灰边。
-    val side = code.width.toFloat().toDp()
-    Canvas(
-        modifier = Modifier().width(side).height(side).margin(left = 21.dp).radius(12.dp),
-        alignment = LayoutAlignment.RIGHT,
-    ) { bounds ->
-        drawImage(code, round(bounds.left), round(bounds.top))
-    }
-}
-
-private const val SUMMARY_SEPARATOR = "   ·   "
-
-private fun DynamicMediaCard.summaryFields(): List<String> {
-    val counts = info?.trim()?.takeIf { it.isNotEmpty() } ?: metrics.formatMetricInfo(limit = 3)
-    return listOfNotNull(durationSeconds?.toDurationText(), counts.takeIf { it.isNotBlank() && it != badge }).distinct()
-}
 
 internal fun Layout.letterCover(card: DynamicMediaCard, config: DrawConfig, gap: Dp) {
     val cover = card.cover?.let(config::image) ?: return
@@ -83,51 +67,6 @@ private fun Layout.playIcon(color: Int) {
             }
         }
     }
-}
-
-internal const val RESERVATION_PREFIX = "直播预约："
-
-// 只提取独占首行的明确日期时间，保留年份、其他描述及状态文本。
-private val scheduledTime = Regex("""((?:\d{4}-)?(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01]))\s+([01]\d:[0-5]\d|2[0-3]:[0-5]\d)(?:\s+(直播|开播|发布))?""")
-
-internal fun MediaCardBlock.schedule(): MatchResult? {
-    if (style != MediaCardStyle.MINI || card.cover != null) return null
-    val first = card.description.lineSequence().firstOrNull(String::isNotBlank) ?: return null
-    return scheduledTime.matchEntire(first.trim())
-}
-
-internal data class LetterTicketDetails(val description: String, val summary: String)
-
-private val reservationCount = Regex("""\d+(?:\.\d+)?[万亿]?\s*人预约""")
-private val durationField = Regex("""\d{1,6}(?::[0-5]\d){1,2}""")
-
-private fun String.matchesDuration(seconds: Long?): Boolean {
-    if (seconds == null || !durationField.matches(this)) return false
-    return split(':').fold(0L) { total, part -> total * 60 + part.toLong() } == seconds
-}
-
-internal fun MediaCardBlock.ticketDetails(schedule: MatchResult? = schedule()): LetterTicketDetails {
-    val lines = card.description.lineSequence().map(String::trim).filter(String::isNotEmpty)
-        .drop(if (schedule == null) 0 else 1).toList()
-    val reserved = if (style == MediaCardStyle.MINI && card.cover == null) {
-        lines.lastOrNull(reservationCount::matches)
-    } else null
-    val fields = card.summaryFields()
-    // 只移除独立字段，保留正文中的时间和链接路径。长链接卡的统计和附加视频时长都可能混在同一行。
-    val metadata = fields.flatMap { it.split(" / ") }.toSet()
-    val description = lines.filterNot { it == reserved || it == card.badge }
-        .map { line ->
-            line.split(" / ").filterNot { it in metadata || it.matchesDuration(card.durationSeconds) }
-                .joinToString(" / ")
-        }
-        .filter(String::isNotEmpty)
-        .joinToString("\n")
-    val summary = if (style == MediaCardStyle.LARGE && card.cover != null) {
-        "" // 大封面已经展示了时长和统计。
-    } else {
-        (listOfNotNull(reserved) + fields).distinct().joinToString(SUMMARY_SEPARATOR)
-    }
-    return LetterTicketDetails(description, summary)
 }
 
 internal fun Layout.letterTicket(
@@ -198,7 +137,7 @@ internal fun Layout.letterTicket(
                 )
             }
         }
-        if (code != null) letterCode(code)
+        if (code != null) drawInlineQrCode(code)
     }
 }
 

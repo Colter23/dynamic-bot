@@ -7,6 +7,7 @@ import top.colter.dynamic.DRAW_SCALE_MIN
 import top.colter.dynamic.core.config.ConfigFieldOption
 import top.colter.dynamic.core.data.SourceUpdate
 import top.colter.dynamic.draw.layout.default.DefaultDrawLayoutSuite
+import top.colter.dynamic.draw.layout.folio.FolioDrawLayoutSuite
 import top.colter.dynamic.draw.layout.minimal.MinimalDrawLayoutSuite
 import top.colter.dynamic.draw.layout.starletter.StarLetterDrawLayoutSuite
 import top.colter.skiko.Dp
@@ -30,6 +31,7 @@ public object DrawLayoutRegistry {
         DefaultDrawLayoutSuite.id to DefaultDrawLayoutSuite,
         MinimalDrawLayoutSuite.id to MinimalDrawLayoutSuite,
         StarLetterDrawLayoutSuite.id to StarLetterDrawLayoutSuite,
+        FolioDrawLayoutSuite.id to FolioDrawLayoutSuite,
     )
 
     fun register(suite: DrawLayoutSuite) {

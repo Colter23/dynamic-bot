@@ -1,9 +1,5 @@
 package top.colter.dynamic.draw.layout.starletter
 
-import com.google.zxing.WriterException
-import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
-import kotlin.math.roundToInt
-import org.jetbrains.skia.Color
 import org.jetbrains.skia.Image
 import top.colter.dynamic.DrawOrnament
 import top.colter.dynamic.core.data.*
@@ -14,8 +10,12 @@ import top.colter.dynamic.draw.DrawScene
 import top.colter.dynamic.draw.DrawThemeMode
 import top.colter.dynamic.draw.layout.default.*
 import top.colter.dynamic.draw.layout.default.component.Avatar
-import top.colter.dynamic.draw.resource.qrCode
-import top.colter.dynamic.util.formatMetricInfo
+import top.colter.dynamic.draw.layout.RESERVATION_PREFIX
+import top.colter.dynamic.draw.layout.asLayoutBody
+import top.colter.dynamic.draw.layout.drawInlineQrCode
+import top.colter.dynamic.draw.layout.inlineQrCode
+import top.colter.dynamic.draw.layout.schedule
+import top.colter.dynamic.draw.layout.trailingCard
 import top.colter.dynamic.util.formatTime
 import top.colter.skiko.*
 import top.colter.skiko.data.AxisAlignment
@@ -33,28 +33,11 @@ internal object StarLetterDrawLayoutSuite : DrawLayoutSuite {
             is DrawScene.DynamicScene -> scene.update
             is DrawScene.LiveScene -> scene.update
         }
-        val body = update.payload.asLetterBody()
+        val body = update.payload.asLayoutBody()
         val ticket = body.trailingCard()
-        val link = update.link?.takeIf { config.settings.ornament == DrawOrnament.QRCODE && it.isNotBlank() }
-        val code = link?.let { letterQrCode(it, inHeader = ticket == null) }
+        val code = config.inlineQrCode(update.link, if (ticket == null) 200.dp else 164.dp)
         return code.use { renderLetter(update, body, ticket, config, it) }
     }
-}
-
-private fun letterQrCode(link: String, inHeader: Boolean): Image? {
-    // 长图的整图识别采样间隔较大，作者栏给定位图案多留一些像素。
-    // 82 px 可容纳 33 个模块和两侧各 4 格留白，每格 2 px。
-    val target = if (inHeader) 200.dp else 164.dp
-    val side = target.px.roundToInt().coerceAtLeast(82)
-    val image = try {
-        qrCode(link, Color.BLACK, Color.WHITE, size = side, margin = 4, correction = ErrorCorrectionLevel.M)
-    } catch (_: WriterException) {
-        return null
-    }
-    if (image.width <= side) return image
-    // ZXing 对过长的链接可能返回比指定尺寸更大的矩阵，此时回退为平台标识。
-    image.close()
-    return null
 }
 
 private fun renderLetter(
@@ -66,6 +49,8 @@ private fun renderLetter(
 ): Image {
     val theme = config.theme
     val live = update.payload as? LivePayload
+    val headerCode = code.takeIf { ticket == null }
+    val logo = if (headerCode == null && config.settings.ornament != DrawOrnament.NONE) config.letterLogo() else null
     val schedule = ticket?.schedule()
     val gallery = body.blocks.lastOrNull() as? ImageGridBlock
     val splitGallery = gallery != null && gallery.images.size > 1 && (body.blocks.size > 1 || !body.title.isNullOrBlank())
@@ -96,10 +81,10 @@ private fun renderLetter(
                 .background(gradient = glow),
         ) { bounds ->
             val center = fold?.let { (it.position.y + it.height / 2).px }
-            drawStationery(bounds, theme, center)
+            drawStationery(bounds, theme, center, logo)
         }
         Column(Modifier().fillMaxWidth().margin(paperInset).padding(left = 34.dp, right = 34.dp, bottom = 34.dp)) {
-            letterAuthor(update.publisher, time, label, config, code.takeIf { ticket == null })
+            letterAuthor(update.publisher, time, label, config, headerCode, hasLogo = logo != null)
             val main = if (splitGallery) body.copy(blocks = body.blocks.dropLast(1)) else body
             letterContent(main, config, ticket)
             if (ticket != null || splitGallery) {
@@ -112,28 +97,6 @@ private fun renderLetter(
             }
         }
     }
-}
-
-private fun SourcePayload.asLetterBody(): DynamicPayload = when (this) {
-    is DynamicPayload -> copy(blocks = orderDynamicBlocksForLayout(blocks))
-    is LivePayload -> {
-        val card = DynamicMediaCard(
-            kind = DynamicMediaCardKind.LIVE,
-            title = title.ifBlank { "直播" },
-            description = area.orEmpty(),
-            cover = cover,
-            badge = statusLabel().takeIf { cover != null },
-            info = metrics.formatMetricInfo(),
-        )
-        DynamicPayload(blocks = listOf(MediaCardBlock(card, MediaCardStyle.LARGE)))
-    }
-}
-
-// 转发末尾的预约也可以作为整张星笺的票根。中途出现的附件保留在原位置。
-private fun DynamicPayload.trailingCard(): MediaCardBlock? = when (val last = blocks.lastOrNull()) {
-    is MediaCardBlock -> last
-    is RepostBlock -> (last.embedded?.payload as? DynamicPayload)?.asLetterBody()?.trailingCard()
-    else -> null
 }
 
 private fun Layout.letterContent(body: DynamicPayload, config: DrawConfig, ticket: MediaCardBlock?) {
@@ -204,7 +167,7 @@ private fun Layout.letterQuote(block: RepostBlock, config: DrawConfig, ticket: M
                     alignment = LayoutAlignment.RIGHT,
                 )
             }
-            letterContent(origin.payload.asLetterBody(), config, ticket)
+            letterContent(origin.payload.asLayoutBody(), config, ticket)
         }
     }
 }
@@ -215,12 +178,14 @@ private fun Layout.letterAuthor(
     label: String?,
     config: DrawConfig,
     code: Image?,
+    hasLogo: Boolean,
 ) {
     val theme = config.theme
     val badge = author.avatarBadgeKey?.let { config.platformAssetImage(it, 100, 100) }
     val pendant = author.pendant?.let(config::image)
     val padding = if (code == null) 36.dp else 18.dp
-    Row(Modifier().fillMaxWidth().padding(top = padding, left = 10.dp, right = 6.dp, bottom = padding)) {
+    val logoSpace = if (hasLogo) 220.dp else 0.dp
+    Row(Modifier().fillMaxWidth().padding(top = padding, left = 10.dp, right = 6.dp + logoSpace, bottom = padding)) {
         Box(Modifier().width(124.dp).height(124.dp).margin(right = 32.dp), alignment = LayoutAlignment.LEFT) {
             val ring = Gradient(
                 LayoutAlignment.LEFT_BOTTOM, LayoutAlignment.RIGHT_TOP, listOf(lilac, theme.primaryColor, peach),
@@ -253,9 +218,6 @@ private fun Layout.letterAuthor(
                 }
             }
         }
-        when {
-            code != null -> letterCode(code)
-            config.settings.ornament != DrawOrnament.NONE -> letterLogo(config)
-        }
+        if (code != null) drawInlineQrCode(code)
     }
 }

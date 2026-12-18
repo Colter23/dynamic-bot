@@ -62,16 +62,18 @@ internal fun Layout.drawDynamicContent(
     content: DynamicContent,
     config: DrawConfig,
     bottomSpacing: Dp = 0.dp,
+    textLimit: Dp? = null,
 ) {
     val contentParts = content.resolveParts(config)
     if (contentParts.isEmpty()) return
 
     val fontSizeRange = dynamicContentFontSizeRange(content)
+    val maxSize = if (textLimit == null || content.isImageEmojiOnly()) fontSizeRange.max else fontSizeRange.max.coerceAtMost(textLimit)
     Column(modifier = Modifier().fillMaxWidth().margin(bottom = bottomSpacing)) {
         val note = DynamicContentOverflowNote(this, config.theme.mutedTextColor)
         AutoSizeRichText(
-            minFontSize = fontSizeRange.min,
-            maxFontSize = fontSizeRange.max,
+            minFontSize = fontSizeRange.min.coerceAtMost(maxSize),
+            maxFontSize = maxSize,
             fontSizeStep = FONT_SIZE_STEP.dp,
             maxLinesCount = MAX_CONTENT_LINES,
             intrinsicAlignment = Alignment.JUSTIFY,
@@ -362,7 +364,7 @@ private fun DynamicContent.displayCharCount(): Int {
     }
 }
 
-private fun DynamicContentNode.hasVisibleContent(): Boolean {
+internal fun DynamicContentNode.hasVisibleContent(): Boolean {
     return when (this) {
         is DynamicContentNodeEmoji -> image != null || text.isNotBlank()
         else -> text.isNotBlank()
