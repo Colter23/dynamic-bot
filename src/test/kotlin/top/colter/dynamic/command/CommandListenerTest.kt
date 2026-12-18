@@ -266,6 +266,53 @@ class CommandListenerTest {
     }
 
     @Test
+    fun linkCommandsShouldManagePerPlatformTriggerModes() = runBlocking {
+        initDb("command-link-platform")
+        val eventBus = EventBus()
+        val listener = CommandListener(
+            publisherLookupResolver = { null },
+            config = MainDynamicConfig(
+                command = top.colter.dynamic.CommandConfig(
+                    permissions = listOf(
+                        CommandPermissionRule(commandPath = "link *", senderId = "sender", role = CommandRole.MANAGER),
+                    ),
+                ),
+            ),
+            commandRegistry = CommandRegistry(),
+            eventBus = eventBus,
+        )
+        val target = TargetAddress.of("onebot", TargetKind.GROUP, "100")
+
+        val setBili = dispatch(eventBus, listener, commandEvent("/db link set bilibili always"))
+        val setHeibox = dispatch(eventBus, listener, commandEvent("/db 链接 设置 heibox mention"))
+        val statusResult = dispatch(eventBus, listener, commandEvent("/db link status"))
+
+        assertEquals(CommandStatus.SUCCESS, setBili.status)
+        assertEquals(CommandStatus.SUCCESS, setHeibox.status)
+        val stored = assertNotNull(LinkParseTargetConfigRepository.findByAddress(target))
+        assertEquals(null, stored.triggerMode)
+        assertEquals(
+            mapOf("bilibili" to LinkParseTriggerMode.ALWAYS, "heibox" to LinkParseTriggerMode.MENTION_ONLY),
+            stored.platformTriggerModes,
+        )
+        val statusText = renderMessage(statusResult)
+        assertTrue(statusText.contains("按插件覆盖"))
+        assertTrue(statusText.contains("bilibili=匹配到链接就解析"))
+        assertTrue(statusText.contains("heibox=必须 @bot 才解析"))
+
+        val clearHeibox = dispatch(eventBus, listener, commandEvent("/db link set heibox inherit"))
+        assertEquals(CommandStatus.SUCCESS, clearHeibox.status)
+        assertEquals(
+            mapOf("bilibili" to LinkParseTriggerMode.ALWAYS),
+            LinkParseTargetConfigRepository.findByAddress(target)?.platformTriggerModes,
+        )
+
+        val clearBili = dispatch(eventBus, listener, commandEvent("/db link clear bilibili"))
+        assertEquals(CommandStatus.SUCCESS, clearBili.status)
+        assertTrue(LinkParseTargetConfigRepository.findByAddress(target) == null)
+    }
+
+    @Test
     fun commandShouldBeIgnoredWhenReceivedByNonPrimaryBot() = runBlocking {
         initDb("command-receive-primary")
         val eventBus = EventBus()

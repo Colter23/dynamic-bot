@@ -36,6 +36,7 @@ import top.colter.dynamic.core.data.MediaRef
 import top.colter.dynamic.core.data.MessageContent
 import top.colter.dynamic.core.data.PlatformId
 import top.colter.dynamic.core.data.PublisherInfo
+import top.colter.dynamic.core.data.TargetAddress
 import top.colter.dynamic.core.data.TargetKind
 import top.colter.dynamic.core.event.PublisherPersistenceMode
 import top.colter.dynamic.core.event.SourceUpdatePublishRequest
@@ -60,6 +61,7 @@ import top.colter.dynamic.event.EventBus
 import top.colter.dynamic.event.IncomingTextMessageEvent
 import top.colter.dynamic.event.Listener
 import top.colter.dynamic.incoming.IncomingBotAccountSelector
+import top.colter.dynamic.repository.LinkParseTargetConfigRepository
 import top.colter.dynamic.repository.MessageDeliveryRepository
 import top.colter.dynamic.repository.PersistenceManager
 import top.colter.dynamic.repository.PublisherRepository
@@ -629,6 +631,113 @@ class LinkParseServiceTest {
         assertEquals(CommandStatus.FAILED, result.status)
         assertTrue(renderMessage(result).contains("CODE: -400; MESSAGE: 请求错误"))
         assertEquals(listOf("progress-1"), messenger.recalledIds)
+    }
+
+    @Test
+    fun `auto parser should enforce per-plugin trigger modes on same target`() = runBlocking {
+        initDb("auto-per-plugin-trigger-modes")
+        val target = TargetAddress.of("onebot", TargetKind.GROUP, "100")
+        LinkParseTargetConfigRepository.replacePlatformTriggerModes(
+            address = target,
+            platformTriggerModes = mapOf(
+                "bilibili" to LinkParseTriggerMode.ALWAYS,
+                "heibox" to LinkParseTriggerMode.MENTION_ONLY,
+            ),
+            updatedBy = "test",
+        )
+        val bilibiliResolver = FakeLinkResolver()
+        val heiboxResolver = FakePlatformLinkResolver(
+            platform = "heibox",
+            urlPrefix = "https://api.xiaoheihe.cn/link/",
+        )
+        val sourceUpdates = RecordingSourceUpdatePublisher()
+        val messenger = RecordingProgressMessenger()
+        val eventBus = EventBus()
+        val replies = mutableListOf<CommandResultEvent>()
+        eventBus.subscribe(
+            object : Listener<CommandResultEvent> {
+                override suspend fun onMessage(event: CommandResultEvent) {
+                    replies += event
+                }
+            },
+        )
+        val listener = LinkAutoParseListener(
+            configProvider = {
+                MainDynamicConfig(
+                    linkParsing = LinkParsingConfig(
+                        fallbackTriggerMode = LinkParseTriggerMode.DISABLED,
+                        maxLinksPerMessage = 1,
+                        autoDedupeTtlSeconds = 60.0,
+                        progressReply = LinkParseProgressReplyConfig(),
+                    ),
+                )
+            },
+            linkParseService = linkService(
+                resolversProvider = { listOf(heiboxResolver, bilibiliResolver) },
+                snapshotRecorder = { source, update ->
+                    sourceUpdates.publish(
+                        SourceUpdatePublishRequest(
+                            source,
+                            update,
+                            deliveryTag = LINK_PARSE_EVENT_LABEL,
+                            deliveryMode = top.colter.dynamic.core.event.SourceUpdateDeliveryMode.LINK_PREVIEW,
+                            publisherPersistenceMode = PublisherPersistenceMode.READ_ONLY,
+                        ),
+                    )
+                },
+            ),
+            eventBus = eventBus,
+            progressMessenger = messenger,
+        )
+
+        listener.onMessage(incomingTextEvent("https://api.xiaoheihe.cn/link/10", botAccountId = "42"))
+        assertEquals(0, heiboxResolver.parseCalls)
+        assertEquals(0, heiboxResolver.resolveCalls)
+        assertEquals(emptyList(), messenger.sentTexts)
+        assertEquals(emptyList(), replies)
+
+        listener.onMessage(incomingTextEvent("https://t.bilibili.com/11", botAccountId = "42"))
+        assertEquals("11", withTimeout(3_000) { sourceUpdates.receive() }.update.key.externalId)
+        assertEquals(1, bilibiliResolver.resolveCalls)
+        assertEquals(1, messenger.sentTexts.size)
+
+        listener.onMessage(
+            incomingTextEvent(
+                "https://api.xiaoheihe.cn/link/20 https://t.bilibili.com/21",
+                botAccountId = "42",
+            ),
+        )
+        assertEquals("21", withTimeout(3_000) { sourceUpdates.receive() }.update.key.externalId)
+        assertEquals(0, heiboxResolver.parseCalls)
+        assertEquals(2, bilibiliResolver.resolveCalls)
+
+        repeat(2) {
+            listener.onMessage(
+                incomingTextEvent(
+                    "@42 https://api.xiaoheihe.cn/link/30",
+                    botAccountId = "42",
+                    mentionedAccountIds = setOf("42"),
+                ),
+            )
+            assertEquals("30", withTimeout(3_000) { sourceUpdates.receive() }.update.key.externalId)
+        }
+        assertEquals(2, heiboxResolver.resolveCalls)
+
+        LinkParseTargetConfigRepository.upsertPlatformTriggerMode(
+            address = target,
+            resolverPlatformId = "bilibili",
+            triggerMode = LinkParseTriggerMode.DISABLED,
+            updatedBy = "test",
+        )
+        listener.onMessage(
+            incomingTextEvent(
+                "@42 https://t.bilibili.com/40",
+                botAccountId = "42",
+                mentionedAccountIds = setOf("42"),
+            ),
+        )
+        assertEquals(2, bilibiliResolver.resolveCalls)
+        assertEquals(emptyList(), replies)
     }
 
     @Test
@@ -2083,6 +2192,48 @@ class LinkParseServiceTest {
                 parsedLink = parsedLink,
                 update = testDynamicUpdate(
                     publisher = publisher,
+                    externalId = parsedLink.targetId,
+                ).copy(link = parsedLink.normalizedUrl),
+            )
+        }
+    }
+
+    private class FakePlatformLinkResolver(
+        platform: String,
+        private val urlPrefix: String,
+    ) : LinkResolver {
+        override val platformId: PlatformId = PlatformId.of(platform)
+        var parseCalls: Int = 0
+            private set
+        var resolveCalls: Int = 0
+            private set
+
+        override fun matchesLink(inputUrl: String): Boolean = inputUrl.startsWith(urlPrefix)
+
+        override suspend fun parseLink(inputUrl: String): ParsedLink? {
+            parseCalls += 1
+            val id = inputUrl.substringAfter(urlPrefix, missingDelimiterValue = "")
+                .takeWhile { it.isDigit() }
+                .takeIf { it.isNotBlank() }
+                ?: return null
+            return ParsedLink(
+                platformId = platformId,
+                kind = LinkKinds.DYNAMIC,
+                targetId = id,
+                normalizedUrl = "$urlPrefix$id",
+                sourceUrl = inputUrl,
+            )
+        }
+
+        override suspend fun resolveLink(parsedLink: ParsedLink): LinkResolution {
+            resolveCalls += 1
+            return LinkResolution.Dynamic(
+                parsedLink = parsedLink,
+                update = testDynamicUpdate(
+                    publisher = testPublisherInfo(
+                        key = testPublisherKey(platformId = platformId.value, externalId = "999"),
+                        name = "${platformId.value}-author",
+                    ),
                     externalId = parsedLink.targetId,
                 ).copy(link = parsedLink.normalizedUrl),
             )

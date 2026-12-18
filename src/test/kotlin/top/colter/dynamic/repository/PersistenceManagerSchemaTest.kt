@@ -277,4 +277,62 @@ class PersistenceManagerSchemaTest {
         assertEquals("TRANSIENT", delivery.messageRecordPolicyType.name)
         assertEquals(130L, delivery.transientExpiresAtEpochSeconds)
     }
+
+    @Test
+    fun initShouldCreateLinkParsePlatformTableAndPreserveLegacyTargetConfig() {
+        val tempDir = createTempDirectory("dynamic-bot-link-parse-platform-migration-db").toFile()
+        val dbPath = tempDir.resolve("test.db").path
+        val address = top.colter.dynamic.core.data.TargetAddress.of("qq", top.colter.dynamic.core.data.TargetKind.GROUP, "10001")
+        DriverManager.getConnection("jdbc:sqlite:$dbPath").use { connection ->
+            connection.createStatement().use { statement ->
+                statement.executeUpdate(
+                    """
+                    CREATE TABLE link_parse_target_config (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        platform_id VARCHAR(50) NOT NULL,
+                        kind VARCHAR(30) NOT NULL DEFAULT 'OTHER',
+                        external_id VARCHAR(120) NOT NULL,
+                        target_key TEXT NOT NULL UNIQUE,
+                        scope_id VARCHAR(120) NULL,
+                        thread_id VARCHAR(120) NULL,
+                        account_id VARCHAR(120) NULL,
+                        trigger_mode VARCHAR(30) NOT NULL DEFAULT 'MENTION_ONLY',
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL,
+                        updated_by VARCHAR(120) NULL
+                    )
+                    """.trimIndent(),
+                )
+                statement.executeUpdate(
+                    """
+                    INSERT INTO link_parse_target_config (
+                        platform_id, kind, external_id, target_key, trigger_mode, created_at, updated_at, updated_by
+                    ) VALUES (
+                        'qq', 'GROUP', '10001', '${address.stableValue()}', 'ALWAYS',
+                        '2026-01-01 00:00:00.000', '2026-01-01 00:00:00.000', 'legacy'
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
+        PersistenceManager.init(dbPath)
+
+        val legacy = assertNotNull(LinkParseTargetConfigRepository.findByAddress(address))
+        assertEquals(top.colter.dynamic.LinkParseTriggerMode.ALWAYS, legacy.triggerMode)
+        assertTrue(legacy.platformTriggerModes.isEmpty())
+
+        LinkParseTargetConfigRepository.upsertPlatformTriggerMode(
+            address = address,
+            resolverPlatformId = "heibox",
+            triggerMode = top.colter.dynamic.LinkParseTriggerMode.MENTION_ONLY,
+            updatedBy = "test",
+        )
+        val updated = assertNotNull(LinkParseTargetConfigRepository.findByAddress(address))
+        assertEquals(top.colter.dynamic.LinkParseTriggerMode.ALWAYS, updated.triggerMode)
+        assertEquals(
+            mapOf("heibox" to top.colter.dynamic.LinkParseTriggerMode.MENTION_ONLY),
+            updated.platformTriggerModes,
+        )
+    }
 }

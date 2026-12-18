@@ -58,6 +58,7 @@ let openModal;
 let closeModal;
 let confirmDanger;
 let platformTag;
+let copyToClipboard;
 let withButtonLoading;
 let loadSubscriberTargets;
 let loadSubscriberTargetPlatforms;
@@ -68,6 +69,8 @@ let applyTargetChoiceSearch;
 let createMessageTargetCandidateController;
 let bindTargetSourceToggles;
 let messageAutoRefreshTimer = null;
+const copyFeedbackTimers = new WeakMap();
+const messageAdvOpen = { outbound: false, incoming: false };
 const requestsByTab = { incoming: null, outbound: null };
 
 function bindContext(nextCtx) {
@@ -93,6 +96,7 @@ function bindContext(nextCtx) {
     closeModal,
     confirmDanger,
     platformTag,
+    copyToClipboard,
     withButtonLoading,
     loadSubscriberTargets,
     loadSubscriberTargetPlatforms,
@@ -227,7 +231,42 @@ export async function handleAction(nextCtx, { action, button, id }) {
     await openIncomingDetail(id, button);
     return true;
   }
+  if (action === "toggle-delivery-adv-filter") {
+    toggleMessageAdvPanel("outbound", button);
+    return true;
+  }
+  if (action === "toggle-incoming-adv-filter") {
+    toggleMessageAdvPanel("incoming", button);
+    return true;
+  }
+  if (action === "copy-ops-value") {
+    const val = button?.dataset.copyValue || id || "";
+    if (val && copyToClipboard) {
+      await copyToClipboard(val, button?.dataset.copyLabel || `已复制：${val}`);
+      markCopiedButton(button);
+    }
+    return true;
+  }
   return false;
+}
+
+function toggleMessageAdvPanel(scope, button) {
+  messageAdvOpen[scope] = !messageAdvOpen[scope];
+  const open = messageAdvOpen[scope];
+  const panel = pageQuery(scope === "incoming" ? "#incomingAdvPanel" : "#deliveryAdvPanel");
+  if (panel) panel.hidden = !open;
+  if (button) button.setAttribute("aria-expanded", open ? "true" : "false");
+}
+
+function markCopiedButton(button) {
+  if (!button?.classList) return;
+  const prev = copyFeedbackTimers.get(button);
+  if (prev) clearTimeout(prev);
+  button.classList.add("is-copied");
+  copyFeedbackTimers.set(button, setTimeout(() => {
+    button.classList.remove("is-copied");
+    copyFeedbackTimers.delete(button);
+  }, 1400));
 }
 
 async function loadMessagesPage(force) {
@@ -306,46 +345,45 @@ function renderLayout() {
             </div>
             <div class="entity-filter-tools atelier-only" data-layout-controls=".entity-filter-summary, [data-action=select-delivery-target], [data-action=apply-delivery-filter], [data-action=reset-delivery-filter], .filter-refresh-button"></div>
             <div class="entity-filter-main classic-only">
-              <span class="entity-filter-title">筛选</span>
-              <div class="entity-filter-controls">
+              <div class="entity-filter-controls ops-filter-primary">
+                <span class="entity-filter-title">筛选</span>
                 <select id="deliveryFilterStatus" data-af-label="状态" aria-label="状态" data-delivery-filter="status">
                   ${deliveryStatusOptions(filters.status)}
                 </select>
-                <input id="deliveryFilterPlatform" data-af-label="平台" aria-label="平台" data-af-focal="false" data-delivery-filter="platformId" value="${attr(filters.platformId)}" placeholder="平台 ID">
                 <select id="deliveryFilterTargetKind" data-af-label="目标类型" aria-label="目标类型" data-delivery-filter="targetKind">
                   ${targetKindOptions(filters.targetKind)}
                 </select>
+                <select id="deliveryFilterMessageKind" data-af-label="消息类型" aria-label="消息类型" data-delivery-filter="messageKind">
+                  ${messageKindOptions(filters.messageKind)}
+                </select>
+                <input id="deliveryFilterKeyword" data-af-label="搜索" aria-label="搜索" data-af-focal="true" data-delivery-filter="q" value="${attr(filters.q)}" placeholder="搜索消息 / 目标 / 路由 / 错误">
                 <span class="message-target-filter-control">
                   <input id="deliveryFilterTargetId" data-af-label="目标 ID" aria-label="目标 ID" data-af-focal="true" data-delivery-filter="targetId" value="${attr(filters.targetId)}" placeholder="目标 ID">
                   <button type="button" class="secondary compact" data-action="select-delivery-target">选择目标</button>
                 </span>
-                <select id="deliveryFilterMessageKind" data-af-label="消息类型" aria-label="消息类型" data-delivery-filter="messageKind">
-                  ${messageKindOptions(filters.messageKind)}
-                </select>
-                <select id="deliveryFilterImportance" data-af-label="重要度" aria-label="重要度" data-delivery-filter="messageImportance">
-                  ${messageImportanceOptions(filters.messageImportance)}
-                </select>
-                <select id="deliveryFilterVisibility" data-af-label="可见性" aria-label="可见性" data-delivery-filter="messageVisibility">
-                  ${messageVisibilityOptions(filters.messageVisibility)}
-                </select>
-                <select id="deliveryFilterRecordPolicy" data-af-label="记录策略" aria-label="记录策略" data-delivery-filter="messageRecordPolicy">
-                  ${messageRecordPolicyOptions(filters.messageRecordPolicy)}
-                </select>
-                <input id="deliveryFilterRoute" data-af-label="路由" aria-label="路由" data-af-focal="false" data-delivery-filter="sinkRouteId" value="${attr(filters.sinkRouteId)}" placeholder="发送路由">
-                <input id="deliveryFilterAccount" data-af-label="账号" aria-label="账号" data-af-focal="false" data-delivery-filter="sinkAccountId" value="${attr(filters.sinkAccountId)}" placeholder="发送账号">
-                <select id="deliveryFilterResult" data-af-label="结果" aria-label="结果" data-delivery-filter="result">
-                  ${deliveryResultOptions(filters.result)}
-                </select>
-                <input id="deliveryFilterKeyword" data-af-label="搜索" aria-label="搜索" data-af-focal="true" data-delivery-filter="q" value="${attr(filters.q)}" placeholder="消息 / 目标 / 路由 / 错误">
-                <select id="deliveryFilterLimit" data-af-label="条数" aria-label="条数" data-af-default="160" data-delivery-filter="limit">
-                  ${limitOptions(filters.limit)}
-                </select>
-                <label class="message-internal-toggle">
-                  <input id="deliveryFilterIncludeInternal" type="checkbox" data-delivery-filter="includeInternal"${filters.includeInternal ? " checked" : ""}>
-                  <span>显示内部临时</span>
-                </label>
+                <button type="button" class="ops-adv-toggle compact" data-action="toggle-delivery-adv-filter" aria-expanded="${messageAdvOpen.outbound ? "true" : "false"}" aria-controls="deliveryAdvPanel">
+                  <span>高级筛选</span>
+                  <b id="deliveryAdvBadge" class="ops-adv-badge" hidden>0</b>
+                </button>
                 <button type="button" class="filter-apply-button compact" data-action="apply-delivery-filter">筛选</button>
-                <button type="button" class="filter-clear-button compact delivery-clear-filter-button" data-action="reset-delivery-filter">清除筛选</button>
+                <button type="button" class="filter-clear-button compact delivery-clear-filter-button" data-action="reset-delivery-filter">清除</button>
+              </div>
+              <div id="deliveryAdvPanel" class="ops-adv-panel"${messageAdvOpen.outbound ? "" : " hidden"}>
+                <label class="ops-adv-field"><span>平台 ID</span><input id="deliveryFilterPlatform" data-af-label="平台" aria-label="平台" data-af-focal="false" data-delivery-filter="platformId" value="${attr(filters.platformId)}" placeholder="例如 qq / bilibili"></label>
+                <label class="ops-adv-field"><span>重要度</span><select id="deliveryFilterImportance" data-af-label="重要度" aria-label="重要度" data-delivery-filter="messageImportance">${messageImportanceOptions(filters.messageImportance)}</select></label>
+                <label class="ops-adv-field"><span>可见性</span><select id="deliveryFilterVisibility" data-af-label="可见性" aria-label="可见性" data-delivery-filter="messageVisibility">${messageVisibilityOptions(filters.messageVisibility)}</select></label>
+                <label class="ops-adv-field"><span>记录策略</span><select id="deliveryFilterRecordPolicy" data-af-label="记录策略" aria-label="记录策略" data-delivery-filter="messageRecordPolicy">${messageRecordPolicyOptions(filters.messageRecordPolicy)}</select></label>
+                <label class="ops-adv-field"><span>发送路由</span><input id="deliveryFilterRoute" data-af-label="路由" aria-label="路由" data-af-focal="false" data-delivery-filter="sinkRouteId" value="${attr(filters.sinkRouteId)}" placeholder="路由 ID"></label>
+                <label class="ops-adv-field"><span>发送账号</span><input id="deliveryFilterAccount" data-af-label="账号" aria-label="账号" data-af-focal="false" data-delivery-filter="sinkAccountId" value="${attr(filters.sinkAccountId)}" placeholder="账号 ID"></label>
+                <label class="ops-adv-field"><span>投递结果</span><select id="deliveryFilterResult" data-af-label="结果" aria-label="结果" data-delivery-filter="result">${deliveryResultOptions(filters.result)}</select></label>
+                <label class="ops-adv-field"><span>显示条数</span><select id="deliveryFilterLimit" data-af-label="条数" aria-label="条数" data-af-default="160" data-delivery-filter="limit">${limitOptions(filters.limit)}</select></label>
+                <div class="ops-adv-field ops-adv-field-toggle">
+                  <span>临时消息</span>
+                  <label class="message-internal-toggle">
+                    <input id="deliveryFilterIncludeInternal" type="checkbox" data-delivery-filter="includeInternal"${filters.includeInternal ? " checked" : ""}>
+                    <span>显示内部临时</span>
+                  </label>
+                </div>
               </div>
               <span id="deliveryFilterSummary" class="entity-filter-summary"></span>
             </div>
@@ -353,6 +391,7 @@ function renderLayout() {
               <button type="button" class="filter-refresh-button compact" data-action="refresh-deliveries">刷新</button>
             </div>
           </div>
+          <div id="deliveryMetricStrip" class="ops-metric-strip"></div>
           <div class="message-table-region">
             <div id="deliveriesTable" class="messages-table-host"></div>
           </div>
@@ -366,42 +405,45 @@ function renderLayout() {
             </div>
             <div class="entity-filter-tools atelier-only" data-layout-controls=".entity-filter-summary, [data-action=select-incoming-target], [data-action=apply-incoming-filter], [data-action=reset-incoming-filter], .filter-refresh-button"></div>
             <div class="entity-filter-main classic-only">
-              <span class="entity-filter-title">筛选</span>
-              <div class="entity-filter-controls">
-                <select id="incomingFilterPolicy" data-af-label="记录策略" aria-label="记录策略" data-incoming-filter="recordPolicy">
-                  ${incomingRecordPolicyOptions(incoming.recordPolicy)}
+              <div class="entity-filter-controls ops-filter-primary">
+                <span class="entity-filter-title">筛选</span>
+                <select id="incomingFilterResult" data-af-label="结果" aria-label="结果" data-incoming-filter="result">
+                  ${incomingResultOptions(incoming.result)}
                 </select>
                 <select id="incomingFilterIntent" data-af-label="意图" aria-label="意图" data-incoming-filter="intent">
                   ${incomingIntentOptions(incoming.intent)}
                 </select>
-                <input id="incomingFilterPlatform" data-af-label="平台" aria-label="平台" data-af-focal="false" data-incoming-filter="platformId" value="${attr(incoming.platformId)}" placeholder="平台 ID">
-                <select id="incomingFilterTargetKind" data-af-label="目标类型" aria-label="目标类型" data-incoming-filter="targetKind">
-                  ${targetKindOptions(incoming.targetKind)}
+                <select id="incomingFilterPolicy" data-af-label="记录策略" aria-label="记录策略" data-incoming-filter="recordPolicy">
+                  ${incomingRecordPolicyOptions(incoming.recordPolicy)}
                 </select>
+                <input id="incomingFilterKeyword" data-af-label="搜索" aria-label="搜索" data-af-focal="true" data-incoming-filter="q" value="${attr(incoming.q)}" placeholder="搜索预览 / trace / 错误">
                 <span class="message-target-filter-control">
                   <input id="incomingFilterTargetId" data-af-label="目标 ID" aria-label="目标 ID" data-af-focal="false" data-incoming-filter="targetId" value="${attr(incoming.targetId)}" placeholder="目标 ID">
                   <button type="button" class="secondary compact" data-action="select-incoming-target">选择目标</button>
                 </span>
-                <input id="incomingFilterSender" data-af-label="发送者" aria-label="发送者" data-af-focal="false" data-incoming-filter="senderId" value="${attr(incoming.senderId)}" placeholder="发送者 ID">
-                <input id="incomingFilterPlugin" data-af-label="插件" aria-label="插件" data-af-focal="false" data-incoming-filter="sourcePlugin" value="${attr(incoming.sourcePlugin)}" placeholder="来源插件">
-                <input id="incomingFilterTrace" data-af-label="Trace ID" aria-label="Trace ID" data-af-focal="false" data-incoming-filter="traceId" value="${attr(incoming.traceId)}" placeholder="traceId">
-                <select id="incomingFilterResult" data-af-label="结果" aria-label="结果" data-incoming-filter="result">
-                  ${incomingResultOptions(incoming.result)}
-                </select>
-                <select id="incomingFilterStage" data-af-label="阶段" aria-label="阶段" data-incoming-filter="stage">
-                  ${incomingStageOptions(incoming.stage)}
-                </select>
-                <input id="incomingFilterCommand" data-af-label="命令" aria-label="命令" data-af-focal="true" data-incoming-filter="commandPath" value="${attr(incoming.commandPath)}" placeholder="命令路径">
-                <input id="incomingFilterKeyword" data-af-label="搜索" aria-label="搜索" data-af-focal="true" data-incoming-filter="q" value="${attr(incoming.q)}" placeholder="预览 / trace / 错误">
-                <select id="incomingFilterLimit" data-af-label="条数" aria-label="条数" data-af-default="100" data-incoming-filter="limit">
-                  ${limitOptions(incoming.limit)}
-                </select>
-                <label class="message-internal-toggle">
-                  <input id="incomingFilterIncludeTrace" type="checkbox" data-incoming-filter="includeTrace"${incoming.includeTrace ? " checked" : ""}>
-                  <span>显示全部 TRACE</span>
-                </label>
+                <button type="button" class="ops-adv-toggle compact" data-action="toggle-incoming-adv-filter" aria-expanded="${messageAdvOpen.incoming ? "true" : "false"}" aria-controls="incomingAdvPanel">
+                  <span>高级筛选</span>
+                  <b id="incomingAdvBadge" class="ops-adv-badge" hidden>0</b>
+                </button>
                 <button type="button" class="filter-apply-button compact" data-action="apply-incoming-filter">筛选</button>
-                <button type="button" class="filter-clear-button compact incoming-clear-filter-button" data-action="reset-incoming-filter">清除筛选</button>
+                <button type="button" class="filter-clear-button compact incoming-clear-filter-button" data-action="reset-incoming-filter">清除</button>
+              </div>
+              <div id="incomingAdvPanel" class="ops-adv-panel"${messageAdvOpen.incoming ? "" : " hidden"}>
+                <label class="ops-adv-field"><span>平台 ID</span><input id="incomingFilterPlatform" data-af-label="平台" aria-label="平台" data-af-focal="false" data-incoming-filter="platformId" value="${attr(incoming.platformId)}" placeholder="例如 qq / onebot"></label>
+                <label class="ops-adv-field"><span>目标类型</span><select id="incomingFilterTargetKind" data-af-label="目标类型" aria-label="目标类型" data-incoming-filter="targetKind">${targetKindOptions(incoming.targetKind)}</select></label>
+                <label class="ops-adv-field"><span>发送者 ID</span><input id="incomingFilterSender" data-af-label="发送者" aria-label="发送者" data-af-focal="false" data-incoming-filter="senderId" value="${attr(incoming.senderId)}" placeholder="发送者 ID"></label>
+                <label class="ops-adv-field"><span>来源插件</span><input id="incomingFilterPlugin" data-af-label="插件" aria-label="插件" data-af-focal="false" data-incoming-filter="sourcePlugin" value="${attr(incoming.sourcePlugin)}" placeholder="来源插件 ID"></label>
+                <label class="ops-adv-field"><span>Trace ID</span><input id="incomingFilterTrace" data-af-label="Trace ID" aria-label="Trace ID" data-af-focal="false" data-incoming-filter="traceId" value="${attr(incoming.traceId)}" placeholder="traceId"></label>
+                <label class="ops-adv-field"><span>处理阶段</span><select id="incomingFilterStage" data-af-label="阶段" aria-label="阶段" data-incoming-filter="stage">${incomingStageOptions(incoming.stage)}</select></label>
+                <label class="ops-adv-field"><span>命令路径</span><input id="incomingFilterCommand" data-af-label="命令" aria-label="命令" data-af-focal="true" data-incoming-filter="commandPath" value="${attr(incoming.commandPath)}" placeholder="命令路径"></label>
+                <label class="ops-adv-field"><span>显示条数</span><select id="incomingFilterLimit" data-af-label="条数" aria-label="条数" data-af-default="100" data-incoming-filter="limit">${limitOptions(incoming.limit)}</select></label>
+                <div class="ops-adv-field ops-adv-field-toggle">
+                  <span>追踪级别</span>
+                  <label class="message-internal-toggle">
+                    <input id="incomingFilterIncludeTrace" type="checkbox" data-incoming-filter="includeTrace"${incoming.includeTrace ? " checked" : ""}>
+                    <span>显示全部 TRACE</span>
+                  </label>
+                </div>
               </div>
               <span id="incomingFilterSummary" class="entity-filter-summary"></span>
             </div>
@@ -409,6 +451,7 @@ function renderLayout() {
               <button type="button" class="filter-refresh-button compact" data-action="refresh-incoming">刷新</button>
             </div>
           </div>
+          <div id="incomingMetricStrip" class="ops-metric-strip"></div>
           <div class="message-table-region">
             <div id="incomingMessagesTable" class="messages-table-host"></div>
           </div>
@@ -1016,7 +1059,7 @@ function renderDeliveries() {
     target.innerHTML = `<div class="empty message-empty">暂无出站投递记录</div>`;
     return;
   }
-  target.innerHTML = renderTable(rows, [
+  const columns = [
     { title: "出站内容", render: row => messageCell(row) },
     { title: "发送目标", render: row => targetCell(row) },
     { title: "出站策略", render: row => messagePolicyCell(row) },
@@ -1024,17 +1067,27 @@ function renderDeliveries() {
     { title: "路由与回执", render: row => routeReceiptCell(row) },
     { title: "时间", render: row => deliveryTimeCell(row) },
     { title: "操作", render: row => deliveryActions(row) },
-  ])
-    .replace('class="table-wrap"', 'class="table-wrap messages-table-wrap"')
-    .replace("<table>", '<table class="messages-table">');
+  ];
+  target.innerHTML = `<div class="table-wrap messages-table-wrap"><table class="messages-table"><thead><tr>${
+    columns.map(col => `<th>${esc(col.title)}</th>`).join("")
+  }</tr></thead><tbody>${
+    rows.map(row => {
+      const rowCls = row.status === "FAILED"
+        ? "ops-row-bad"
+        : (row.status === "SEND_UNKNOWN" || row.status === "PARTIALLY_SENT" ? "ops-row-warn" : "");
+      return `<tr data-status="${attr(row.status || "")}"${rowCls ? ` class="${rowCls}"` : ""}>${
+        columns.map(col => `<td>${col.render(row)}</td>`).join("")
+      }</tr>`;
+    }).join("")
+  }</tbody></table></div>`;
 }
 
 function deliveryActions(row) {
   const actions = [`<button type="button" class="message-action-button" data-action="delivery-detail" data-id="${attr(row.id)}">详情</button>`];
   if (row.status === "SEND_UNKNOWN" || row.status === "FAILED") {
-    actions.push(`<button type="button" class="message-action-button" data-action="delivery-resend" data-id="${attr(row.id)}">补发</button>`);
+    actions.push(`<button type="button" class="message-action-button resend" data-action="delivery-resend" data-id="${attr(row.id)}">补发</button>`);
   }
-  return actions.join(" ");
+  return `<div class="message-row-actions">${actions.join("")}</div>`;
 }
 
 function renderIncomingMessages() {
@@ -1047,16 +1100,24 @@ function renderIncomingMessages() {
     target.innerHTML = `<div class="empty message-empty">暂无入站审计记录</div>`;
     return;
   }
-  target.innerHTML = renderTable(rows, [
+  const columns = [
     { title: "入站内容", render: row => incomingMessageCell(row) },
     { title: "入口位置", render: row => incomingEndpointCell(row) },
     { title: "审计策略", render: row => incomingPolicyCell(row) },
     { title: "处理结果", render: row => incomingProcessingCell(row) },
     { title: "时间", render: row => incomingTimeCell(row) },
-    { title: "操作", render: row => `<button type="button" class="message-action-button" data-action="incoming-detail" data-id="${attr(row.traceId)}">详情</button>` },
-  ])
-    .replace('class="table-wrap"', 'class="table-wrap messages-table-wrap"')
-    .replace("<table>", '<table class="messages-table incoming-messages-table">');
+    { title: "操作", render: row => `<div class="message-row-actions"><button type="button" class="message-action-button" data-action="incoming-detail" data-id="${attr(row.traceId)}">详情</button></div>` },
+  ];
+  target.innerHTML = `<div class="table-wrap messages-table-wrap"><table class="messages-table incoming-messages-table"><thead><tr>${
+    columns.map(col => `<th>${esc(col.title)}</th>`).join("")
+  }</tr></thead><tbody>${
+    rows.map(row => {
+      const failed = hasIncomingFailure(row);
+      return `<tr data-failed="${failed ? "true" : "false"}"${failed ? ' class="ops-row-bad"' : ""}>${
+        columns.map(col => `<td>${col.render(row)}</td>`).join("")
+      }</tr>`;
+    }).join("")
+  }</tbody></table></div>`;
 }
 
 function messageCell(row) {
@@ -1247,6 +1308,10 @@ function compactValue(value, maxLength) {
   return text.length > maxLength ? text.slice(0, maxLength - 1) + "..." : text;
 }
 
+function opsMetricPill(labelText, value, tone = "") {
+  return `<span class="ops-metric-pill${tone ? ` tone-${attr(tone)}` : ""}"><span>${esc(labelText)}</span><b>${esc(value)}</b></span>`;
+}
+
 function renderDeliverySummary(rows) {
   const summary = pageQuery("#deliveryFilterSummary");
   if (!summary) return;
@@ -1254,6 +1319,7 @@ function renderDeliverySummary(rows) {
     acc[row.status] = (acc[row.status] || 0) + 1;
     return acc;
   }, {});
+  const sent = counts.SENT || 0;
   const failed = counts.FAILED || 0;
   const unknown = counts.SEND_UNKNOWN || 0;
   const pending = counts.PENDING || 0;
@@ -1261,6 +1327,17 @@ function renderDeliverySummary(rows) {
   const partial = counts.PARTIALLY_SENT || 0;
   const internal = rows.filter(row => row.messageVisibility === "INTERNAL" || row.messageRecordPolicy === "TRANSIENT").length;
   summary.textContent = `显示 ${rows.length} 条 · 失败 ${failed} · 未知 ${unknown} · 部分 ${partial} · 等待 ${pending} · 发送中 ${sending} · 内部/临时 ${internal}`;
+  const strip = pageQuery("#deliveryMetricStrip");
+  if (strip) {
+    strip.innerHTML = [
+      opsMetricPill("共显示", rows.length, "neutral"),
+      opsMetricPill("已发送", sent, sent ? "ok" : ""),
+      opsMetricPill("失败", failed, failed ? "bad" : ""),
+      (unknown || partial) ? opsMetricPill("未知/部分", unknown + partial, "warn") : "",
+      (pending || sending) ? opsMetricPill("队列中", pending + sending, "info") : "",
+      internal ? opsMetricPill("内部/临时", internal, "") : "",
+    ].filter(Boolean).join("");
+  }
 }
 
 function renderIncomingSummary(rows) {
@@ -1272,16 +1349,59 @@ function renderIncomingSummary(rows) {
   const command = rows.filter(row => row.intent === "COMMAND").length;
   const link = rows.filter(row => row.intent === "LINK_TEXT").length;
   summary.textContent = `显示 ${rows.length} 条 · 审计 ${audit} · 追踪 ${trace} · 异常 ${failed} · 命令 ${command} · 链接 ${link}`;
+  const strip = pageQuery("#incomingMetricStrip");
+  if (strip) {
+    strip.innerHTML = [
+      opsMetricPill("共显示", rows.length, "neutral"),
+      opsMetricPill("审计", audit, "info"),
+      trace ? opsMetricPill("追踪", trace, "") : "",
+      opsMetricPill("异常", failed, failed ? "bad" : ""),
+      command ? opsMetricPill("命令", command, "ok") : "",
+      link ? opsMetricPill("链接", link, "") : "",
+    ].filter(Boolean).join("");
+  }
+}
+
+function countActiveAdvFilters(scope) {
+  const panel = pageQuery(scope === "incoming" ? "#incomingAdvPanel" : "#deliveryAdvPanel");
+  if (!panel) return 0;
+  const defaults = scope === "incoming" ? DEFAULT_INCOMING_FILTERS : DEFAULT_DELIVERY_FILTERS;
+  const attrKey = scope === "incoming" ? "incomingFilter" : "deliveryFilter";
+  let active = 0;
+  panel.querySelectorAll(`[data-${scope === "incoming" ? "incoming" : "delivery"}-filter]`).forEach(control => {
+    const key = control.dataset[attrKey];
+    if (!key) return;
+    if (control.type === "checkbox") {
+      if (Boolean(control.checked) !== Boolean(defaults[key])) active += 1;
+    } else if (key === "limit") {
+      if (String(control.value || "") !== String(defaults[key])) active += 1;
+    } else if (String(control.value || "").trim()) {
+      active += 1;
+    }
+  });
+  return active;
 }
 
 function updateDeliveryFilterButtons() {
   const clearButton = pageQuery(".delivery-clear-filter-button");
   if (clearButton) clearButton.disabled = !deliveryFilterActiveFromControls();
+  const badge = pageQuery("#deliveryAdvBadge");
+  if (badge) {
+    const count = countActiveAdvFilters("outbound");
+    badge.textContent = String(count);
+    badge.hidden = count === 0;
+  }
 }
 
 function updateIncomingFilterButtons() {
   const clearButton = pageQuery(".incoming-clear-filter-button");
   if (clearButton) clearButton.disabled = !incomingFilterActiveFromControls();
+  const badge = pageQuery("#incomingAdvBadge");
+  if (badge) {
+    const count = countActiveAdvFilters("incoming");
+    badge.textContent = String(count);
+    badge.hidden = count === 0;
+  }
 }
 
 function renderMessageStatus() {
@@ -1409,81 +1529,162 @@ async function openIncomingDetail(traceId, button) {
   });
 }
 
+function opsCopyChipHtml(kindLabel, value, copyLabel) {
+  const text = String(value || "").trim();
+  return `<button type="button" class="at-copy-chip" data-action="copy-ops-value" data-copy-value="${attr(text)}" data-copy-label="${attr(copyLabel || `已复制 ${kindLabel}`)}" title="${attr(text ? `点击复制 ${kindLabel}：${text}` : `暂无 ${kindLabel}`)}"${text ? "" : " disabled"}>
+    <span class="at-copy-chip-kind">${esc(kindLabel)}</span>
+    <span class="mono">${esc(text || "-")}</span>
+    <span class="at-copy-chip-ico" aria-hidden="true">
+      <svg class="ui-svg-icon sm" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+    </span>
+  </button>`;
+}
+
 function renderDeliveryDetail(row, message) {
+  const titleText = compactValue(row.messagePreview || "无文本内容", 96);
+  const targetTitle = `${label(row.targetKind)} ${row.targetName || row.targetId || "-"}`;
+  const rawJson = prettyJson(message, "未找到原始消息，可能已被历史清理任务移除。");
   return `
     <div class="delivery-detail">
-      <div class="plugin-detail-grid">
-        ${detailItem("记录 ID", row.id)}
-        ${detailItem("状态", label(row.status))}
-        ${detailItem("消息 ID", row.messageId, true)}
-        ${detailItem("来源动态", row.sourceUpdateKey || "-", true)}
-        ${detailItem("来源插件", row.sourcePlugin || "-", true)}
-        ${detailItem("渲染类型", row.renderVariant || "-")}
-        ${detailItem("消息类型", row.messageKind ? label(row.messageKind) : "-")}
-        ${detailItem("重要度", row.messageImportance ? label(row.messageImportance) : "-")}
-        ${detailItem("可见性", row.messageVisibility ? label(row.messageVisibility) : "-")}
-        ${detailItem("记录策略", row.messageRecordPolicy ? label(row.messageRecordPolicy) : "-")}
-        ${detailItem("临时过期", row.transientExpiresAtEpochSeconds ? fmtTime(row.transientExpiresAtEpochSeconds) : "-")}
-        ${detailItem("回复消息", row.replyToMessageId || "-", true)}
-        ${detailItem("关联 ID", row.correlationId || "-", true)}
-        ${detailItem("尝试次数", row.attempts)}
-        ${detailItem("目标平台", row.platformId)}
-        ${detailItem("目标类型", label(row.targetKind))}
-        ${detailItem("目标名称", row.targetName || "-")}
-        ${detailItem("目标 ID", row.targetId, true)}
-        ${detailItem("目标作用域", row.targetScopeId || "-", true)}
-        ${detailItem("目标线程", row.targetThreadId || "-", true)}
-        ${detailItem("优先账号", row.targetAccountId || "-", true)}
-        ${detailItem("目标地址", String(row.targetKey || "").replace(/\u001F/g, " / "), true)}
-        ${detailItem("平台回执", row.sinkMessageId || "-", true)}
-        ${detailItem("发送路由", row.sinkRouteId || "-", true)}
-        ${detailItem("发送账号", row.sinkAccountId || "-", true)}
-        ${detailItem("下次尝试", row.nextAttemptAtEpochSeconds ? fmtTime(row.nextAttemptAtEpochSeconds) : "-")}
-        ${detailItem("锁定至", row.lockedUntilEpochSeconds ? fmtTime(row.lockedUntilEpochSeconds) : "-")}
-        ${detailItem("创建时间", fmtTime(row.createdAtEpochSeconds))}
-        ${detailItem("更新时间", fmtTime(row.updatedAtEpochSeconds))}
+      <div class="ops-detail-hero${row.status === "FAILED" ? " is-bad" : ""}">
+        <div class="ops-detail-hero-top">
+          <div class="ops-detail-hero-title">
+            ${messageMetaTag(row.messageKind || "NORMAL", "")}
+            <strong title="${attr(row.messagePreview || "")}">${esc(titleText)}</strong>
+          </div>
+          <div class="ops-detail-hero-status">
+            ${pill(row.status)}
+            <span class="ops-detail-attempts">尝试 ${Number(row.attempts || 0)} 次</span>
+          </div>
+        </div>
+        <div class="ops-detail-hero-meta">
+          ${platformTag(row.platformId, row.platformId)}
+          <span class="ops-detail-hero-target">${esc(targetTitle)}</span>
+          ${opsCopyChipHtml("消息 ID", row.messageId, `已复制消息 ID：${row.messageId || ""}`)}
+          ${row.sinkMessageId ? opsCopyChipHtml("回执", row.sinkMessageId, `已复制回执：${row.sinkMessageId}`) : ""}
+        </div>
       </div>
       <div class="plugin-detail-section">
-        <h3>错误信息</h3>
-        <pre class="delivery-error-text">${esc(row.lastError || "无错误信息")}</pre>
+        <h3>消息与策略</h3>
+        <div class="plugin-detail-grid">
+          ${detailItem("记录 ID", row.id)}
+          ${detailItem("状态", label(row.status))}
+          ${detailItem("消息类型", row.messageKind ? label(row.messageKind) : "-")}
+          ${detailItem("重要度", row.messageImportance ? label(row.messageImportance) : "-")}
+          ${detailItem("可见性", row.messageVisibility ? label(row.messageVisibility) : "-")}
+          ${detailItem("记录策略", row.messageRecordPolicy ? label(row.messageRecordPolicy) : "-")}
+          ${detailItem("来源插件", row.sourcePlugin || "-", true)}
+          ${detailItem("渲染类型", row.renderVariant || "-")}
+          ${detailItem("来源动态", row.sourceUpdateKey || "-", true)}
+          ${detailItem("回复消息", row.replyToMessageId || "-", true)}
+          ${detailItem("关联 ID", row.correlationId || "-", true)}
+          ${detailItem("临时过期", row.transientExpiresAtEpochSeconds ? fmtTime(row.transientExpiresAtEpochSeconds) : "-")}
+        </div>
       </div>
       <div class="plugin-detail-section">
-        <h3>原始消息</h3>
-        <pre class="delivery-json-text">${esc(prettyJson(message, "未找到原始消息，可能已被历史清理任务移除。"))}</pre>
+        <h3>目标与路由</h3>
+        <div class="plugin-detail-grid">
+          ${detailItem("目标平台", row.platformId)}
+          ${detailItem("目标类型", label(row.targetKind))}
+          ${detailItem("目标名称", row.targetName || "-")}
+          ${detailItem("目标 ID", row.targetId, true)}
+          ${detailItem("发送路由", row.sinkRouteId || "-", true)}
+          ${detailItem("发送账号", row.sinkAccountId || "-", true)}
+          ${detailItem("目标作用域", row.targetScopeId || "-", true)}
+          ${detailItem("目标线程", row.targetThreadId || "-", true)}
+          ${detailItem("优先账号", row.targetAccountId || "-", true)}
+          ${detailItem("目标地址", String(row.targetKey || "").replace(/\u001F/g, " / "), true)}
+        </div>
+      </div>
+      <div class="plugin-detail-section">
+        <h3>时间与调度</h3>
+        <div class="plugin-detail-grid">
+          ${detailItem("创建时间", fmtTime(row.createdAtEpochSeconds))}
+          ${detailItem("更新时间", fmtTime(row.updatedAtEpochSeconds))}
+          ${detailItem("下次尝试", row.nextAttemptAtEpochSeconds ? fmtTime(row.nextAttemptAtEpochSeconds) : "-")}
+          ${detailItem("锁定至", row.lockedUntilEpochSeconds ? fmtTime(row.lockedUntilEpochSeconds) : "-")}
+        </div>
+      </div>
+      <div class="plugin-detail-section">
+        <div class="ops-section-head">
+          <h3>错误信息</h3>
+          ${row.lastError ? `<button type="button" class="ops-inline-copy-btn" data-action="copy-ops-value" data-copy-value="${attr(row.lastError)}" data-copy-label="错误信息已复制">复制错误</button>` : ""}
+        </div>
+        <pre class="delivery-error-text${row.lastError ? " has-error" : ""}">${esc(row.lastError || "无错误信息")}</pre>
+      </div>
+      <div class="plugin-detail-section">
+        <div class="ops-section-head">
+          <h3>原始消息</h3>
+          ${message ? `<button type="button" class="ops-inline-copy-btn" data-action="copy-ops-value" data-copy-value="${attr(rawJson)}" data-copy-label="原始消息 JSON 已复制">复制 JSON</button>` : ""}
+        </div>
+        <pre class="delivery-json-text">${esc(rawJson)}</pre>
       </div>
     </div>`;
 }
 
 function renderIncomingDetail(row, processing, outboundDeliveries) {
+  const titleText = compactValue(row.textPreview || row.segmentSummary || "无文本内容", 96);
+  const endpointTitle = `${label(row.targetKind)} ${row.targetId || "-"}`;
+  const failed = hasIncomingFailure(row);
+  const result = row.lastProcessingResult || (row.processingCount > 0 ? "MATCHED" : "IGNORED");
   return `
     <div class="delivery-detail incoming-detail">
-      <div class="plugin-detail-grid">
-        ${detailItem("Trace ID", row.traceId, true)}
-        ${detailItem("来源插件", row.sourcePlugin || "-", true)}
-        ${detailItem("平台", row.platformId)}
-        ${detailItem("Bot 账号", row.botAccountId || "-", true)}
-        ${detailItem("目标类型", label(row.targetKind))}
-        ${detailItem("目标 ID", row.targetId, true)}
-        ${detailItem("目标地址", String(row.targetKey || "").replace(/\u001F/g, " / "), true)}
-        ${detailItem("发送者", row.senderId || "-", true)}
-        ${detailItem("平台消息", row.platformMessageId || "-", true)}
-        ${detailItem("回复目标", row.replyToMessageId || "-", true)}
-        ${detailItem("事件 ID", row.sourceEventId || "-", true)}
-        ${detailItem("去重 Key", row.dedupeKey || "-", true)}
-        ${detailItem("意图", label(row.intent))}
-        ${detailItem("记录策略", label(row.recordPolicy))}
-        ${detailItem("保留秒数", row.retentionSeconds ?? "-")}
-        ${detailItem("过期时间", row.expiresAtEpochSeconds ? fmtTime(row.expiresAtEpochSeconds) : "-")}
-        ${detailItem("消息摘要", row.segmentSummary || "-")}
-        ${detailItem("消息时间", row.messageTimestampEpochSeconds ? fmtTime(row.messageTimestampEpochSeconds) : "-")}
-        ${detailItem("接收时间", fmtTime(row.receivedAtEpochSeconds))}
-        ${detailItem("记录时间", fmtTime(row.createdAtEpochSeconds))}
-        ${detailItem("原始格式", row.rawFormat || "-")}
-        ${detailItem("原始大小", fmtBytes ? fmtBytes(row.rawPayloadSize || 0) : `${row.rawPayloadSize || 0} B`)}
-        ${detailItem("原始 SHA-256", row.rawPayloadSha256 || "-", true)}
+      <div class="ops-detail-hero${failed ? " is-bad" : ""}">
+        <div class="ops-detail-hero-top">
+          <div class="ops-detail-hero-title">
+            ${messageMetaTag(row.intent, "")}
+            ${messageMetaTag(row.recordPolicy, "")}
+            <strong title="${attr(row.textPreview || "")}">${esc(titleText)}</strong>
+          </div>
+          <div class="ops-detail-hero-status">
+            ${pill(result)}
+            <span class="ops-detail-attempts">处理 ${Number(row.processingCount || 0)} 条</span>
+          </div>
+        </div>
+        <div class="ops-detail-hero-meta">
+          ${platformTag(row.platformId, row.platformId)}
+          <span class="ops-detail-hero-target">${esc(endpointTitle)}</span>
+          ${opsCopyChipHtml("Trace", row.traceId, `已复制 Trace ID：${row.traceId || ""}`)}
+          ${row.senderId ? opsCopyChipHtml("发送者", row.senderId, `已复制发送者 ID：${row.senderId}`) : ""}
+        </div>
       </div>
       <div class="plugin-detail-section">
-        <h3>文本预览</h3>
+        <h3>入站标识与来源</h3>
+        <div class="plugin-detail-grid">
+          ${detailItem("来源插件", row.sourcePlugin || "-", true)}
+          ${detailItem("平台", row.platformId)}
+          ${detailItem("Bot 账号", row.botAccountId || "-", true)}
+          ${detailItem("目标类型", label(row.targetKind))}
+          ${detailItem("目标 ID", row.targetId, true)}
+          ${detailItem("目标地址", String(row.targetKey || "").replace(/\u001F/g, " / "), true)}
+          ${detailItem("发送者", row.senderId || "-", true)}
+          ${detailItem("平台消息", row.platformMessageId || "-", true)}
+          ${detailItem("回复目标", row.replyToMessageId || "-", true)}
+          ${detailItem("事件 ID", row.sourceEventId || "-", true)}
+          ${detailItem("去重 Key", row.dedupeKey || "-", true)}
+        </div>
+      </div>
+      <div class="plugin-detail-section">
+        <h3>审计策略与载荷</h3>
+        <div class="plugin-detail-grid">
+          ${detailItem("意图", label(row.intent))}
+          ${detailItem("记录策略", label(row.recordPolicy))}
+          ${detailItem("保留秒数", row.retentionSeconds ?? "-")}
+          ${detailItem("过期时间", row.expiresAtEpochSeconds ? fmtTime(row.expiresAtEpochSeconds) : "-")}
+          ${detailItem("消息摘要", row.segmentSummary || "-")}
+          ${detailItem("消息时间", row.messageTimestampEpochSeconds ? fmtTime(row.messageTimestampEpochSeconds) : "-")}
+          ${detailItem("接收时间", fmtTime(row.receivedAtEpochSeconds))}
+          ${detailItem("记录时间", fmtTime(row.createdAtEpochSeconds))}
+          ${detailItem("原始格式", row.rawFormat || "-")}
+          ${detailItem("原始大小", fmtBytes ? fmtBytes(row.rawPayloadSize || 0) : `${row.rawPayloadSize || 0} B`)}
+          ${detailItem("原始 SHA-256", row.rawPayloadSha256 || "-", true)}
+        </div>
+      </div>
+      <div class="plugin-detail-section">
+        <div class="ops-section-head">
+          <h3>文本预览</h3>
+          ${row.textPreview ? `<button type="button" class="ops-inline-copy-btn" data-action="copy-ops-value" data-copy-value="${attr(row.textPreview)}" data-copy-label="文本预览已复制">复制文本</button>` : ""}
+        </div>
         <pre class="delivery-error-text">${esc(row.textPreview || "无文本预览")}</pre>
       </div>
       <div class="plugin-detail-section">
