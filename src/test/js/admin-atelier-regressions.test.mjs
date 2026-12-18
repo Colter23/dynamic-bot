@@ -465,3 +465,232 @@ test("Entity editor per-plugin link parse rules render both classic and atelier 
   assert.equal(resetBtn.disabled, true);
   assert.deepEqual(JSON.parse(JSON.stringify(page.collectLinkParsePlatformModes(container))), {});
 });
+
+test("Classic entity controls and Atelier directory rows keep uniform sizing and column alignment", async () => {
+  const adminCss = await readFile(new URL("../../main/resources/admin/assets/admin.css", import.meta.url), "utf8");
+  const atelierCss = await readFile(new URL("../../main/resources/admin/assets/atelier-content.css", import.meta.url), "utf8");
+  const entitiesJs = await readFile(new URL("../../main/resources/admin/pages/entities.js", import.meta.url), "utf8");
+
+  assert.match(adminCss, /\.at-lp-platform-row\s*\{[\s\S]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s*minmax\(280px,\s*310px\)/);
+  assert.match(adminCss, /\.entity-row-actions\s*>\s*button\s*\{[\s\S]*height:\s*30px;[\s\S]*min-height:\s*30px;/);
+  assert.match(entitiesJs, /class="entity-detail-button compact" data-action="publisher-detail"/);
+  assert.match(entitiesJs, /class="entity-detail-button compact" data-action="subscriber-detail"/);
+  assert.match(atelierCss, /\.at-tgt-row\s*\{[\s\S]*grid-template-columns:\s*minmax\(220px,\s*1fr\)\s*minmax\(240px,\s*320px\)\s*156px\s*max-content;/);
+  assert.match(atelierCss, /\.at-tgt-row\s+\.at-row-status-col\s*\{[\s\S]*grid-template-columns:\s*78px\s*minmax\(0,\s*1fr\)/);
+  assert.match(atelierCss, /\.at-tgt-row\s+\.at-row-meta\s*\{[\s\S]*grid-template-columns:\s*58px\s*minmax\(0,\s*1fr\)/);
+});
+
+test("Entity modal identity banner renders redesigned layout and styles in both classic and atelier modes", async () => {
+  const page = await loadAdminScript("pages/entities.js", {
+    document: { getElementById: () => null },
+    WeakMap,
+    Map,
+    Set,
+  });
+  vm.runInContext(`
+    esc = value => String(value ?? "");
+    attr = value => String(value ?? "");
+    label = value => ({ USER: "用户", GROUP: "群组" }[value] || value);
+    mediaImage = (uri, cls) => "<img class=\\"" + cls + "\\" src=\\"" + uri + "\\">";
+    platformTag = (id, text) => "<span class=\\"platform-tag\\">" + text + "</span>";
+    pill = (text, cls) => "<span class=\\"pill " + cls + "\\">" + text + "</span>";
+  `, page);
+
+  const pubHtml = page.modalEntityBannerHtml({
+    name: "Aipiao",
+    platformId: "heibox",
+    kind: "USER",
+    externalId: "12786774",
+    state: "DISABLED",
+    avatarUri: "",
+  }, "publisher");
+  assert.match(pubHtml, /class="at-dlg-identity" style="--entity-hue:\d+"/);
+  assert.match(pubHtml, /class="at-dlg-identity-avatar-frame is-fallback"/);
+  assert.match(pubHtml, /class="at-dlg-identity-avatar-glyph"[^>]*>A</);
+  assert.match(pubHtml, /class="at-dlg-identity-name"[^>]*>Aipiao</);
+  assert.match(pubHtml, /class="at-dlg-identity-status"/);
+  assert.match(pubHtml, /<button type="button" class="at-copy-chip" data-action="copy-entity-id" data-copy-value="12786774"/);
+  assert.match(pubHtml, /<span class="at-copy-chip-kind">用户<\/span>/);
+  assert.match(pubHtml, /<span class="mono">12786774<\/span>/);
+
+  const subHtml = page.modalEntityBannerHtml({
+    name: "糖乐屋",
+    platformId: "qq-official",
+    targetKind: "GROUP",
+    externalId: "87A157DB80D66DCB9E356E98FF76EE36",
+    state: "ACTIVE",
+    avatarUri: "avatar://group",
+  }, "subscriber");
+  assert.match(subHtml, /class="at-dlg-identity-avatar-frame"/);
+  assert.match(subHtml, /<img class="avatar at-dlg-identity-avatar" src="avatar:\/\/group">/);
+  assert.match(subHtml, /<span class="at-copy-chip-kind">群组<\/span>/);
+  assert.match(subHtml, /<span class="mono">87A157DB80D66DCB9E356E98FF76EE36<\/span>/);
+
+  const adminCss = await readFile(new URL("../../main/resources/admin/assets/admin.css", import.meta.url), "utf8");
+  const atelierCss = await readFile(new URL("../../main/resources/admin/assets/atelier-content.css", import.meta.url), "utf8");
+
+  assert.doesNotMatch(adminCss, /\.at-sub-bridge-banner,\s*\r?\n\s*:root:not\(\[data-ui-style="atelier"\]\) \.at-dlg-identity/);
+  assert.match(adminCss, /:root:not\(\[data-ui-style="atelier"\]\) \.at-dlg-identity\s*\{[\s\S]*grid-template-columns:\s*48px\s*minmax\(0,\s*1fr\)/);
+  assert.match(adminCss, /:root:not\(\[data-ui-style="atelier"\]\) button\.at-copy-chip\s*\{[\s\S]*height:\s*24px;[\s\S]*background:\s*var\(--panel\)/);
+  assert.match(adminCss, /:root:not\(\[data-ui-style="atelier"\]\) \.at-dlg-subhint\s*\{/);
+  assert.match(adminCss, /:root:not\(\[data-ui-style="atelier"\]\) \.at-color-chip\s*\{/);
+
+  assert.match(atelierCss, /\[data-ui-style="atelier"\] \.at-dlg-identity-avatar-frame\s*\{/);
+  assert.match(atelierCss, /\[data-ui-style="atelier"\] \.at-dlg-identity-status\s*\{/);
+  assert.match(atelierCss, /\[data-ui-style="atelier"\] \.at-copy-chip-kind\s*\{/);
+  assert.match(atelierCss, /\[data-ui-style="atelier"\] \.at-copy-chip\.is-copied\s*\{/);
+});
+
+test("Runtime observability pages render redesigned filters, KPIs, log stream, and detail heroes", async () => {
+  const messagesPage = await loadAdminScript("pages/messages.js", {
+    document: { getElementById: () => null },
+    WeakMap,
+  });
+  vm.runInContext(`
+    esc = value => String(value ?? "");
+    attr = value => String(value ?? "");
+    label = value => String(value ?? "");
+    fmtTime = value => String(value ?? "-");
+    fmtBytes = value => String(value ?? 0) + " B";
+    pill = value => "<span class=\\"pill\\">" + value + "</span>";
+    platformTag = (id, text) => "<span class=\\"platform-tag\\">" + text + "</span>";
+    detailItem = (k, v) => "<div>" + k + ":" + v + "</div>";
+    prettyJson = v => JSON.stringify(v);
+    renderTable = () => "";
+  `, messagesPage);
+
+  const actionsHtml = messagesPage.deliveryActions({ id: "d-1", status: "FAILED" });
+  assert.match(actionsHtml, /class="message-row-actions"/);
+  assert.match(actionsHtml, /class="message-action-button resend"/);
+
+  const deliveryDetailHtml = messagesPage.renderDeliveryDetail({
+    id: "d-1",
+    status: "FAILED",
+    messageKind: "SOURCE_UPDATE",
+    messagePreview: "测试推送内容",
+    messageId: "msg-001",
+    platformId: "qq",
+    targetKind: "GROUP",
+    targetName: "测试群",
+    targetId: "10001",
+    attempts: 2,
+    lastError: "timeout",
+    createdAtEpochSeconds: 1700000000,
+    updatedAtEpochSeconds: 1700000010,
+  }, { text: "raw" });
+  assert.match(deliveryDetailHtml, /class="ops-detail-hero is-bad"/);
+  assert.match(deliveryDetailHtml, /class="at-copy-chip" data-action="copy-ops-value" data-copy-value="msg-001"/);
+  assert.match(deliveryDetailHtml, /class="ops-inline-copy-btn"/);
+
+  const incomingDetailHtml = messagesPage.renderIncomingDetail({
+    traceId: "trace-99",
+    intent: "COMMAND",
+    recordPolicy: "AUDIT",
+    textPreview: "/db status",
+    platformId: "qq",
+    targetKind: "GROUP",
+    targetId: "10001",
+    processingCount: 1,
+    failedProcessingCount: 0,
+    lastProcessingResult: "SUCCEEDED",
+    receivedAtEpochSeconds: 1700000000,
+    createdAtEpochSeconds: 1700000000,
+  }, [], []);
+  assert.match(incomingDetailHtml, /class="ops-detail-hero"/);
+  assert.match(incomingDetailHtml, /data-copy-value="trace-99"/);
+
+  const tableHost = { innerHTML: "" };
+  const tasksPage = await loadAdminScript("pages/tasks.js", {
+    document: { getElementById: () => null },
+    WeakMap,
+    __captureModal: html => { openedTaskModal = html; },
+    __tableHost: tableHost,
+  });
+  let openedTaskModal = "";
+  vm.runInContext(`
+    esc = value => String(value ?? "");
+    attr = value => String(value ?? "");
+    label = value => String(value ?? "");
+    fmtTime = value => String(value ?? "-");
+    pill = value => "<span class=\\"pill\\">" + value + "</span>";
+    cell = (a, b) => a + " " + b;
+    detailItem = (k, v) => "<div>" + k + ":" + v + "</div>";
+    openModal = (_title, html) => __captureModal(html);
+    root = { querySelector: sel => sel === "#tasksTable" ? __tableHost : null };
+    state = {
+      taskRows: [{
+        key: "MAIN:core:sync",
+        id: "sync",
+        name: "同步任务",
+        ownerType: "MAIN",
+        ownerId: "core",
+        ownerName: "主程序",
+        scheduleType: "FIXED_DELAY",
+        scheduleText: "30s",
+        status: "RUNNING",
+        runCount: 12,
+        nextRunAtMillis: 1700000000000,
+        lastSuccessAtMillis: 1699999970000,
+      }],
+    };
+  `, tasksPage);
+
+  const cardHtml = tasksPage.summaryCard("运行中", 3, "正在调度", "ok", "RUNNING", true);
+  assert.match(cardHtml, /<button type="button" class="task-summary-card ok is-active" data-action="task-quick-status" data-id="RUNNING" aria-pressed="true">/);
+
+  tasksPage.openTaskDetail("MAIN:core:sync");
+  assert.match(openedTaskModal, /class="ops-detail-hero"/);
+  assert.match(openedTaskModal, /data-copy-value="sync"/);
+
+  tasksPage.renderTasks();
+  assert.equal((tableHost.innerHTML.match(/<th>/g) || []).length, 8);
+  assert.match(tableHost.innerHTML, /<tr data-status="RUNNING">/);
+  assert.match(tableHost.innerHTML, /class="task-time-cell"/);
+
+  const logsNodes = { logsTable: { innerHTML: "" }, logFilterSummary: { textContent: "" } };
+  const logsPage = await loadAdminScript("pages/logs.js", {
+    document: { getElementById: id => logsNodes[id] || null },
+    WeakMap,
+  });
+  vm.runInContext(`
+    esc = value => String(value ?? "");
+    attr = value => String(value ?? "");
+    fmtTime = value => "2026-01-01 12:00:00.123";
+    root = { querySelectorAll: () => [] };
+    state = {
+      logCapacity: 500,
+      logRetainedCount: 120,
+      logRows: [{
+        seq: 42,
+        timestampEpochMillis: 1700000000123,
+        level: "ERROR",
+        loggerName: "top.colter.dynamic.plugin.bilibili.BilibiliSource",
+        message: "fetch failed",
+        throwable: "java.io.IOException: timeout",
+      }],
+    };
+  `, logsPage);
+
+  assert.equal(
+    logsPage.compactLoggerName("top.colter.dynamic.plugin.bilibili.BilibiliSource"),
+    "t.c.d.p.b.BilibiliSource",
+  );
+  logsPage.renderLogs();
+  assert.match(logsNodes.logsTable.innerHTML, /<tr data-level="ERROR">/);
+  assert.match(logsNodes.logsTable.innerHTML, /class="log-level-badge" data-level="ERROR"/);
+  assert.match(logsNodes.logsTable.innerHTML, /class="log-logger-btn"[^>]*>t\.c\.d\.p\.b\.BilibiliSource</);
+  assert.match(logsNodes.logsTable.innerHTML, /class="log-msg-stack"/);
+  assert.match(logsNodes.logsTable.innerHTML, /data-action="copy-log-message" data-id="42"/);
+
+  const adminCss = await readFile(new URL("../../main/resources/admin/assets/admin.css", import.meta.url), "utf8");
+  const atelierContentCss = await readFile(new URL("../../main/resources/admin/assets/atelier-content.css", import.meta.url), "utf8");
+  const atelierOpsCss = await readFile(new URL("../../main/resources/admin/assets/atelier-operations.css", import.meta.url), "utf8");
+
+  assert.match(adminCss, /\.ops-adv-panel\s*\{/);
+  assert.match(adminCss, /\.ops-detail-hero\s*\{/);
+  assert.match(adminCss, /button\.log-logger-btn\s*\{/);
+  assert.match(adminCss, /button\.log-icon-btn\s*\{/);
+  assert.match(atelierContentCss, /\[data-ui-style="atelier"\] \.message-tab-view:not\(\[hidden\]\)\s*\{[\s\S]*grid-template-rows:\s*auto auto minmax\(0,\s*1fr\)/);
+  assert.match(atelierOpsCss, /\[data-ui-style="atelier"\] \.task-quick-status b\s*\{[\s\S]*font-family:\s*var\(--at-font-mono\)/);
+  assert.match(atelierOpsCss, /\[data-ui-style="atelier"\] \.log-scroll-hint\s*\{\s*display:\s*none;/);
+});

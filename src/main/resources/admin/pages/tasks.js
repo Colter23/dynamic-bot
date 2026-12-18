@@ -19,11 +19,13 @@ let renderTable;
 let notify;
 let openModal;
 let confirmDanger;
+let copyToClipboard;
 let withButtonLoading;
 let beginPageRequest;
 let isCurrentPageRequest;
 let invalidatePageRequests;
 let refreshTimer = null;
+const copyFeedbackTimers = new WeakMap();
 
 function bindContext(nextCtx) {
   ctx = nextCtx;
@@ -44,6 +46,7 @@ function bindContext(nextCtx) {
     notify,
     openModal,
     confirmDanger,
+    copyToClipboard,
     withButtonLoading,
   } = ctx.ui);
   beginPageRequest = ctx.beginPageRequest;
@@ -112,6 +115,22 @@ export async function handleAction(nextCtx, { action, button, id }) {
   }
   if (action === "task-start" || action === "task-stop" || action === "task-restart") {
     await operateTask(action, id, button);
+    return true;
+  }
+  if (action === "copy-ops-value") {
+    const val = button?.dataset.copyValue || id || "";
+    if (val && copyToClipboard) {
+      await copyToClipboard(val, button?.dataset.copyLabel || `已复制：${val}`);
+      if (button?.classList) {
+        const prev = copyFeedbackTimers.get(button);
+        if (prev) clearTimeout(prev);
+        button.classList.add("is-copied");
+        copyFeedbackTimers.set(button, setTimeout(() => {
+          button.classList.remove("is-copied");
+          copyFeedbackTimers.delete(button);
+        }, 1400));
+      }
+    }
     return true;
   }
   return false;
@@ -302,19 +321,28 @@ function renderTasks(filterChanged = false) {
     target.innerHTML = `<div class="empty task-empty">暂无任务</div>`;
     return;
   }
-  target.innerHTML = renderTable(rows, [
+  const columns = [
     { title: "任务", render: row => cell(row.name || row.id, taskSubLine(row)) },
     { title: "来源", render: row => ownerCell(row) },
     { title: "调度", render: row => `<div class="task-schedule-cell"><span class="primary-line">${esc(scheduleLabel(row.scheduleType))}</span><span class="sub-line">${esc(scheduleSubLine(row))}</span></div>` },
     { title: "状态", render: row => `<div class="task-status-cell">${pill(row.status)}</div>` },
-    { title: "下次运行", render: row => timeCell(row.nextRunAtMillis, true) },
-    { title: "最近成功", render: row => timeCell(row.lastSuccessAtMillis, true) },
+    { title: "调度时间", render: row => taskScheduleTimeCell(row) },
     { title: "次数", render: row => `<span class="task-run-count">${Number(row.runCount || 0)}</span>` },
-    { title: "错误", render: row => `<span class="task-error-line ${row.lastErrorSummary ? "bad" : ""}">${esc(row.lastErrorSummary || "-")}</span>` },
+    { title: "错误", render: row => `<span class="task-error-line${row.lastErrorSummary ? " bad" : ""}" title="${attr(row.lastErrorSummary || "")}">${esc(row.lastErrorSummary || "—")}</span>` },
     { title: "操作", render: row => taskActions(row) },
-  ])
-    .replace('class="table-wrap"', 'class="table-wrap tasks-table-wrap"')
-    .replace("<table>", '<table class="tasks-table">');
+  ];
+  target.innerHTML = `<div class="table-wrap tasks-table-wrap"><table class="tasks-table"><thead><tr>${
+    columns.map(col => `<th>${esc(col.title)}</th>`).join("")
+  }</tr></thead><tbody>${
+    rows.map(row => {
+      const rowCls = row.status === "FAILED"
+        ? "ops-row-bad"
+        : (row.status === "CANCELLED" ? "ops-row-muted" : "");
+      return `<tr data-status="${attr(row.status || "")}"${rowCls ? ` class="${rowCls}"` : ""}>${
+        columns.map(col => `<td>${col.render(row)}</td>`).join("")
+      }</tr>`;
+    }).join("")
+  }</tbody></table></div>`;
   if (filterChanged) animateFilterResults(target.firstElementChild);
 }
 
@@ -365,8 +393,13 @@ function ownerCell(row) {
   </div>`;
 }
 
-function timeCell(value, millis) {
-  return `<span class="sub-line task-time">${value ? fmtTime(value, millis) : "-"}</span>`;
+function taskScheduleTimeCell(row) {
+  const nextText = row.nextRunAtMillis ? fmtTime(row.nextRunAtMillis, true) : "—";
+  const lastText = row.lastSuccessAtMillis ? fmtTime(row.lastSuccessAtMillis, true) : "—";
+  return `<div class="task-time-cell">
+    <div class="task-time-row"><span class="task-time-lbl">下次</span><span class="task-time mono">${esc(nextText)}</span></div>
+    <div class="task-time-row"><span class="task-time-lbl">成功</span><span class="task-time mono">${esc(lastText)}</span></div>
+  </div>`;
 }
 
 function taskActions(row) {
@@ -441,19 +474,20 @@ function renderTaskSummary() {
       button.setAttribute("aria-pressed", String(status === taskFilters().status));
     });
   }
+  const activeStatus = taskFilters().status || "";
   target.innerHTML = `
-    ${summaryCard("任务总数", rows.length, "主项目与插件任务", "info")}
-    ${summaryCard("运行中", counts.RUNNING || 0, "正在调度或执行", "ok")}
-    ${summaryCard("已停止", counts.CANCELLED || 0, "可在页面恢复", "warn")}
-    ${summaryCard("失败", counts.FAILED || 0, "需要查看错误详情", counts.FAILED ? "bad" : "info")}`;
+    ${summaryCard("任务总数", rows.length, "主项目与插件任务", "info", "", activeStatus === "")}
+    ${summaryCard("运行中", counts.RUNNING || 0, "正在调度或执行", "ok", "RUNNING", activeStatus === "RUNNING")}
+    ${summaryCard("已停止", counts.CANCELLED || 0, "可在页面恢复", "warn", "CANCELLED", activeStatus === "CANCELLED")}
+    ${summaryCard("失败", counts.FAILED || 0, "需要查看错误详情", counts.FAILED ? "bad" : "info", "FAILED", activeStatus === "FAILED")}`;
 }
 
-function summaryCard(title, value, sub, tone) {
-  return `<div class="task-summary-card ${attr(tone)}">
-    <span>${esc(title)}</span>
+function summaryCard(title, value, sub, tone, statusValue = "", active = false) {
+  return `<button type="button" class="task-summary-card ${attr(tone)}${active ? " is-active" : ""}" data-action="task-quick-status" data-id="${attr(statusValue)}" aria-pressed="${active ? "true" : "false"}">
+    <span class="task-summary-head"><i class="ops-live-dot tone-${attr(tone)}" aria-hidden="true"></i><span>${esc(title)}</span></span>
     <b>${esc(value)}</b>
     <small>${esc(sub)}</small>
-  </div>`;
+  </button>`;
 }
 
 function renderTaskFilterSummary(rows) {
@@ -472,9 +506,10 @@ function renderTaskStatus() {
   const target = pageQuery("#taskStatus");
   if (!target) return;
   const rows = state.taskRows || [];
+  const failed = rows.filter(row => row.status === "FAILED").length;
   const generatedAt = state.taskResponse?.generatedAtEpochMillis;
   target.innerHTML = `
-    ${state.tasksLoading ? '<span class="loading-spinner" aria-hidden="true"></span>' : ""}
+    ${state.tasksLoading ? '<span class="loading-spinner" aria-hidden="true"></span>' : `<span class="ops-live-dot ${failed ? "tone-warn" : "tone-ok"}" aria-hidden="true"></span>`}
     <span class="pill ${state.tasksLoading ? "warn" : "info"}">${state.tasksLoading ? "正在读取" : `${rows.length} 个任务`}</span>
     <span>${generatedAt ? `更新时间 ${fmtTime(generatedAt, true)}` : "尚未读取"}</span>`;
 }
@@ -482,27 +517,61 @@ function renderTaskStatus() {
 function openTaskDetail(key) {
   const row = (state.taskRows || []).find(item => item.key === key);
   if (!row) throw new Error("任务不存在");
+  const ownerBadge = `<span class="pill ${row.ownerType === "MAIN" ? "info" : "ok"}">${row.ownerType === "MAIN" ? "主项目" : "插件"}</span>`;
   openModal("任务详情", `
     <div class="task-detail">
-      <div class="plugin-detail-grid">
-        ${detailItem("任务名称", row.name || row.id)}
-        ${detailItem("任务 ID", row.id, true)}
-        ${detailItem("任务描述", row.description || "-")}
-        ${detailItem("来源", row.ownerType === "MAIN" ? "主项目" : "插件")}
-        ${detailItem("来源 ID", row.ownerId, true)}
-        ${detailItem("来源名称", row.ownerName)}
-        ${detailItem("调度类型", scheduleLabel(row.scheduleType))}
-        ${detailItem("调度说明", row.scheduleText)}
-        ${detailItem("状态", label(row.status))}
-        ${detailItem("失败退避", row.retryBackoffMillis ? formatMillis(row.retryBackoffMillis) : "-")}
-        ${detailItem("运行次数", row.runCount)}
-        ${detailItem("下次运行", row.nextRunAtMillis ? fmtTime(row.nextRunAtMillis, true) : "-")}
-        ${detailItem("最近运行", row.lastRunAtMillis ? fmtTime(row.lastRunAtMillis, true) : "-")}
-        ${detailItem("最近成功", row.lastSuccessAtMillis ? fmtTime(row.lastSuccessAtMillis, true) : "-")}
+      <div class="ops-detail-hero${row.status === "FAILED" ? " is-bad" : ""}">
+        <div class="ops-detail-hero-top">
+          <div class="ops-detail-hero-title">
+            ${ownerBadge}
+            <strong>${esc(row.name || row.id)}</strong>
+          </div>
+          <div class="ops-detail-hero-status">
+            ${pill(row.status)}
+            <span class="ops-detail-attempts">已运行 ${Number(row.runCount || 0)} 次</span>
+          </div>
+        </div>
+        <div class="ops-detail-hero-meta">
+          <span class="ops-detail-hero-target">${esc(row.ownerName || row.ownerId || "-")}</span>
+          <button type="button" class="at-copy-chip" data-action="copy-ops-value" data-copy-value="${attr(row.id || "")}" data-copy-label="${attr(`已复制任务 ID：${row.id || ""}`)}" title="${attr(`点击复制任务 ID：${row.id || ""}`)}">
+            <span class="at-copy-chip-kind">任务 ID</span>
+            <span class="mono">${esc(row.id || "-")}</span>
+            <span class="at-copy-chip-ico" aria-hidden="true">
+              <svg class="ui-svg-icon sm" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            </span>
+          </button>
+        </div>
       </div>
       <div class="plugin-detail-section">
-        <h3>错误信息</h3>
-        <pre class="delivery-error-text">${esc(row.lastErrorSummary || "无错误信息")}</pre>
+        <h3>任务与来源</h3>
+        <div class="plugin-detail-grid">
+          ${detailItem("任务名称", row.name || row.id)}
+          ${detailItem("任务 ID", row.id, true)}
+          ${detailItem("任务描述", row.description || "-")}
+          ${detailItem("来源", row.ownerType === "MAIN" ? "主项目" : "插件")}
+          ${detailItem("来源 ID", row.ownerId, true)}
+          ${detailItem("来源名称", row.ownerName)}
+        </div>
+      </div>
+      <div class="plugin-detail-section">
+        <h3>调度与执行</h3>
+        <div class="plugin-detail-grid">
+          ${detailItem("调度类型", scheduleLabel(row.scheduleType))}
+          ${detailItem("调度说明", row.scheduleText)}
+          ${detailItem("状态", label(row.status))}
+          ${detailItem("失败退避", row.retryBackoffMillis ? formatMillis(row.retryBackoffMillis) : "-")}
+          ${detailItem("运行次数", row.runCount)}
+          ${detailItem("下次运行", row.nextRunAtMillis ? fmtTime(row.nextRunAtMillis, true) : "-")}
+          ${detailItem("最近运行", row.lastRunAtMillis ? fmtTime(row.lastRunAtMillis, true) : "-")}
+          ${detailItem("最近成功", row.lastSuccessAtMillis ? fmtTime(row.lastSuccessAtMillis, true) : "-")}
+        </div>
+      </div>
+      <div class="plugin-detail-section">
+        <div class="ops-section-head">
+          <h3>错误信息</h3>
+          ${row.lastErrorSummary ? `<button type="button" class="ops-inline-copy-btn" data-action="copy-ops-value" data-copy-value="${attr(row.lastErrorSummary)}" data-copy-label="错误信息已复制">复制错误</button>` : ""}
+        </div>
+        <pre class="delivery-error-text${row.lastErrorSummary ? " has-error" : ""}">${esc(row.lastErrorSummary || "无错误信息")}</pre>
       </div>
     </div>`, null, {
     size: "medium",

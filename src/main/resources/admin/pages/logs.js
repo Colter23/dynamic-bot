@@ -27,6 +27,7 @@ let notify;
 let withButtonLoading;
 let handleError;
 let logRequestSeq = 0;
+const copyFeedbackTimers = new WeakMap();
 
 function bindContext(nextCtx) {
   ctx = nextCtx;
@@ -95,7 +96,7 @@ export async function handleAction(nextCtx, { action, button, id }) {
     return true;
   }
   if (action === "copy-log-message" || action === "copy-log-logger") {
-    await copyLogValue(action, id);
+    await copyLogValue(action, id, button);
     return true;
   }
   return false;
@@ -128,7 +129,7 @@ function renderLayout() {
             </div><span class="at-island-progress" aria-hidden="true"><i></i></span></div>
           </div>
           <div class="at-island-seg"><div class="log-level-chips" role="group" aria-label="日志级别">
-            ${LOG_LEVELS.map(([value, title, compact]) => `<button type="button" data-action="log-quick-level" data-id="${attr(value)}" title="${attr(title)}" aria-pressed="${filters.level === value}">${esc(compact || title)}</button>`).join("")}
+            ${LOG_LEVELS.map(([value, title, compact]) => `<button type="button" class="log-level-chip" data-action="log-quick-level" data-id="${attr(value)}" title="${attr(title)}" aria-pressed="${filters.level === value}"><span>${esc(compact || title)}</span><b class="log-level-count" data-level-count="${attr(value)}" hidden>0</b></button>`).join("")}
           </div></div>
           <div class="at-island-actions">
             <div class="log-scroll-mode">
@@ -145,30 +146,38 @@ function renderLayout() {
         <div class="panel-head log-panel-head classic-only">
           <div>
             <h2>实时日志</h2>
-            <p>查看当前进程内日志，支持级别、模块和关键词筛选。</p>
+            <p>进程内实时日志流，支持级别快捷切换、模块与关键词筛选。</p>
           </div>
-          <div id="logStatus" class="log-status"></div>
+          <div class="log-head-right">
+            <div class="ops-buffer-meter" id="logBufferMeter" hidden>
+              <span class="ops-buffer-label" id="logBufferText"></span>
+              <span class="ops-buffer-track" aria-hidden="true"><i id="logBufferFill" style="width:0%"></i></span>
+            </div>
+            <div id="logStatus" class="log-status"></div>
+          </div>
         </div>
         <div class="entity-filter-bar log-filter-bar at-af-bar">
           <div class="entity-filter-main">
-            <span class="entity-filter-title classic-only">筛选</span>
+            <div class="log-level-chips classic-only" role="group" aria-label="日志级别">
+              ${LOG_LEVELS.map(([value, title, compact]) => `<button type="button" class="log-level-chip" data-action="log-quick-level" data-id="${attr(value)}" title="${attr(title)}" aria-pressed="${filters.level === value}"><span>${esc(compact || title)}</span><b class="log-level-count" data-level-count="${attr(value)}" hidden>0</b></button>`).join("")}
+            </div>
             <div class="entity-filter-controls at-af-strip">
-              <select id="logLevel" class="classic-only" data-af-skip="true" aria-label="日志级别" data-log-filter="level">
+              <select id="logLevel" class="log-level-select-sync" data-af-skip="true" aria-label="日志级别" data-log-filter="level">
                 ${logLevelOptions(filters.level)}
               </select>
               <div class="at-af-group is-focal log-filter-inputs">
                 <input id="logLogger" data-af-focal="true" data-af-label="模块" aria-label="日志模块" data-log-filter="logger" value="${attr(filters.logger)}" placeholder="模块 / logger">
-                <input id="logQuery" data-af-focal="true" data-af-label="搜索" aria-label="日志关键词" data-log-filter="q" value="${attr(filters.q)}" placeholder="关键词">
+                <input id="logQuery" data-af-focal="true" data-af-label="搜索" aria-label="日志关键词" data-log-filter="q" value="${attr(filters.q)}" placeholder="搜索日志关键词">
               </div>
               <button type="button" class="filter-apply-button compact" data-action="apply-log-filter">筛选</button>
-              <button type="button" class="filter-clear-button compact log-clear-filter-button" data-action="reset-log-filter">清除筛选</button>
+              <button type="button" class="filter-clear-button compact log-clear-filter-button" data-action="reset-log-filter">清除</button>
             </div>
             <span id="logFilterSummary" class="entity-filter-summary"></span>
           </div>
           <div class="entity-filter-tools classic-only">
-            <button type="button" class="filter-refresh-button compact" data-action="refresh-logs">刷新</button>
             <button type="button" class="filter-auto-top-button compact log-auto-top-button" data-action="toggle-log-auto-top"></button>
             <button type="button" class="filter-pause-button compact log-pause-button" data-action="toggle-log-pause"></button>
+            <button type="button" class="filter-refresh-button compact" data-action="refresh-logs">刷新</button>
           </div>
         </div>
         <div class="log-table-region">
@@ -296,6 +305,25 @@ function isCurrentLogRequest(seq) {
   return seq === logRequestSeq && state.page === "logs" && !!pageRoot()?.isConnected;
 }
 
+function compactLoggerName(name) {
+  const raw = String(name || "").trim();
+  if (!raw) return "-";
+  if (raw.length <= 28) return raw;
+  const parts = raw.split(".");
+  if (parts.length <= 2) return raw;
+  const tail = parts[parts.length - 1];
+  const prefix = parts.slice(0, -1).map(segment => segment.slice(0, 1)).join(".");
+  return `${prefix}.${tail}`;
+}
+
+function formatLogClock(epochMillis) {
+  const ms = Number(epochMillis);
+  if (!Number.isFinite(ms) || ms <= 0) return fmtTime ? fmtTime(epochMillis, true) : "-";
+  const date = new Date(ms);
+  const pad = (n, len = 2) => String(n).padStart(len, "0");
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}`;
+}
+
 function renderLogs() {
   const target = $("logsTable");
   if (!target) return;
@@ -305,19 +333,25 @@ function renderLogs() {
     target.innerHTML = `<div class="empty log-empty">暂无日志</div>`;
     return;
   }
-  target.innerHTML = renderTable(rows, [
-    { title: "时间", render: row => `<span class="sub-line log-time">${fmtTime(row.timestampEpochMillis, true)}</span>` },
-    { title: "级别", render: row => pill(row.level) },
-    { title: "模块", render: row => `<span class="sub-line log-logger">${esc(row.loggerName)}</span>` },
-    { title: "内容", render: row => `<div class="log-row${row.throwable ? " has-stack" : ""}" data-level="${attr(row.level)}">${esc(logText(row))}</div>` },
-    { title: "操作", render: row => `
-      <div class="log-copy-actions">
-        <button type="button" class="log-action-button" data-action="copy-log-message" data-id="${attr(row.seq)}">复制内容</button>
-        <button type="button" class="log-action-button logger" data-action="copy-log-logger" data-id="${attr(row.seq)}">复制模块</button>
-      </div>` },
-  ])
-    .replace('class="table-wrap"', 'class="table-wrap logs-table-wrap"')
-    .replace("<table>", '<table class="logs-table">');
+  target.innerHTML = `<div class="table-wrap logs-table-wrap"><table class="logs-table"><thead><tr><th>时间</th><th>级别</th><th>模块</th><th>内容</th><th>操作</th></tr></thead><tbody>${
+    rows.map(row => {
+      const level = String(row.level || "").toUpperCase();
+      const fullTime = fmtTime ? fmtTime(row.timestampEpochMillis, true) : formatLogClock(row.timestampEpochMillis);
+      const compactClock = formatLogClock(row.timestampEpochMillis);
+      const loggerFull = row.loggerName || "-";
+      const loggerShort = compactLoggerName(loggerFull);
+      return `<tr data-level="${attr(level)}">
+        <td><span class="log-time mono" title="${attr(fullTime)}">${esc(compactClock)}</span></td>
+        <td><span class="log-level-badge" data-level="${attr(level)}">${esc(level || "-")}</span></td>
+        <td><button type="button" class="log-logger-btn" data-action="copy-log-logger" data-id="${attr(row.seq)}" title="${attr(`点击复制模块：${loggerFull}`)}">${esc(loggerShort)}</button></td>
+        <td><div class="log-row${row.throwable ? " has-stack" : ""}" data-level="${attr(level)}"><div class="log-msg-main">${esc(row.message || "")}</div>${row.throwable ? `<pre class="log-msg-stack">${esc(row.throwable)}</pre>` : ""}</div></td>
+        <td><div class="log-copy-actions">
+          <button type="button" class="log-icon-btn" data-action="copy-log-message" data-id="${attr(row.seq)}" title="复制日志内容" aria-label="复制日志内容"><svg class="ui-svg-icon sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
+          <button type="button" class="log-icon-btn logger" data-action="copy-log-logger" data-id="${attr(row.seq)}" title="复制模块名" aria-label="复制模块名"><svg class="ui-svg-icon sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h10M4 17h13"/></svg></button>
+        </div></td>
+      </tr>`;
+    }).join("")
+  }</tbody></table></div>`;
 }
 
 function logText(row) {
@@ -334,15 +368,39 @@ function renderLogSummary(visibleCount) {
   summary.textContent = capacity > 0
     ? `显示 ${visibleCount} 条 / 缓冲 ${retained}/${capacity}`
     : `显示 ${visibleCount} 条`;
+  const meter = $("logBufferMeter");
+  const bufferText = $("logBufferText");
+  const bufferFill = $("logBufferFill");
+  if (meter && bufferText && bufferFill) {
+    if (capacity > 0) {
+      meter.hidden = false;
+      const pct = Math.min(100, Math.max(0, Math.round((retained / capacity) * 100)));
+      bufferText.textContent = `缓冲 ${retained}/${capacity}`;
+      bufferFill.style.width = `${pct}%`;
+    } else {
+      meter.hidden = true;
+    }
+  }
+  const counts = (state.logRows || []).reduce((acc, row) => {
+    const lv = String(row.level || "").toUpperCase();
+    acc[lv] = (acc[lv] || 0) + 1;
+    return acc;
+  }, {});
+  const errWarn = (counts.ERROR || 0) + (counts.WARN || 0);
+  pageRoot()?.querySelectorAll("[data-level-count]").forEach(node => {
+    const key = node.dataset.levelCount;
+    const count = key === "ERROR,WARN" ? errWarn : (key === "ERROR" ? (counts.ERROR || 0) : (key === "WARN" ? (counts.WARN || 0) : 0));
+    node.textContent = String(count);
+    node.hidden = count === 0;
+  });
 }
 
 function renderLogStatus() {
   const target = $("logStatus");
   if (!target) return;
   const latest = (state.logRows || []).at(-1);
-  const mode = state.logsPaused ? "已暂停" : "实时刷新";
+  const mode = state.logsPaused ? "已暂停" : "实时流";
   const modeTone = state.logsPaused ? "warn" : "ok";
-  const autoTop = state.logsAutoTop !== false ? "自动置顶" : "自由滚动";
   const island = pageRoot().querySelector(".log-island-hero");
   if (island) {
     island.classList.toggle("tone-ok", !state.logsPaused);
@@ -354,10 +412,9 @@ function renderLogStatus() {
     badge.title = latest ? `最近日志 ${fmtTime(latest.timestampEpochMillis, true)}` : mode;
   }
   target.innerHTML = `
-    ${state.logsLoading ? '<span class="loading-spinner" aria-hidden="true"></span>' : ""}
+    ${state.logsLoading ? '<span class="loading-spinner" aria-hidden="true"></span>' : `<span class="ops-live-dot tone-${modeTone}" aria-hidden="true"></span>`}
     <span class="pill ${modeTone}">${mode}</span>
-    <span class="pill info">${autoTop}</span>
-    <span>${state.logsLoading ? "正在读取" : `最近 ${latest ? fmtTime(latest.timestampEpochMillis, true) : "-"}`}</span>`;
+    <span>${state.logsLoading ? "正在读取" : `最近 ${latest ? formatLogClock(latest.timestampEpochMillis) : "-"}`}</span>`;
 }
 
 function updateToolbarButtons() {
@@ -409,11 +466,20 @@ function restoreLogScrollState(previous) {
   wrap.scrollLeft = previous.left;
 }
 
-async function copyLogValue(action, id) {
+async function copyLogValue(action, id, button) {
   const row = (state.logRows || []).find(item => String(item.seq) === String(id));
   if (!row) throw new Error("日志记录不存在");
   const text = action === "copy-log-logger" ? (row.loggerName || "") : logText(row);
   await copyText(text);
+  if (button?.classList) {
+    const prev = copyFeedbackTimers.get(button);
+    if (prev) clearTimeout(prev);
+    button.classList.add("is-copied");
+    copyFeedbackTimers.set(button, setTimeout(() => {
+      button.classList.remove("is-copied");
+      copyFeedbackTimers.delete(button);
+    }, 1400));
+  }
   notify(action === "copy-log-logger" ? "模块名已复制" : "日志内容已复制", false);
 }
 

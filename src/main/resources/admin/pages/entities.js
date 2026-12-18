@@ -71,6 +71,8 @@ let beginPageRequest;
 let isCurrentPageRequest;
 let invalidatePageRequests;
 
+const copyChipTimers = new WeakMap();
+
 const entityFilters = {
   publisherPlatform: "",
   publisherState: "",
@@ -317,7 +319,18 @@ export async function handleAction(nextCtx, { action, button, id }) {
   }
   if (action === "copy-entity-id") {
     const val = button?.dataset.copyValue || id || "";
-    if (val) await copyToClipboard(val, `已复制 ID：${val}`);
+    if (val) {
+      await copyToClipboard(val, `已复制 ID：${val}`);
+      if (button?.classList) {
+        const prevTimer = copyChipTimers.get(button);
+        if (prevTimer) clearTimeout(prevTimer);
+        button.classList.add("is-copied");
+        copyChipTimers.set(button, setTimeout(() => {
+          button.classList.remove("is-copied");
+          copyChipTimers.delete(button);
+        }, 1400));
+      }
+    }
     return true;
   }
   if (action === "quick-subscribe-publisher") {
@@ -1145,7 +1158,7 @@ function publishersTableHtml(filteredPublishers) {
     { title: "操作", render: p => `<div class="row-actions entity-row-actions">
       <button type="button" class="entity-refresh-button icon-button" data-action="refresh-publisher-profile" data-id="${p.id}" title="刷新资料" aria-label="刷新资料"><svg class="ui-svg-icon sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg></button>
       <button type="button" class="entity-subscribe-btn compact" data-action="quick-subscribe-publisher" data-id="${p.id}" title="为此发布者添加订阅">+ 订阅</button>
-      <button type="button" class="entity-detail-button" data-action="publisher-detail" data-id="${p.id}">详情</button>
+      <button type="button" class="entity-detail-button compact" data-action="publisher-detail" data-id="${p.id}">详情</button>
       <button type="button" class="secondary compact" data-action="edit-publisher" data-id="${p.id}">编辑</button>
       <button type="button" class="danger compact" data-action="delete-publisher" data-id="${p.id}">删除</button>
     </div>` },
@@ -1168,7 +1181,7 @@ function subscribersTableHtml(filteredSubscribers) {
     { title: "操作", render: s => `<div class="row-actions entity-row-actions">
       <button type="button" class="entity-refresh-button icon-button" data-action="refresh-subscriber-profile" data-id="${s.id}" title="刷新资料" aria-label="刷新资料"><svg class="ui-svg-icon sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg></button>
       <button type="button" class="entity-subscribe-btn compact" data-action="quick-subscribe-subscriber" data-id="${s.id}" title="为此目标添加订阅">+ 订阅</button>
-      <button type="button" class="entity-detail-button" data-action="subscriber-detail" data-id="${s.id}">详情</button>
+      <button type="button" class="entity-detail-button compact" data-action="subscriber-detail" data-id="${s.id}">详情</button>
       <button type="button" class="secondary compact" data-action="edit-subscriber" data-id="${s.id}">编辑</button>
       <button type="button" class="danger compact" data-action="delete-subscriber" data-id="${s.id}">删除</button>
     </div>` },
@@ -1508,23 +1521,51 @@ function entitySubscriberCell(target) {
   );
 }
 
+function entityBannerHue(value) {
+  let hash = 0;
+  String(value || "").split("").forEach(char => {
+    hash = ((hash << 5) - hash) + char.charCodeAt(0);
+    hash |= 0;
+  });
+  return Math.abs(hash) % 360;
+}
+
+function entityBannerGlyph(name, fallback = "#") {
+  const text = String(name || "").trim();
+  const first = text ? Array.from(text)[0] : "";
+  if (!first) return fallback;
+  return /^[a-z]$/.test(first) ? first.toUpperCase() : first;
+}
+
 function modalEntityBannerHtml(item, kind = "publisher") {
   const isSub = kind === "subscriber";
+  const displayName = item.name || item.externalId || "-";
+  const externalId = String(item.externalId || "").trim();
   const typeLabel = label(isSub ? item.targetKind : item.kind);
   const statusPill = isSub ? subscriberStatePill(item.state) : entityStatePill(item.state);
-  return `<div class="at-dlg-identity">
-    ${mediaImage(item.avatarUri, "avatar at-dlg-identity-avatar", item.platformId, "AVATAR")}
+  const hue = entityBannerHue(item.platformId || displayName);
+  const glyph = entityBannerGlyph(item.name || item.externalId, isSub ? "T" : "P");
+  const avatarHtml = item.avatarUri
+    ? mediaImage(item.avatarUri, "avatar at-dlg-identity-avatar", item.platformId, "AVATAR")
+    : "";
+  return `<div class="at-dlg-identity" style="--entity-hue:${hue}">
+    <div class="at-dlg-identity-avatar-frame${avatarHtml ? "" : " is-fallback"}">
+      <span class="at-dlg-identity-avatar-glyph" aria-hidden="true">${esc(glyph)}</span>
+      ${avatarHtml}
+    </div>
     <div class="at-dlg-identity-main">
       <div class="at-dlg-identity-top">
-        <strong>${esc(item.name || item.externalId || "-")}</strong>
-        ${platformTag(item.platformId, item.platformId)}
-        ${statusPill}
+        <strong class="at-dlg-identity-name" title="${attr(displayName)}">${esc(displayName)}</strong>
+        <span class="at-dlg-identity-status">${statusPill}</span>
       </div>
       <div class="at-dlg-identity-meta">
-        <span>${esc(typeLabel)}</span>
-        <button type="button" class="at-copy-chip" data-action="copy-entity-id" data-copy-value="${attr(item.externalId || "")}" title="点击复制 ID">
-          <span class="mono">${esc(item.externalId || "-")}</span>
-          <svg class="ui-svg-icon sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+        ${platformTag(item.platformId, item.platformId)}
+        <button type="button" class="at-copy-chip" data-action="copy-entity-id" data-copy-value="${attr(externalId)}" title="${attr(externalId ? `点击复制 ID：${externalId}` : "暂无 ID")}"${externalId ? "" : " disabled"}>
+          <span class="at-copy-chip-kind">${esc(typeLabel)}</span>
+          <span class="mono">${esc(externalId || "-")}</span>
+          <span class="at-copy-chip-ico" aria-hidden="true">
+            <svg class="ui-svg-icon sm" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+          </span>
         </button>
       </div>
     </div>

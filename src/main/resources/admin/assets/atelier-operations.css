@@ -42,6 +42,9 @@
 }
 
 [data-ui-style="atelier"] :is(.task-quick-status button, .log-level-chips button, .testing-view-tab) {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   min-height: 27px;
   padding: 3px 10px;
   color: var(--text);
@@ -50,6 +53,7 @@
   border-radius: 8px;
   box-shadow: none;
   font-size: 12px;
+  font-weight: 600;
 }
 
 [data-ui-style="atelier"] :is(.task-quick-status button, .log-level-chips button, .testing-view-tab)[aria-pressed="true"] {
@@ -60,10 +64,19 @@
 }
 
 [data-ui-style="atelier"] .task-quick-status b {
-  margin-inline-start: 3px;
-  font-family: var(--atelier-serif);
-  font-size: 17px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--at-soft);
+  font-family: var(--at-font-mono);
+  font-size: 11px;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
+  line-height: 1;
 }
 
 [data-ui-style="atelier"] .task-quick-status [data-id="RUNNING"] b { color: var(--green); }
@@ -96,18 +109,17 @@
 [data-ui-style="atelier"] .log-filter-inputs { flex-wrap: wrap; }
 
 [data-ui-style="atelier"] .tasks-table {
-  min-width: 980px;
+  min-width: 880px;
 }
 
-[data-ui-style="atelier"] .tasks-table :is(th, td):nth-child(1) { width: 17%; }
-[data-ui-style="atelier"] .tasks-table :is(th, td):nth-child(2) { width: 14%; }
-[data-ui-style="atelier"] .tasks-table :is(th, td):nth-child(3) { width: 13%; }
-[data-ui-style="atelier"] .tasks-table :is(th, td):nth-child(4) { width: 7%; }
-[data-ui-style="atelier"] .tasks-table :is(th, td):nth-child(5),
-[data-ui-style="atelier"] .tasks-table :is(th, td):nth-child(6) { width: 10%; }
-[data-ui-style="atelier"] .tasks-table :is(th, td):nth-child(7) { width: 6%; }
-[data-ui-style="atelier"] .tasks-table :is(th, td):nth-child(8) { width: 7%; }
-[data-ui-style="atelier"] .tasks-table :is(th, td):nth-child(9) { width: 16%; }
+[data-ui-style="atelier"] .tasks-table :is(th, td):nth-child(1) { width: 20%; }
+[data-ui-style="atelier"] .tasks-table :is(th, td):nth-child(2) { width: 15%; }
+[data-ui-style="atelier"] .tasks-table :is(th, td):nth-child(3) { width: 14%; }
+[data-ui-style="atelier"] .tasks-table :is(th, td):nth-child(4) { width: 8%; }
+[data-ui-style="atelier"] .tasks-table :is(th, td):nth-child(5) { width: 15%; }
+[data-ui-style="atelier"] .tasks-table :is(th, td):nth-child(6) { width: 6%; }
+[data-ui-style="atelier"] .tasks-table :is(th, td):nth-child(7) { width: 9%; }
+[data-ui-style="atelier"] .tasks-table :is(th, td):nth-child(8) { width: 13%; }
 
 [data-ui-style="atelier"] .task-actions {
   gap: 4px;
@@ -115,36 +127,34 @@
 
 [data-ui-style="atelier"] .task-actions button {
   min-height: 26px;
-  padding: 2px 8px;
+  height: 26px;
+  padding: 0 8px;
   border-radius: 7px;
 }
 
 [data-ui-style="atelier"] .log-scroll-mode {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 8px;
+  gap: 6px;
 }
 
 [data-ui-style="atelier"] .log-scroll-hint {
-  color: var(--muted);
-  font-size: .8125rem;
-  line-height: 1.4;
+  display: none;
 }
 
 [data-ui-style="atelier"] .logs-table {
-  /* 为异常堆栈和行内复制按钮保留可读宽度。 */
-  min-width: 65rem;
+  min-width: 52rem;
 }
 
-[data-ui-style="atelier"] .logs-table :is(th, td):nth-child(2) { width: 4rem; }
-[data-ui-style="atelier"] .logs-table :is(th, td):nth-child(3) { width: clamp(9rem, 14vw, 20rem); }
-[data-ui-style="atelier"] .logs-table :is(th, td):nth-child(5) { width: 9.75rem; }
+[data-ui-style="atelier"] .logs-table :is(th, td):nth-child(1) { width: 6.25rem; }
+[data-ui-style="atelier"] .logs-table :is(th, td):nth-child(2) { width: 4.25rem; }
+[data-ui-style="atelier"] .logs-table :is(th, td):nth-child(3) { width: clamp(9.5rem, 16vw, 14.5rem); }
+[data-ui-style="atelier"] .logs-table :is(th, td):nth-child(5) { width: 4rem; }
 
 [data-ui-style="atelier"] .logs-table .log-copy-actions {
   display: inline-flex;
   flex-wrap: nowrap;
-  gap: 5px;
+  gap: 4px;
   white-space: nowrap;
 }
 
@@ -152,28 +162,45 @@
   padding-inline-start: 10px;
   border-inline-start: 3px solid var(--line);
   color: var(--text);
-  font: .9375rem/1.6 "Cascadia Mono", Consolas, SFMono-Regular, Menlo, "Liberation Mono", "Microsoft YaHei UI", "PingFang SC", monospace;
+  font: .875rem/1.55 "Cascadia Mono", Consolas, SFMono-Regular, Menlo, "Liberation Mono", "Microsoft YaHei UI", "PingFang SC", monospace;
   tab-size: 4;
 }
 
-[data-ui-style="atelier"] .log-row.has-stack { word-break: break-all; }
+[data-ui-style="atelier"] .log-row.has-stack { overflow-wrap: anywhere; }
 
 [data-ui-style="atelier"] .log-row[data-level="ERROR"] { border-color: var(--red); }
 [data-ui-style="atelier"] .log-row[data-level="WARN"] { border-color: var(--amber); }
 [data-ui-style="atelier"] .log-row[data-level="INFO"] { border-color: var(--at-accent-border); }
 
-[data-ui-style="atelier"] .log-logger {
-  width: fit-content;
-  padding: 2px 6px;
-  border-radius: 6px;
-  background: var(--panel-soft);
+[data-ui-style="atelier"] button.log-logger-btn {
+  background: var(--at-soft);
+  color: var(--at-muted);
 }
 
-[data-ui-style="atelier"] .log-action-button {
-  min-height: 25px;
-  padding: 2px 8px;
-  border-radius: 7px;
-  font-size: 12px;
+[data-ui-style="atelier"] button.log-logger-btn:hover {
+  border-color: var(--at-accent-border);
+  background: var(--at-accent-soft);
+  color: var(--at-accent-deep);
+}
+
+[data-ui-style="atelier"] button.log-icon-btn:hover {
+  border-color: var(--at-accent-border);
+  background: var(--at-accent-soft);
+  color: var(--at-accent-deep);
+}
+
+[data-ui-style="atelier"][data-theme="dark"] .logs-table tbody tr[data-level="ERROR"] {
+  background: rgba(253, 144, 163, 0.08);
+}
+
+[data-ui-style="atelier"][data-theme="dark"] .logs-table tbody tr[data-level="WARN"] {
+  background: rgba(251, 201, 107, 0.08);
+}
+
+[data-ui-style="atelier"][data-theme="dark"] .log-msg-stack {
+  background: rgba(253, 144, 163, 0.08);
+  border-color: rgba(253, 144, 163, 0.28);
+  color: var(--red);
 }
 
 /* 复用经典风格的测试台摘要，跨栏显示时保留结果区滚动位置。 */
