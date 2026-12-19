@@ -10,6 +10,7 @@ import top.colter.dynamic.core.data.SourceUpdate
 import top.colter.dynamic.core.link.LinkKinds
 import top.colter.dynamic.draw.DrawConfig
 import top.colter.dynamic.draw.DRAW_BASE_WIDTH_DP
+import top.colter.dynamic.draw.linkPreviewKind
 import top.colter.dynamic.util.formatTime
 import top.colter.skiko.Dp
 import top.colter.skiko.Modifier
@@ -131,11 +132,7 @@ private fun shouldDrawBlocksWithoutContentCard(
     mode: DynamicRenderMode,
 ): Boolean {
     if (mode != DynamicRenderMode.ROOT || title != null || blocks.size != 1) return false
-    val kind = update.key.externalId
-        .takeIf { it.startsWith(LINK_PREVIEW_EXTERNAL_ID_PREFIX) }
-        ?.removePrefix(LINK_PREVIEW_EXTERNAL_ID_PREFIX)
-        ?.substringBefore(':')
-        ?: return false
+    val kind = update.linkPreviewKind ?: return false
     if (kind != LinkKinds.VIDEO && kind != LinkKinds.LIVE) return false
 
     val card = blocks.singleOrNull() as? MediaCardBlock ?: return false
@@ -146,5 +143,3 @@ internal fun orderDynamicBlocksForLayout(blocks: List<DynamicBlock>): List<Dynam
     return blocks.filterNot { it.role == DynamicBlockRole.ADDITIONAL } +
         blocks.filter { it.role == DynamicBlockRole.ADDITIONAL }
 }
-
-private const val LINK_PREVIEW_EXTERNAL_ID_PREFIX = "link-preview:"

@@ -6,7 +6,7 @@ import top.colter.dynamic.draw.layout.default.statusLabel
 import top.colter.dynamic.draw.layout.default.toDurationText
 import top.colter.dynamic.util.formatMetricInfo
 
-internal fun SourcePayload.asLayoutBody(): DynamicPayload = when (this) {
+internal fun SourcePayload.asLayoutBody(includeLiveStatus: Boolean = false): DynamicPayload = when (this) {
     is DynamicPayload -> copy(blocks = orderDynamicBlocksForLayout(blocks))
     is LivePayload -> {
         val card = DynamicMediaCard(
@@ -14,7 +14,7 @@ internal fun SourcePayload.asLayoutBody(): DynamicPayload = when (this) {
             title = title.ifBlank { "直播" },
             description = area.orEmpty(),
             cover = cover,
-            badge = statusLabel().takeIf { cover != null },
+            badge = statusLabel().takeIf { cover != null || includeLiveStatus },
             info = metrics.formatMetricInfo(),
             metrics = metrics,
         )

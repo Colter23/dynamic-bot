@@ -227,10 +227,17 @@ private fun LinkPreview.coverRatio(): Float? {
     }
 }
 
+private const val LINK_PREVIEW_EXTERNAL_ID_PREFIX = "link-preview:"
+
+internal val SourceUpdate.linkPreviewKind: String?
+    get() = key.externalId.takeIf { it.startsWith(LINK_PREVIEW_EXTERNAL_ID_PREFIX) }
+        ?.removePrefix(LINK_PREVIEW_EXTERNAL_ID_PREFIX)
+        ?.substringBefore(':')
+
 private fun LinkPreview.linkPreviewExternalId(): String {
     val kindPart = kind.ifBlank { "link" }
     val idPart = id.trim().takeIf { it.isNotBlank() } ?: url.stableFallbackId()
-    return listOf("link-preview", kindPart, idPart).joinToString(":")
+    return "$LINK_PREVIEW_EXTERNAL_ID_PREFIX$kindPart:$idPart"
 }
 
 private fun String.toMediaCardKind(): DynamicMediaCardKind {

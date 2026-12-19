@@ -8,7 +8,9 @@ import top.colter.dynamic.draw.layout.asLayoutBody
 import top.colter.dynamic.draw.layout.default.*
 import top.colter.dynamic.draw.layout.default.component.Avatar
 import top.colter.dynamic.draw.layout.inlineQrCode
+import top.colter.dynamic.draw.layout.primaryBlock
 import top.colter.dynamic.draw.layout.trailingCard
+import top.colter.dynamic.draw.layout.visibleLayoutBody
 import top.colter.dynamic.util.formatTime
 import top.colter.skiko.*
 import top.colter.skiko.data.LayoutAlignment
@@ -27,7 +29,7 @@ internal object FolioDrawLayoutSuite : DrawLayoutSuite {
             is DrawScene.DynamicScene -> scene.update
             is DrawScene.LiveScene -> scene.update
         }
-        val body = update.payload.asFolioBody()
+        val body = update.payload.visibleLayoutBody()
         val primary = body.folioCover()
         val cover = primary?.card?.cover?.let(config.imageResolver::imageOrNull)
         val inHeader = cover == null && body.trailingCard() == null
@@ -67,35 +69,12 @@ internal object FolioDrawLayoutSuite : DrawLayoutSuite {
     }
 }
 
-private fun SourcePayload.asFolioBody(repost: Boolean = false): DynamicPayload {
-    val body = asLayoutBody()
-    val visible = body.blocks.filter { block ->
-        when (block) {
-            is TextBlock -> block.content.nodes.any { it.hasVisibleContent() }
-            is ImageGridBlock -> block.images.isNotEmpty()
-            else -> true
-        }
-    }
-    if (visible.isNotEmpty() || !body.title.isNullOrBlank()) return body.copy(blocks = visible)
-
-    val message = body.labels.filter { it.kind == DynamicLabelKind.WARNING }
-        .map { it.text.trim() }.filter(String::isNotEmpty).distinct().joinToString("\n")
-        .ifBlank { if (repost) "原动态暂不可用" else "动态暂不可用" }
-    return body.copy(blocks = listOf(TextBlock(DynamicContent.text(message))))
-}
-
 // 直播状态已在作者栏展示。视频封面失败时保留卡片原位，避免再次解码。
 private fun DynamicPayload.withoutCover(primary: MediaCardBlock?, live: LivePayload?): DynamicPayload {
     if (live?.cover != null) return live.copy(cover = null).asLayoutBody()
     if (primary == null) return this
     val fallback = primary.copy(card = primary.card.copy(cover = null))
     return copy(blocks = blocks.map { if (it === primary) fallback else it })
-}
-
-// 部分平台会在转发原文之前放置媒体卡。封面和刊眉都以外层转发为准。
-private fun DynamicPayload.primaryBlock(): DynamicBlock? {
-    val body = blocks.filter { it.role == DynamicBlockRole.BODY }
-    return body.firstOrNull { it is RepostBlock } ?: body.firstOrNull { it !is TextBlock }
 }
 
 internal fun DynamicPayload.folioCover(): MediaCardBlock? {
@@ -184,7 +163,7 @@ private fun Layout.folioQuote(origin: SourceUpdate?, config: DrawConfig, code: I
         Text("原动态暂不可用", theme.mutedTextColor, 32.dp, modifier = Modifier().margin(horizontal = pageEdge))
         return
     }
-    val body = origin.payload.asFolioBody(repost = true)
+    val body = origin.payload.visibleLayoutBody(repost = true)
     val introduction = body.blocks.takeWhile { it is TextBlock }
     val remaining = body.blocks.drop(introduction.size)
     Box(Modifier().fillMaxWidth().margin(horizontal = pageEdge).height(2.dp).background(theme.textColor.withAlpha(0.27f)))

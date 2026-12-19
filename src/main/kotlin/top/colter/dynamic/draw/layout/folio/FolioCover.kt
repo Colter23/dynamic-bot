@@ -10,6 +10,7 @@ import top.colter.dynamic.draw.DrawConfig
 import top.colter.dynamic.draw.layout.default.component.Avatar
 import top.colter.dynamic.draw.layout.default.toDurationText
 import top.colter.dynamic.draw.layout.drawInlineQrCode
+import top.colter.dynamic.draw.layout.drawPlatformLogo
 import top.colter.dynamic.util.formatTime
 import top.colter.skiko.*
 import top.colter.skiko.data.Gradient
@@ -78,7 +79,7 @@ internal fun Layout.folioAuthor(
                     Text(author.name, ink, 40.dp, textEmphasis = TextEmphasis(1.6f.dp),
                         modifier = Modifier().fillMaxWidth().margin(right = 12.dp))
                     Row(Modifier().fillMaxWidth().margin(top = 6.dp)) {
-                        if (wordmark != null && code != null) folioLogo(wordmark, muted, small = true)
+                        if (wordmark != null && code != null) drawPlatformLogo(wordmark, muted, small = true)
                         val timestamp = time.formatTime(if (onCover) "yyyy.MM.dd  HH:mm" else "HH:mm")
                         Text(timestamp, muted, 28.dp, alignment = LayoutAlignment.LEFT)
                         if (label != null) {
@@ -87,7 +88,7 @@ internal fun Layout.folioAuthor(
                     }
                 }
                 if (code == null && logo != null) {
-                    folioLogo(logo, ink.takeIf { wordmark != null }, small = false)
+                    drawPlatformLogo(logo, ink.takeIf { wordmark != null }, small = false)
                 }
             }
         }
@@ -107,22 +108,6 @@ private fun Layout.folioMasthead(section: String, time: Long, ink: Int) {
             .background(ink.withAlpha(0.7f)), alignment = LayoutAlignment.LEFT)
         Row(Modifier().margin(top = 8.dp), alignment = LayoutAlignment.RIGHT) {
             italicWord(time.formatTime("yyyy.MM.dd"), ink, 170.dp, 27.dp)
-        }
-    }
-}
-
-private fun Layout.folioLogo(logo: Image, tint: Int?, small: Boolean) {
-    val width = if (small) 91.dp else 166.dp
-    val height = if (small) 37.dp else 90.dp
-    Canvas(Modifier().width(width).height(height).margin(right = if (small) 12.dp else 0.dp)
-        .bleed(top = height / 2, bottom = height / 2), LayoutAlignment.LEFT) { rect ->
-        val scale = minOf(rect.width / logo.width, (if (tint != null) rect.width else rect.height) / logo.height)
-        val w = logo.width * scale
-        val h = logo.height * scale
-        val target = Rect.makeXYWH(rect.left + (rect.width - w) / 2, rect.top + (rect.height - h) / 2, w, h)
-        Paint().use { paint ->
-            if (tint != null) ColorFilter.makeBlend(tint, BlendMode.SRC_IN).use { paint.colorFilter = it }
-            drawImageRect(logo, target, paint)
         }
     }
 }
