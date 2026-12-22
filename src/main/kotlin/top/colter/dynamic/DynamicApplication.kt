@@ -12,6 +12,7 @@ import kotlinx.coroutines.runBlocking
 import kotlin.time.Duration.Companion.seconds
 import top.colter.dynamic.admin.AdminLogging
 import top.colter.dynamic.admin.AdminServer
+import top.colter.dynamic.util.displayValue
 import top.colter.dynamic.command.CommandBootstrapService
 import top.colter.dynamic.command.CommandBootstrapStatus
 import top.colter.dynamic.command.CommandListener
@@ -461,7 +462,7 @@ public object DynamicApplication : CoroutineScope {
                 runCatching { sink.listMessageSinkRoutes(target) }
                     .getOrElse { error ->
                         logger.debug(error) {
-                            "消息主账号解析跳过消息出口：pluginId=${handle.info.descriptor.id}，target=${target.stableValue()}"
+                            "消息主账号解析跳过消息出口：pluginId=${handle.info.descriptor.id}，target=${target.displayValue()}"
                         }
                         emptyList()
                     }
@@ -519,7 +520,7 @@ public object DynamicApplication : CoroutineScope {
             )
             if (!result.accepted) {
                 logger.warn {
-                    "命令回复发送失败：traceId=${event.inReplyTo}，target=${event.target.address.stableValue()}"
+                    "命令回复发送失败：traceId=${event.inReplyTo}，target=${event.target.address.displayValue()}"
                 }
             }
         }

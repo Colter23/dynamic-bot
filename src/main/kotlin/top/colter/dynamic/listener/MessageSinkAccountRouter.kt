@@ -13,6 +13,7 @@ import top.colter.dynamic.core.plugin.MessageSinkRouteState
 import top.colter.dynamic.core.plugin.MessageSinkRoutingPolicy
 import top.colter.dynamic.core.plugin.MessageSinkRoutingStrategy
 import top.colter.dynamic.core.tools.loggerFor
+import top.colter.dynamic.util.displayValue
 
 private val accountRouterLogger = loggerFor<MessageSinkAccountRouter>()
 
@@ -115,13 +116,13 @@ public class MessageSinkAccountRouter(
                         onRouteFailure(candidate)
                     }
                     accountRouterLogger.warn {
-                        "$actionLabel 已部分成功，停止路线切换：target=${target.stableValue()}，routeId=${route.routeId}，原因=${result.reason}"
+                        "$actionLabel 已部分成功，停止路线切换：target=${target.displayValue()}，routeId=${route.routeId}，原因=${result.reason}"
                     }
                     return result.withRoute(route)
                 }
                 is MessageSendResult.Uncertain -> {
                     accountRouterLogger.warn {
-                        "$actionLabel 状态未知，停止路线切换：target=${target.stableValue()}，routeId=${route.routeId}，原因=${result.reason}"
+                        "$actionLabel 状态未知，停止路线切换：target=${target.displayValue()}，routeId=${route.routeId}，原因=${result.reason}"
                     }
                     return result.withRoute(route)
                 }

@@ -4,6 +4,7 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import top.colter.dynamic.MainConfigForms
 import top.colter.dynamic.MainDynamicConfig
+import top.colter.dynamic.util.displayValue
 import top.colter.dynamic.core.config.ConfigService
 import top.colter.dynamic.config.YamlConfigService
 import top.colter.dynamic.core.config.loadOrCreate
@@ -495,7 +496,7 @@ public class SourceUpdateProcessor(
     }
 
     private fun List<top.colter.dynamic.core.data.TargetAddress>.targetSummary(): String {
-        val visible = take(5).joinToString(",") { it.stableValue() }
+        val visible = take(5).joinToString(",") { it.displayValue() }
         return if (size > 5) "$visible...+${size - 5}" else visible
     }
 

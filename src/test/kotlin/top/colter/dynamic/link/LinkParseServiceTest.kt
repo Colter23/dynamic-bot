@@ -68,6 +68,7 @@ import top.colter.dynamic.repository.PublisherRepository
 import top.colter.dynamic.testDynamicUpdate
 import top.colter.dynamic.testPublisherInfo
 import top.colter.dynamic.testPublisherKey
+import top.colter.dynamic.util.truncateForDisplay
 
 class LinkParseServiceTest {
     @Test
@@ -1181,7 +1182,8 @@ class LinkParseServiceTest {
             .mapNotNull { message -> message.batches.singleOrNull()?.content?.singleOrNull() as? MessageContent.Text }
             .map { text -> text.fallbackText }
         assertTrue(texts.any { it.contains("视频下载中") })
-        assertTrue(texts.any { it.contains("视频下载或推送未完成") })
+        assertTrue(texts.any { it.contains("视频下载或推送未完成") && it.contains("下载失败，请稍后重试") })
+        assertTrue(texts.none { it.contains("boom") })
         assertTrue(texts.any { it.startsWith("（") && it.endsWith("）") })
     }
 
@@ -1963,10 +1965,12 @@ class LinkParseServiceTest {
 
     @Test
     fun `failed or partially sent prefix still stops remaining steps`() = runBlocking {
-        for ((index, sendResult) in listOf(
-            MessageSendResult.failed("rejected", retryable = false),
-            MessageSendResult.partiallySent(listOf(MessageSendResult.receipt("partial")), "incomplete"),
-        ).withIndex()) {
+        val cases = listOf(
+            MessageSendResult.failed("发送被拒绝", retryable = false) to "发送失败：发送被拒绝",
+            MessageSendResult.partiallySent(listOf(MessageSendResult.receipt("partial")), "服务繁忙") to "部分发送失败：服务繁忙",
+        )
+        for ((index, case) in cases.withIndex()) {
+            val (sendResult, expectedReason) = case
             initDb("rejected-prefix-$index")
             var sends = 0
             val downloader = FakeVideoDownloader(LinkVideoDownloadResult(MediaRef("video.mp4", MediaKind.VIDEO), 4))
@@ -1982,9 +1986,196 @@ class LinkParseServiceTest {
             val result = service.parseAndDispatch("https://www.bilibili.com/video/BV1xx411c7mD", commandEvent("").context)
 
             assertEquals(1, result.failures.size)
+            assertEquals(expectedReason, result.failures.single().reason)
             assertEquals(1, sends)
             assertTrue(downloader.requests.isEmpty())
         }
+    }
+
+    @Test
+    fun `auto parser should reply with concrete outbound send failure reason`() = runBlocking {
+        initDb("auto-send-failure-detail")
+        val detail = "发送 QQ 官方机器人消息失败：状态码=400 业务码=40034006 消息=消息内容违规"
+        val eventBus = EventBus()
+        val reply = CompletableDeferred<CommandResultEvent>()
+        eventBus.subscribe(
+            object : Listener<CommandResultEvent> {
+                override suspend fun onMessage(event: CommandResultEvent) {
+                    reply.complete(event)
+                }
+            },
+        )
+        val listener = LinkAutoParseListener(
+            configProvider = {
+                MainDynamicConfig(
+                    linkParsing = LinkParsingConfig(
+                        fallbackTriggerMode = LinkParseTriggerMode.ALWAYS,
+                        progressReply = LinkParseProgressReplyConfig(),
+                    ),
+                )
+            },
+            linkParseService = linkService(
+                resolversProvider = { listOf(FakeVideoLinkResolver()) },
+                configProvider = { MainDynamicConfig(templates = PushTemplates(linkParsing = TemplateOverrides(video = "{draw}"))) },
+                sendNow = { MessageSendResult.failed(detail, retryable = false) },
+            ),
+            eventBus = eventBus,
+        )
+
+        listener.onMessage(incomingTextEvent("https://www.bilibili.com/video/BV1xx411c7mD"))
+        val result = withTimeout(3_000) { reply.await() }
+
+        assertEquals(CommandStatus.FAILED, result.status)
+        assertEquals(
+            "链接解析失败：bilibili:video:BV1xx411c7mD 发送失败：消息内容违规",
+            renderMessage(result),
+        )
+        val delivery = MessageDeliveryRepository.findRecent(limit = 10).single()
+        assertTrue(delivery.lastError.orEmpty().contains("状态码=400"))
+        assertTrue(delivery.lastError.orEmpty().contains("业务码=40034006"))
+    }
+
+    @Test
+    fun `display budget never leaves an unpaired surrogate`() {
+        val prefix = "错".repeat(198)
+        assertEquals(prefix + "…", (prefix + "😀结束").truncateForDisplay(200))
+        assertEquals(prefix + "😀", (prefix + "😀").truncateForDisplay(200))
+    }
+
+    @Test
+    fun `only public send failures reach replies and routes are sanitized independently`() = runBlocking {
+        val fallback = "链接结果发送失败，请在消息记录中查看状态"
+        val cases = listOf(
+            Triple(
+                "sanitize-url",
+                MessageSendResult.failed("上传失败\n  https://cos.example.com/a?sig=private\t超时"),
+                "发送失败：上传超时",
+            ),
+            Triple(
+                "local-media",
+                MessageSendResult.failed("QQ 官方机器人富媒体资源准备失败：D:/data/cache/demo.mp4"),
+                fallback,
+            ),
+            Triple(
+                "private-api-detail",
+                MessageSendResult.failed("发送失败：状态码=400 业务码=1234 消息=内部错误 /srv/private/demo.mp4"),
+                fallback,
+            ),
+            Triple(
+                "private-partial",
+                MessageSendResult.partiallySent(listOf(MessageSendResult.receipt("p")), "连接失败 host=internal"),
+                "链接结果未完整发送，请在消息记录中查看状态",
+            ),
+            Triple(
+                "upper-case-url",
+                MessageSendResult.failed("上传失败 HTTPS://example.org/a?sig=private"),
+                "发送失败：上传失败",
+            ),
+            Triple(
+                "route-url",
+                MessageSendResult.failed("消息发送所有发送路线均失败：a:1=上传失败 https://example.org/a；b:2=服务繁忙"),
+                "发送失败：上传失败；服务繁忙",
+            ),
+            Triple(
+                "private-and-public-routes",
+                MessageSendResult.failed("消息发送所有发送路线均失败：a:1=file:///private/demo.mp4；b:2=消息内容违规"),
+                "发送失败：消息内容违规",
+            ),
+            Triple(
+                "unknown-long",
+                MessageSendResult.failed("错".repeat(198) + "😀结束"),
+                fallback,
+            ),
+            Triple(
+                "blank-failed",
+                MessageSendResult.failed("   \n\t ", retryable = false),
+                "链接结果发送失败，请在消息记录中查看状态",
+            ),
+            Triple(
+                "blank-partial",
+                MessageSendResult.partiallySent(listOf(MessageSendResult.receipt("p1")), "  "),
+                "链接结果未完整发送，请在消息记录中查看状态",
+            ),
+            Triple(
+                "strip-media-openapi-codes",
+                MessageSendResult.failed(
+                    "QQ 官方机器人富媒体资源准备失败：直传 QQ 官方机器人 Markdown 图片失败：状态码=400 业务码=40035001 消息=文件大小超限",
+                    retryable = false,
+                ),
+                "发送失败：文件大小超限",
+            ),
+            Triple(
+                "strip-openapi-status-without-code",
+                MessageSendResult.failed(
+                    "获取 QQ 官方机器人 WebSocket 接入点失败：状态码=502 消息=Bad Gateway",
+                    retryable = false,
+                ),
+                "发送失败：平台服务暂时不可用",
+            ),
+            Triple(
+                "strip-route-prefix-and-dedupe",
+                MessageSendResult.failed(
+                    "消息发送所有发送路线均失败：qqbot:qq-official:102082925=发送 QQ 官方机器人消息失败：状态码=500 业务码=50055002 消息=服务繁忙；qqbot:qq-official:102082926=发送 QQ 官方机器人消息失败：状态码=500 业务码=50055002 消息=服务繁忙",
+                    retryable = true,
+                ),
+                "发送失败：服务繁忙",
+            ),
+            Triple(
+                "strip-retcode-token",
+                MessageSendResult.failed("发送被拒绝 (retcode=1200)", retryable = false),
+                "发送失败：发送被拒绝",
+            ),
+            Triple(
+                "keep-normal-parens",
+                MessageSendResult.failed("文件过大（限 10MB）", retryable = false),
+                "发送失败：文件过大（限 10MB）",
+            ),
+        )
+        for ((suffix, sendResult, expectedReason) in cases) {
+            initDb("send-failure-$suffix")
+            val service = linkService(
+                resolversProvider = { listOf(FakeVideoLinkResolver()) },
+                configProvider = { MainDynamicConfig(templates = PushTemplates(linkParsing = TemplateOverrides(video = "{draw}"))) },
+                sendNow = { sendResult },
+            )
+
+            val result = service.parseAndDispatch("https://www.bilibili.com/video/BV1xx411c7mD", commandEvent("").context)
+
+            assertEquals(1, result.failures.size, suffix)
+            assertEquals(expectedReason, result.failures.single().reason, suffix)
+            val original = when (sendResult) {
+                is MessageSendResult.Failed -> sendResult.reason
+                is MessageSendResult.PartiallySent -> sendResult.reason
+                else -> error("预期发送失败")
+            }
+            if (original.isNotBlank()) {
+                assertEquals(original, MessageDeliveryRepository.findRecent(limit = 1).single().lastError, suffix)
+            }
+        }
+    }
+
+    @Test
+    fun `video step send failure prompt should include concrete send failure reason`() = runBlocking {
+        initDb("video-send-failure-prompt")
+        val messenger = RecordingProgressMessenger()
+        val downloader = FakeVideoDownloader(LinkVideoDownloadResult(MediaRef("video.mp4", MediaKind.VIDEO), 4))
+        val service = linkService(
+            resolversProvider = { listOf(FakeVideoLinkResolver()) },
+            configProvider = { MainDynamicConfig(templates = PushTemplates(linkParsing = TemplateOverrides(video = "{video}"))) },
+            videoDownloadersProvider = { listOf(downloader) },
+            progressMessenger = messenger,
+            sendNow = { MessageSendResult.failed("文件超过大小限制", retryable = false) },
+        )
+
+        val result = service.parseAndDispatch(
+            "https://www.bilibili.com/video/BV1xx411c7mD",
+            commandEvent("").context,
+            inReplyTo = "platform-msg",
+        )
+
+        assertEquals(1, result.failures.size)
+        assertEquals("发送失败：文件超过大小限制", result.failures.single().reason)
+        assertTrue(messenger.sentTexts.any { it.contains("发送失败：文件超过大小限制") })
     }
 
     @Test

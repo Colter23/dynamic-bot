@@ -17,6 +17,7 @@ import top.colter.dynamic.core.tools.loggerFor
 import top.colter.dynamic.event.IncomingTextMessageEvent
 import top.colter.dynamic.message.OutboundMessagePublishResult
 import top.colter.dynamic.message.RENDER_VARIANT_LINK_PROGRESS
+import top.colter.dynamic.util.displayValue
 
 private val progressLogger = loggerFor<LinkParseProgressMessenger>()
 
@@ -103,7 +104,7 @@ public class DeliveryLinkParseProgressMessenger(
             MessageRecallResult.Unsupported -> Unit
             is MessageRecallResult.Failed -> {
                 progressLogger.debug {
-                    "解析中提示撤回失败：target=${receipt.target.stableValue()}，sinkMessageId=${receipt.sinkMessageId}，原因=${result.reason}"
+                    "解析中提示撤回失败：target=${receipt.target.displayValue()}，sinkMessageId=${receipt.sinkMessageId}，原因=${result.reason}"
                 }
             }
         }

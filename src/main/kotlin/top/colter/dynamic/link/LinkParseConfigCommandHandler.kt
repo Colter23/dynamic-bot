@@ -8,6 +8,7 @@ import top.colter.dynamic.core.command.CommandInvocation
 import top.colter.dynamic.core.command.CommandSpec
 import top.colter.dynamic.core.data.CommandRole
 import top.colter.dynamic.repository.LinkParseTargetConfigRepository
+import top.colter.dynamic.util.displayValue
 
 internal object LinkParseConfigCommandHandler {
     fun handlers(
@@ -52,7 +53,7 @@ private class LinkParseStatusCommandHandler(
             }
             add("解析中提示：${progress.text.ifBlank { "关闭" }}")
             add("完成后撤回提示：${enabledText(progress.recallOnComplete)}")
-            add("当前会话目标：${invocation.context.target.stableValue()}")
+            add("当前会话目标：${invocation.context.target.displayValue()}")
         }
         return CommandExecutionResult.success(lines.joinToString("\n"))
     }
