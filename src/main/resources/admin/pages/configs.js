@@ -1306,7 +1306,7 @@ function openTemplateSetEditor(kind) {
   const value = templateSetScope(templates)[templateKeys[kind]] || "";
   const globalBase = !root.querySelector("#templateSetPlatform").value && root.querySelector("#templateSetPurpose").value === "base";
   openModal("编辑消息模板", messageTemplateEditor.editorHtml({ value, kind }), async () => {
-    const next = $("messageTemplateEditorInput").value;
+    const next = messageTemplateEditor.editorValue();
     if (globalBase && !next.trim()) throw new Error("基础模板不能为空");
     updateTemplateSet(kind, next);
     closeModal();
@@ -1597,7 +1597,7 @@ function openMessageTemplateModal(path) {
   const value = input ? input.value : displayConfigValue(detail.values[field.path]);
   const kind = messageTemplateKind(field);
   openModal(`编辑${field.label}`, messageTemplateEditor.editorHtml({ value, kind }), async () => {
-    const next = $("messageTemplateEditorInput").value;
+    const next = messageTemplateEditor.editorValue();
     if (field.required && !next.trim()) throw new Error(`${field.label}不能为空`);
     setMessageTemplateValue(field, next);
     closeModal();

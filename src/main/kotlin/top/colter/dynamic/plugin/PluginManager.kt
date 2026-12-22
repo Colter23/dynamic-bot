@@ -51,6 +51,8 @@ import top.colter.dynamic.core.plugin.IncomingBotDispatchPolicy
 import top.colter.dynamic.core.plugin.IncomingMessageConsumerPlugin
 import top.colter.dynamic.core.plugin.IncomingMessagePublisher
 import top.colter.dynamic.core.plugin.MessageSinkPlugin
+import top.colter.dynamic.core.plugin.MessageFormatDescriptor
+import top.colter.dynamic.core.plugin.MessageFormatProvider
 import top.colter.dynamic.core.plugin.PluginAdminApiProvider
 import top.colter.dynamic.core.plugin.QuotedMessageContent
 import top.colter.dynamic.core.plugin.QuotedMessageContentProvider
@@ -112,6 +114,7 @@ public class PluginManager(
     private val shutdownDrainTimeoutMs: Long = 5000,
     private val pluginHookTimeoutMs: Long = DEFAULT_PLUGIN_HOOK_TIMEOUT_MS,
     private val incomingMessagePendingLimit: Int = DEFAULT_INCOMING_MESSAGE_PENDING_LIMIT,
+    private val formatsChanged: (List<MessageFormatDescriptor>) -> Unit = {},
 ) {
     private val pluginDir: File = File(pluginDirPath)
     private val objectMapper: ObjectMapper = ObjectMapper(YAMLFactory()).registerKotlinModule()
@@ -264,6 +267,7 @@ public class PluginManager(
                 registerCommands(runtime)
                 runtime.state = PluginState.ACTIVE
                 runtime.error = null
+                if (runtime.instance is MessageFormatProvider) refreshFormats()
                 logger.info { "插件已启动：pluginId=$pluginId" }
             }.onFailure { e ->
                 commandRegistry.unregisterByOwner(pluginId)
@@ -611,6 +615,18 @@ public class PluginManager(
     public fun getMessageSinkPlugins(): List<PluginHandle<MessageSinkPlugin>> {
         return activeExtensionHandles()
     }
+
+    private fun refreshFormats() {
+        formatsChanged(getMessageFormatProviders().flatMap { handle ->
+            runCatching { handle.instance.providedMessageFormats }.getOrElse { error ->
+                logger.warn(error) { "读取消息格式失败：pluginId=" + handle.info.descriptor.id }
+                emptyList()
+            }
+        })
+    }
+
+    public fun getMessageFormatProviders(activeOnly: Boolean = true): List<PluginHandle<MessageFormatProvider>> =
+        extensionHandles(activeOnly)
 
     public fun getConfigurablePlugins(): List<PluginHandle<ConfigurablePlugin<*>>> {
         return extensionHandles(activeOnly = false)
@@ -1020,6 +1036,7 @@ public class PluginManager(
 
         if (runtime.state == PluginState.ACTIVE) {
             runtime.state = PluginState.LOADED
+            if (runtime.instance is MessageFormatProvider) refreshFormats()
             drainDispatchJobs(pluginId)
             val stopped = runCatching {
                 runPluginHook(pluginId, "stop") { runtime.instance.onStop() }

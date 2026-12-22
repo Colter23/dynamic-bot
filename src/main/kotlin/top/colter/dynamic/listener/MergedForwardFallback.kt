@@ -23,21 +23,20 @@ internal fun List<MessageBatch>.withMergedForwardFallback(): List<MessageBatch> 
     if (!containsMergedForward()) return this
 
     val result = mutableListOf<MessageBatch>()
-    val current = mutableListOf<MessageContent>()
-
-    fun flushCurrent() {
-        if (current.isNotEmpty()) {
-            result += MessageBatch(current.toList())
-            current.clear()
-        }
-    }
-
     forEach { batch ->
+        val current = mutableListOf<MessageContent>()
+        fun flushCurrent() {
+            if (current.isNotEmpty()) {
+                result += MessageBatch(current.toList(), batch.format)
+                current.clear()
+            }
+        }
+
         batch.content.forEach { content ->
             when (content) {
                 is MessageContent.Forward -> {
                     flushCurrent()
-                    result += content.toFallbackBatches()
+                    result += content.toFallbackBatches(batch.format)
                 }
                 else -> current += content
             }
@@ -50,7 +49,7 @@ internal fun List<MessageBatch>.withMergedForwardFallback(): List<MessageBatch> 
     }
 }
 
-private fun MessageContent.Forward.toFallbackBatches(): List<MessageBatch> {
+private fun MessageContent.Forward.toFallbackBatches(format: String?): List<MessageBatch> {
     val batches = mutableListOf<MessageBatch>()
     nodes.forEach { node ->
         val nodeBatches = node.batches.filter { it.content.isNotEmpty() }
@@ -63,11 +62,11 @@ private fun MessageContent.Forward.toFallbackBatches(): List<MessageBatch> {
                 addAll(batch.content.filterNot { it is MessageContent.MentionAll })
             }
             if (content.isNotEmpty()) {
-                batches += MessageBatch(content)
+                batches += MessageBatch(content, batch.format ?: format)
             }
         }
     }
     return batches.ifEmpty {
-        listOf(MessageBatch(listOf(MessageContent.Text(fallbackText))))
+        listOf(MessageBatch(listOf(MessageContent.Text(fallbackText)), format))
     }
 }

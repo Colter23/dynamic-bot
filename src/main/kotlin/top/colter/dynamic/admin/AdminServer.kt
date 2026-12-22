@@ -245,6 +245,7 @@ public fun Application.adminModule(context: AdminServerContext) {
                     top.colter.dynamic.template.TemplateCatalog.describe().copy(
                         platforms = context.service.publisherPlatforms().map { it.platformId }.distinct(),
                         sinks = context.service.templateSinks(),
+                        formats = context.service.templateFormats(),
                     )
                 }
             }

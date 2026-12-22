@@ -42,7 +42,8 @@ public class MessageSinkAccountRouter(
             actionLabel = "消息发送",
             onRouteFailure = onRouteFailure,
         ) { candidate ->
-            candidate.sink.sendMessage(prepareRequest(candidate), candidate.route.routeId)
+            val prepared = prepareRequest(candidate)
+            prepared.emptyContentFailure() ?: candidate.sink.sendMessage(prepared, candidate.route.routeId)
         }
     }
 

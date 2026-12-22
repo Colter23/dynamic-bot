@@ -2,6 +2,9 @@ package top.colter.dynamic.template
 
 import kotlinx.serialization.Serializable
 import top.colter.dynamic.PushTemplates
+import top.colter.dynamic.core.plugin.MessageButtonLimits
+import top.colter.dynamic.core.plugin.MessageFormatPreviewMode
+import top.colter.dynamic.core.plugin.MessageTemplateSyntax
 
 @Serializable
 public data class TemplateFieldDto(
@@ -24,10 +27,32 @@ public data class TemplateCatalogDto(
     val kinds: List<TemplateKindDto>,
     val platforms: List<String> = emptyList(),
     val sinks: List<TemplateSinkDto> = emptyList(),
+    val formats: List<TemplateFormatDto> = emptyList(),
 )
 
 @Serializable
 public data class TemplateSinkDto(val id: String, val name: String)
+
+@Serializable
+public data class TemplateFormatSnippetDto(val label: String, val snippet: String, val description: String = "")
+
+@Serializable
+public data class TemplateFormatDto(
+    val id: String,
+    val label: String,
+    val description: String = "",
+    val placeholder: String = "",
+    val previewMode: String = MessageFormatPreviewMode.PLAIN.name,
+    val allowMentionAll: Boolean = false,
+    val snippets: List<TemplateFormatSnippetDto> = emptyList(),
+    val providerPluginIds: List<String> = emptyList(),
+    val supportedSinkIds: List<String> = emptyList(),
+    val supportedSinkNames: List<String> = emptyList(),
+    val buttonLimits: MessageButtonLimits? = null,
+    val syntax: MessageTemplateSyntax = MessageTemplateSyntax.PLAIN,
+    val supportsVideo: Boolean = true,
+    val automaticRichText: Boolean? = null,
+)
 
 public object TemplateCatalog {
     public val fields: List<TemplateFieldDto> = listOf(

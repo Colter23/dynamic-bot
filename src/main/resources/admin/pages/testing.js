@@ -666,8 +666,7 @@ function openTestingTemplateModal() {
     kind,
     extraClass: "testing-template-editor-modal",
   }), async () => {
-    const input = document.getElementById("messageTemplateEditorInput");
-    state.template = input?.value || "";
+    state.template = messageTemplateEditor.editorValue();
     syncTemplateControls();
     closeModal();
     notify("模板覆盖已更新，重新运行后生效", false);

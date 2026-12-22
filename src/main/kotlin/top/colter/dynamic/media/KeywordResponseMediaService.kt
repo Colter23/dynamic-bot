@@ -101,7 +101,7 @@ public class KeywordResponseMediaService(
                         image
                     }
                     content.copy(image = MediaRef("$KEYWORD_MEDIA_PREFIX${file.sha256}", MediaKind.IMAGE))
-                })
+                }, batch.format)
             }
             currentCoroutineContext().ensureActive()
             mutate {
@@ -125,7 +125,7 @@ public class KeywordResponseMediaService(
                         paths.add(path)
                         content.copy(image = content.image.copy(uri = path.toString()))
                     }
-                })
+                }, batch.format)
             }
             paths.forEach { inUse[it] = (inUse[it] ?: 0) + 1 }
             materialized

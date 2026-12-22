@@ -33,6 +33,8 @@ import top.colter.dynamic.core.data.SubscriberState
 import top.colter.dynamic.core.data.TargetAddress
 import top.colter.dynamic.core.data.TargetKind
 import top.colter.dynamic.core.plugin.AccountRoutedMessageSinkPlugin
+import top.colter.dynamic.core.plugin.MessageFormatDescriptor
+import top.colter.dynamic.core.plugin.MessageFormatProvider
 import top.colter.dynamic.core.plugin.MessageSendRequest
 import top.colter.dynamic.core.plugin.MessageSendResult
 import top.colter.dynamic.core.plugin.MessageSinkFeature
@@ -41,6 +43,8 @@ import top.colter.dynamic.core.plugin.MessageSinkRoute
 import top.colter.dynamic.core.plugin.MessageSinkRoutingPolicy
 import top.colter.dynamic.core.plugin.MessageSinkRoutingStrategy
 import top.colter.dynamic.core.plugin.PluginDescriptor
+import top.colter.dynamic.template.MessageTemplateEngine
+import top.colter.dynamic.template.TemplateSender
 import top.colter.dynamic.media.OutboundMediaService
 import top.colter.dynamic.plugin.PluginCapability
 import top.colter.dynamic.plugin.PluginHandle
@@ -571,6 +575,68 @@ class DeliveryDispatcherTest {
     }
 
     @Test
+    fun 受限格式仅含全体和空白时不调用出口且不冷却账号() = runBlocking {
+        initDb("format-empty")
+        val target = testTargetAddress(platformId = "qq", kind = TargetKind.GROUP, externalId = "10001")
+        val sink = RoutedRecordingSink(listOf("bot"), providedMessageFormats = listOf(MessageFormatDescriptor("card", "卡片")))
+        val dispatcher = dispatcher(sink)
+        val restricted = MessageBatch(listOf(MessageContent.Text("\n"), MessageContent.MentionAll("")), "card")
+        val message = testMessage("empty-format", target).copy(batches = listOf(restricted))
+        val failure = assertIs<MessageSendResult.Failed>(dispatcher.sendNow(MessageSendRequest(message, target)))
+        assertFalse(failure.retryable)
+        assertFalse(failure.routeFailure)
+        assertTrue(sink.sentMessages.isEmpty())
+        assertIs<MessageSendResult.Sent>(dispatcher.sendNow(MessageSendRequest(testMessage("next", target), target)))
+    }
+
+    @Test
+    fun 自定义格式的全体通知按实际出口逐条限制且不修改原消息() {
+        val target = testTargetAddress(platformId = "qq", kind = TargetKind.GROUP, externalId = "10001")
+        val formats = listOf(
+            MessageFormatDescriptor("card", "卡片"),
+            MessageFormatDescriptor("markdown", "Markdown", allowMentionAll = true),
+        )
+        val sink = RoutedRecordingSink(listOf("bot"), providedMessageFormats = formats)
+        val text = MessageContent.Text("正文")
+        val image = MessageContent.Image("", MediaRef("https://example.org/a.png"))
+        val mention = MessageContent.MentionAll("")
+        val original = listOf(
+            MessageBatch(listOf(text, mention, image), "card"),
+            MessageBatch(listOf(mention), "card"),
+            MessageBatch(listOf(text, mention), "markdown"),
+            MessageBatch(listOf(text, mention)),
+        )
+        val request = MessageSendRequest(testMessage("format-mention", target).copy(batches = original), target)
+        val result = request.withMessageFormatFallback(sink)
+        assertEquals(listOf(MessageBatch(listOf(text, image), "card"), original[2], original[3]), result.batches)
+        assertEquals(original, request.batches)
+        assertTrue(request.batches.first().content.contains(mention))
+    }
+
+    @Test
+    fun 格式降级保留外部正文和图片且备选渠道读取持久化原始排版() = runBlocking {
+        initDb("format-failover")
+        val target = testTargetAddress(platformId = "qq", kind = TargetKind.GROUP, externalId = "10001")
+        val primary = RoutedRecordingSink(listOf("bot-a"), result = { _, _ -> MessageSendResult.failed("未发送", retryable = true) })
+        val backup = RoutedRecordingSink(listOf("bot-b"), supportedMessageFormatIds = setOf("markdown"))
+        val source = "{format:markdown}**标题**\\n{content}\\n[[详情|{link}]]{draw}{/format}普通"
+        val external = "**原文** [[文字|cmd:/db help]]"
+        val image = MessageContent.Image("", MediaRef("https://example.org/a.png"))
+        val batches = MessageTemplateEngine.render(MessageTemplateEngine.compile(source).steps, TemplateSender("1", "测试"),
+            resolve = { key, _ -> when (key) {
+                "draw" -> listOf(image)
+                "link" -> listOf(MessageContent.Text("https://example.org"))
+                else -> listOf(MessageContent.Text(external))
+            } })
+        MessageDeliveryRepository.enqueue(testMessage("format-original", target).copy(batches = batches))
+        assertEquals(1, dispatcher(primary, backup, routing = primaryBackupRouting()).dispatchDue().sent)
+        val plain = primary.sentMessages.single().batches.first()
+        assertEquals(null, plain.format)
+        assertEquals(listOf(MessageContent.Text("标题\n$external\n详情：https://example.org"), image), plain.content)
+        assertEquals(batches, backup.sentMessages.single().batches)
+    }
+
+    @Test
     fun `route priority applies before forward adaptation and failover starts from original`() = runBlocking {
         initDb("forward-route-priority")
         val target = testTargetAddress(platformId = "qq", kind = TargetKind.GROUP, externalId = "10001")
@@ -749,10 +815,12 @@ class DeliveryDispatcherTest {
         private val features: Set<MessageSinkFeature> = emptySet(),
         private val routeProfileIds: Map<String, String> = emptyMap(),
         override val transportId: String = "onebot",
+        override val providedMessageFormats: List<MessageFormatDescriptor> = emptyList(),
+        override val supportedMessageFormatIds: Set<String> = providedMessageFormats.map { it.id }.toSet(),
         private val result: (String, MessageSendRequest) -> MessageSendResult = { accountId, request ->
             MessageSendResult.sent("receipt-${request.message.id}", sinkAccountId = accountId)
         },
-    ) : AccountRoutedMessageSinkPlugin {
+    ) : AccountRoutedMessageSinkPlugin, MessageFormatProvider {
         override val supportedMessageFeatures: Set<MessageSinkFeature> = features
         override val supportedTargetPlatforms: Set<PlatformId> = setOf(PlatformId.of("qq"))
         override val supportedTargetKinds: Set<TargetKind> = setOf(TargetKind.GROUP)

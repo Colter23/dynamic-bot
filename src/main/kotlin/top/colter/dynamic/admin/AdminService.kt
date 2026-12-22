@@ -1,6 +1,11 @@
 package top.colter.dynamic.admin
 
 import top.colter.dynamic.template.TemplateSinkDto
+import top.colter.dynamic.template.TemplateFormatDto
+import top.colter.dynamic.template.TemplateFormatSnippetDto
+import top.colter.dynamic.core.plugin.MessageFormatDescriptor
+import top.colter.dynamic.core.plugin.MessageButtonLimits
+import top.colter.dynamic.core.plugin.MessageFormatProvider
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
@@ -192,6 +197,7 @@ public class AdminService(
     private val publisherThemeInitializer: PublisherThemeInitializer = DefaultPublisherThemeInitializer(configProvider = configProvider),
     private val commandBootstrapService: CommandBootstrapService? = null,
     private val keywordResponseMediaService: KeywordResponseMediaService = KeywordResponseMediaService(configProvider),
+    private val messageFormatProvider: () -> List<PluginHandle<MessageFormatProvider>> = { emptyList() },
 ) {
     private val loginStateCache: ConcurrentHashMap<String, CachedLoginState> = ConcurrentHashMap()
     private val publisherCandidateCacheLock = Any()
@@ -286,6 +292,7 @@ public class AdminService(
         startedAtEpochMillis = startedAtEpochMillis,
         commandBootstrapService = commandBootstrapService,
         keywordResponseMediaService = keywordResponseMediaService,
+        messageFormatProvider = { pluginManager.getMessageFormatProviders() },
     )
 
     public suspend fun dashboard(): DashboardResponse {
@@ -1026,6 +1033,60 @@ public class AdminService(
         .map { TemplateSinkDto(it.instance.transportId, it.info.descriptor.name) }
         .distinctBy { it.id }
         .sortedBy { it.id }
+
+    public fun templateFormats(): List<TemplateFormatDto> {
+        data class Entry(var descriptor: MessageFormatDescriptor, val providers: MutableSet<String> = sortedSetOf())
+        val sinks = messageSinkProvider()
+        val sinkNames = sinks.associate { it.instance.transportId to it.info.descriptor.name }
+        val sinkSupport = mutableMapOf<String, MutableSet<String>>()
+        sinks.forEach { handle ->
+            val provider = handle.instance as? MessageFormatProvider ?: return@forEach
+            provider.supportedMessageFormatIds.forEach { id -> sinkSupport.getOrPut(id) { sortedSetOf() } += handle.instance.transportId }
+        }
+        val formats = linkedMapOf<String, Entry>()
+        messageFormatProvider().forEach { handle ->
+            handle.instance.providedMessageFormats.forEach { descriptor ->
+                val entry = formats.getOrPut(descriptor.id) { Entry(descriptor) }
+                val previous = entry.descriptor
+                if (previous != descriptor) {
+                    // 同名格式使用与模板引擎相同的首个语法，展示各出口均满足的能力。
+                    val a = previous.buttonLimits
+                    val b = descriptor.buttonLimits
+                    entry.descriptor = previous.copy(
+                        description = previous.description.ifBlank { descriptor.description },
+                        placeholder = previous.placeholder.ifBlank { descriptor.placeholder },
+                        snippets = previous.snippets.ifEmpty { descriptor.snippets },
+                        supportsVideo = previous.supportsVideo && descriptor.supportsVideo,
+                        automaticRichText = when {
+                            previous.automaticRichText == false || descriptor.automaticRichText == false -> false
+                            else -> previous.automaticRichText ?: descriptor.automaticRichText
+                        },
+                        buttonLimits = if (a == null || b == null) a ?: b else MessageButtonLimits(
+                            maxButtons = minOf(a.maxButtons, b.maxButtons),
+                            maxLabelCodePoints = minOf(a.maxLabelCodePoints, b.maxLabelCodePoints),
+                            maxButtonsPerRow = minOf(a.maxButtonsPerRow, b.maxButtonsPerRow),
+                        ),
+                    )
+                }
+                entry.providers += handle.info.descriptor.id
+            }
+        }
+        return formats.mapNotNull { (id, entry) ->
+            val supported = sinkSupport[id].orEmpty().sorted()
+            if (supported.isEmpty()) return@mapNotNull null
+            TemplateFormatDto(
+                id = id, label = entry.descriptor.label, description = entry.descriptor.description,
+                placeholder = entry.descriptor.placeholder, previewMode = entry.descriptor.previewMode.name,
+                allowMentionAll = entry.descriptor.allowMentionAll,
+                buttonLimits = entry.descriptor.buttonLimits,
+                syntax = entry.descriptor.syntax, supportsVideo = entry.descriptor.supportsVideo,
+                automaticRichText = entry.descriptor.automaticRichText,
+                snippets = entry.descriptor.snippets.map { TemplateFormatSnippetDto(it.label, it.snippet, it.description) },
+                providerPluginIds = entry.providers.sorted(), supportedSinkIds = supported,
+                supportedSinkNames = supported.map { sinkNames[it] ?: it },
+            )
+        }.sortedBy { it.id }
+    }
 
     public suspend fun searchPublishers(platformId: String?, query: String?): List<PublisherCandidateDto> {
         val platform = platformId?.trim()?.lowercase()?.takeIf { it.isNotBlank() }

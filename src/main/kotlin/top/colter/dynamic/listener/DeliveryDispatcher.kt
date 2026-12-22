@@ -221,19 +221,22 @@ public class DeliveryDispatcher(
         return rewriteSendRequest(prepared, sink.mediaDeliveryProfileId, mediaRouteContext(sink))
     }
 
-    private fun adaptForSink(request: MessageSendRequest, sink: MessageSinkPlugin): MessageSendRequest =
-        if (!request.message.batches.containsMergedForward() ||
+    private fun adaptForSink(request: MessageSendRequest, sink: MessageSinkPlugin): MessageSendRequest {
+        val afterForward = if (!request.message.batches.containsMergedForward() ||
             MessageSinkFeature.MERGED_FORWARD in sink.supportedMessageFeatures
         ) {
             request
         } else {
             request.withMergedForwardFallback()
         }
+        return afterForward.withMessageFormatFallback(sink)
+    }
 
     private suspend fun sendWithDirectSink(
         request: MessageSendRequest,
         sink: MessageSinkPlugin,
     ): MessageSendResult {
+        request.emptyContentFailure()?.let { return it }
         val result = runCatching { sink.sendMessage(request) }
             .getOrElse { error ->
                 if (error is kotlinx.coroutines.CancellationException) throw error

@@ -39,6 +39,7 @@ import top.colter.dynamic.core.event.SourceUpdatePublishRequest
 import top.colter.dynamic.core.event.SourceUpdatePublishResult
 import top.colter.dynamic.core.event.SourceUpdatePublisher
 import top.colter.dynamic.plugin.PluginManager
+import top.colter.dynamic.template.MessageTemplateEngine
 import top.colter.dynamic.publisher.PublisherLatestUpdateService
 import top.colter.dynamic.plugin.PluginState
 import top.colter.dynamic.core.plugin.AccountRoutedMessageSinkPlugin
@@ -154,6 +155,7 @@ public object DynamicApplication : CoroutineScope {
     )
     private val pluginManager: PluginManager = PluginManager(
         pluginDirPath = "plugins",
+        formatsChanged = MessageTemplateEngine::updateFormats,
         scope = this,
         eventBus = eventBus,
         configService = configService,

@@ -89,6 +89,9 @@ import top.colter.dynamic.core.plugin.PluginDescriptor
 import top.colter.dynamic.core.plugin.FollowActionResult
 import top.colter.dynamic.core.plugin.FollowActionStatus
 import top.colter.dynamic.core.plugin.FollowState
+import top.colter.dynamic.core.plugin.MessageButtonLimits
+import top.colter.dynamic.core.plugin.MessageFormatDescriptor
+import top.colter.dynamic.core.plugin.MessageFormatProvider
 import top.colter.dynamic.core.plugin.MessageSinkPlugin
 import top.colter.dynamic.core.plugin.MessageTargetCandidate
 import top.colter.dynamic.core.plugin.PlatformDrawAssetDescriptor
@@ -140,6 +143,26 @@ import org.jetbrains.exposed.v1.jdbc.update
 import top.colter.dynamic.task.DefaultTaskScheduler
 
 class AdminServerTest {
+    @Test
+    fun templateFormatsShouldExposeSharedButtonLimitsAcrossProviders() {
+        class Sink(override val transportId: String, limits: MessageButtonLimits?) : MessageSinkPlugin, MessageFormatProvider {
+            override val supportedTargetPlatforms = emptySet<PlatformId>()
+            override val providedMessageFormats = listOf(MessageFormatDescriptor("markdown", "Markdown", buttonLimits = limits))
+            val info = PluginInfo(PluginDescriptor(transportId, transportId, "1.0.0", "Sink"),
+                setOf(PluginCapability.MESSAGE_SINK), PluginState.ACTIVE, "$transportId.jar")
+        }
+        val sinks = listOf(Sink("a", null), Sink("b", MessageButtonLimits(20, 10, 4)), Sink("c", MessageButtonLimits(25, 8, 5)))
+        val service = AdminService(
+            pluginProvider = { emptyList() },
+            publisherLookupResolver = { null }, publisherFollowResolver = { null }, configProvider = { MainDynamicConfig() },
+            messageSinkProvider = { sinks.map { PluginHandle<MessageSinkPlugin>(it.info, it) } },
+            messageFormatProvider = { sinks.map { PluginHandle<MessageFormatProvider>(it.info, it) } },
+        )
+        val format = service.templateFormats().single()
+        assertEquals(MessageButtonLimits(20, 8, 4), format.buttonLimits)
+        assertEquals(listOf("a", "b", "c"), format.supportedSinkIds)
+    }
+
     @Test
     fun adminStaticRoutesShouldServeShellAssetsAndPageFragments() = testApplication {
         application {

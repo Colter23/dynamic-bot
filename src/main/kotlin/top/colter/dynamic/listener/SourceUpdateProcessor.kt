@@ -12,6 +12,7 @@ import top.colter.dynamic.core.data.LivePayload
 import top.colter.dynamic.core.data.MediaRef
 import top.colter.dynamic.core.data.MessageBatch
 import top.colter.dynamic.core.data.MessageContent
+import top.colter.dynamic.core.data.MessageTextRun
 import top.colter.dynamic.core.data.MessageDeliveryPolicy
 import top.colter.dynamic.core.data.MessageImportance
 import top.colter.dynamic.core.data.MessageRecordPolicy
@@ -475,7 +476,11 @@ public class SourceUpdateProcessor(
         val result = toMutableList()
         when (val last = result.lastOrNull()) {
             is MessageContent.Text -> {
-                result[result.lastIndex] = last.copy(fallbackText = last.fallbackText.ensureTrailingLineBreak())
+                val text = last.fallbackText.ensureTrailingLineBreak()
+                if (text != last.fallbackText) {
+                    result[result.lastIndex] = if (last.runs.isEmpty()) MessageContent.Text(text)
+                    else MessageContent.Text.formatted(last.runs + MessageTextRun("\n"))
+                }
             }
             null -> Unit
             else -> result += MessageContent.Text("\n")

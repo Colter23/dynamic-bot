@@ -75,7 +75,7 @@ dependencies {
     implementation("io.ktor:ktor-serialization-kotlinx-json:$ktorVersion")
     implementation("com.squareup.okhttp3:okhttp:5.3.2")
 
-    implementation("top.colter.dynamic:dynamic-bot-core:0.0.8")
+    implementation("top.colter.dynamic:dynamic-bot-core:0.0.9")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:$coroutinesVersion")
     implementation("io.github.oshai:kotlin-logging-jvm:8.0.4")
     implementation("ch.qos.logback:logback-classic:1.5.34")
