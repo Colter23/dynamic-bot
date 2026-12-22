@@ -12,6 +12,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import top.colter.dynamic.MainDynamicConfig
+import top.colter.dynamic.util.displayValue
 import top.colter.dynamic.MainConfigForms
 import top.colter.dynamic.CommandReceiveMode
 import top.colter.dynamic.core.command.CommandExecutionResult
@@ -1117,7 +1118,7 @@ private class StopApplicationCommandHandler(
             return CommandExecutionResult.success(
                 message = "已请求停止，程序正在关闭",
                 afterReply = {
-                    stopRequester("command:${invocation.context.target.stableValue()}")
+                    stopRequester("command:${invocation.context.target.displayValue()}")
                 },
             )
         }
@@ -1182,7 +1183,7 @@ private class ForwardCommandHandler(
             )
         }
         val result = outboundMessageService.enqueueText(
-            source = "command:${invocation.context.target.stableValue()}",
+            source = "command:${invocation.context.target.displayValue()}",
             targets = targets,
             text = text,
             renderVariant = RENDER_VARIANT_MANUAL_FORWARD,

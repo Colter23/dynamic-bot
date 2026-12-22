@@ -20,6 +20,7 @@ import top.colter.dynamic.core.tools.loggerFor
 import top.colter.dynamic.repository.MessageDeliveryRepository
 import top.colter.dynamic.repository.MessageEnqueueResult
 import top.colter.dynamic.repository.MessageSinkReceiptRepository
+import top.colter.dynamic.util.displayValue
 
 private val outboundMessageLogger = loggerFor<OutboundMessageService>()
 
@@ -198,7 +199,7 @@ public class OutboundMessageService(
             throw error
         } catch (error: Throwable) {
             outboundMessageLogger.warn(error) {
-                "同步出站消息发送异常：messageId=${message.id}，target=${target.stableValue()}"
+                "同步出站消息发送异常：messageId=${message.id}，target=${target.displayValue()}"
             }
             MessageSendResult.failed(error.message ?: "同步出站消息发送异常", retryable = true)
         }

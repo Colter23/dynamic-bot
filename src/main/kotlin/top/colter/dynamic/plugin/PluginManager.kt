@@ -15,6 +15,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import top.colter.dynamic.command.CommandRegistry
+import top.colter.dynamic.util.displayValue
 import top.colter.dynamic.core.config.ConfigService
 import top.colter.dynamic.core.config.ConfigurablePlugin
 import top.colter.dynamic.core.data.IncomingMessage
@@ -535,7 +536,7 @@ public class PluginManager(
         val message = context.message
         if (isShuttingDown) {
             logger.debug {
-                "应用关闭中，跳过入站消息分发：platform=${message.platformId.value} target=${message.target.stableValue()}"
+                "应用关闭中，跳过入站消息分发：platform=${message.platformId.value} target=${message.target.displayValue()}"
             }
             return
         }
@@ -585,7 +586,7 @@ public class PluginManager(
         return runCatching { incomingBotAccountSelector.select(context.commandContext) }
             .getOrElse { error ->
                 logger.debug(error) {
-                    "入站主 Bot 解析失败：target=${context.commandContext.target.stableValue()}"
+                    "入站主 Bot 解析失败：target=${context.commandContext.target.displayValue()}"
                 }
                 IncomingBotAccountSelection(
                     currentBotAccountId = context.commandContext.botAccountId?.trim()?.takeIf(String::isNotBlank),
@@ -1214,7 +1215,7 @@ public class PluginManager(
         if (pending > pendingLimit) {
             state.pending.decrementAndGet()
             logger.warn {
-                "入站消息分发已丢弃：pluginId=$pluginId，pending=$pending，limit=$pendingLimit，intent=${context.intent}，platform=${message.platformId.value}，target=${message.target.stableValue()}"
+                "入站消息分发已丢弃：pluginId=$pluginId，pending=$pending，limit=$pendingLimit，intent=${context.intent}，platform=${message.platformId.value}，target=${message.target.displayValue()}"
             }
             return
         }
@@ -1250,7 +1251,7 @@ public class PluginManager(
                                 durationMs = elapsedMillis(startNanos),
                             )
                             logger.error(error) {
-                                "入站消息分发失败：pluginId=$pluginId，intent=${context.intent}，platform=${message.platformId.value}，target=${message.target.stableValue()}"
+                                "入站消息分发失败：pluginId=$pluginId，intent=${context.intent}，platform=${message.platformId.value}，target=${message.target.displayValue()}"
                             }
                             publishPluginFailure(
                                 pluginId = pluginId,

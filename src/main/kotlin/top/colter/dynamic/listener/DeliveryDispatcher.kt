@@ -28,6 +28,7 @@ import top.colter.dynamic.plugin.PluginHandle
 import top.colter.dynamic.repository.MessageDeliveryRepository
 import top.colter.dynamic.repository.MessageSinkReceiptRepository
 import top.colter.dynamic.repository.SubscriberStateCache
+import top.colter.dynamic.util.displayValue
 
 private val logger = loggerFor<DeliveryDispatcher>()
 
@@ -128,7 +129,7 @@ public class DeliveryDispatcher(
                 direct.sink,
             )
             DirectSinkResolveResult.NotFound -> {
-                logger.warn { "消息发送失败：未找到消息出口插件，messageId=${request.message.id}，target=${request.target.stableValue()}" }
+                logger.warn { "消息发送失败：未找到消息出口插件，messageId=${request.message.id}，target=${request.target.displayValue()}" }
                 MessageSendResult.failed(
                     "未找到消息出口插件：platform=${request.target.platformId.value}，kind=${request.target.kind.name}",
                     retryable = false,
@@ -136,7 +137,7 @@ public class DeliveryDispatcher(
             }
             is DirectSinkResolveResult.Ambiguous -> {
                 logger.warn {
-                    "消息发送失败：消息出口插件不唯一，messageId=${request.message.id}，target=${request.target.stableValue()}，plugins=${direct.pluginIds}"
+                    "消息发送失败：消息出口插件不唯一，messageId=${request.message.id}，target=${request.target.displayValue()}，plugins=${direct.pluginIds}"
                 }
                 MessageSendResult.failed(
                     "消息出口插件不唯一：platform=${request.target.platformId.value}，kind=${request.target.kind.name}，plugins=${direct.pluginIds.joinToString(",")}",
@@ -171,12 +172,12 @@ public class DeliveryDispatcher(
             is DirectSinkResolveResult.Found -> runCatching { direct.sink.recallMessage(request) }
                 .getOrElse { MessageRecallResult.failed(it.message ?: "消息撤回失败") }
             DirectSinkResolveResult.NotFound -> {
-                logger.warn { "消息撤回无可用消息出口：target=${target.stableValue()}，sinkMessageId=$sinkMessageId" }
+                logger.warn { "消息撤回无可用消息出口：target=${target.displayValue()}，sinkMessageId=$sinkMessageId" }
                 MessageRecallResult.failed("消息撤回无可用消息出口")
             }
             is DirectSinkResolveResult.Ambiguous -> {
                 logger.warn {
-                    "消息撤回消息出口不唯一：target=${target.stableValue()}，sinkMessageId=$sinkMessageId，plugins=${direct.pluginIds}"
+                    "消息撤回消息出口不唯一：target=${target.displayValue()}，sinkMessageId=$sinkMessageId，plugins=${direct.pluginIds}"
                 }
                 MessageRecallResult.failed("消息撤回消息出口不唯一：plugins=${direct.pluginIds.joinToString(",")}")
             }
@@ -187,7 +188,7 @@ public class DeliveryDispatcher(
         if (request.message.deliveryPolicy.isExpired(nowEpochSeconds())) {
             MessageDeliveryRepository.markFailed(request.delivery.id, "消息已过期，未继续投递")
             logger.warn {
-                "消息投递已跳过：deliveryId=${request.delivery.id}，messageId=${request.delivery.messageId}，target=${request.target.stableValue()}，原因=消息已过期"
+                "消息投递已跳过：deliveryId=${request.delivery.id}，messageId=${request.delivery.messageId}，target=${request.target.displayValue()}，原因=消息已过期"
             }
             return DeliveryOutcome.FAILED
         }
@@ -197,7 +198,7 @@ public class DeliveryDispatcher(
         }
 
         logger.debug {
-            "正在发送消息：deliveryId=${request.delivery.id}，messageId=${request.delivery.messageId}，target=${request.target.stableValue()}，attempt=${request.delivery.attempts}"
+            "正在发送消息：deliveryId=${request.delivery.id}，messageId=${request.delivery.messageId}，target=${request.target.displayValue()}，attempt=${request.delivery.attempts}"
         }
         val result = sendNow(request.toSendRequest())
         return handleSendResult(request, result, config)
@@ -280,10 +281,10 @@ public class DeliveryDispatcher(
     private fun targetStateFailure(request: MessageSendRequest): MessageSendResult.Failed? {
         val state = SubscriberStateCache.stateOf(request.target)
         if (state.blocksInbound) {
-            return MessageSendResult.Failed("消息目标已屏蔽：${request.target.stableValue()}", retryable = false)
+            return MessageSendResult.Failed("消息目标已屏蔽：${request.target.displayValue()}", retryable = false)
         }
         if (request.message.deliveryPolicy.requireActiveTarget && !state.allowsActiveDelivery) {
-            return MessageSendResult.Failed("消息目标已暂停投递：${request.target.stableValue()}", retryable = false)
+            return MessageSendResult.Failed("消息目标已暂停投递：${request.target.displayValue()}", retryable = false)
         }
         return null
     }
@@ -313,7 +314,7 @@ public class DeliveryDispatcher(
         )
         recordReceipts(request, result.receipts)
         logger.debug {
-            "消息发送成功：deliveryId=${request.delivery.id}，messageId=${request.delivery.messageId}，target=${request.target.stableValue()}，sinkMessageId=${result.sinkMessageId ?: "-"}，sinkRouteId=${result.sinkRouteId ?: "-"}，sinkAccountId=${result.sinkAccountId ?: "-"}"
+            "消息发送成功：deliveryId=${request.delivery.id}，messageId=${request.delivery.messageId}，target=${request.target.displayValue()}，sinkMessageId=${result.sinkMessageId ?: "-"}，sinkRouteId=${result.sinkRouteId ?: "-"}，sinkAccountId=${result.sinkAccountId ?: "-"}"
         }
         return DeliveryOutcome.SENT
     }
@@ -331,7 +332,7 @@ public class DeliveryDispatcher(
         )
         recordReceipts(request, result.receipts)
         logger.warn {
-            "消息部分发送后失败：deliveryId=${request.delivery.id}，messageId=${request.delivery.messageId}，target=${request.target.stableValue()}，原因=${result.reason}"
+            "消息部分发送后失败：deliveryId=${request.delivery.id}，messageId=${request.delivery.messageId}，target=${request.target.displayValue()}，原因=${result.reason}"
         }
         return DeliveryOutcome.PARTIALLY_SENT
     }
@@ -347,7 +348,7 @@ public class DeliveryDispatcher(
             sinkAccountId = result.sinkAccountId,
         )
         logger.warn {
-            "消息发送状态未知：deliveryId=${request.delivery.id}，messageId=${request.delivery.messageId}，target=${request.target.stableValue()}，原因=${result.reason}"
+            "消息发送状态未知：deliveryId=${request.delivery.id}，messageId=${request.delivery.messageId}，target=${request.target.displayValue()}，原因=${result.reason}"
         }
         return DeliveryOutcome.SEND_UNKNOWN
     }
@@ -389,7 +390,7 @@ public class DeliveryDispatcher(
                 nextAttemptAtEpochSeconds = nextAttemptAt,
             )
             logger.warn {
-                "消息发送失败，已安排重试：deliveryId=${request.delivery.id}，messageId=${request.delivery.messageId}，target=${request.target.stableValue()}，nextAttemptAt=$nextAttemptAt，原因=${result.reason}"
+                "消息发送失败，已安排重试：deliveryId=${request.delivery.id}，messageId=${request.delivery.messageId}，target=${request.target.displayValue()}，nextAttemptAt=$nextAttemptAt，原因=${result.reason}"
             }
             DeliveryOutcome.RETRIED
         } else {
@@ -400,7 +401,7 @@ public class DeliveryDispatcher(
             }
             MessageDeliveryRepository.markFailed(request.delivery.id, reason)
             logger.warn {
-                "消息发送失败，已标记失败：deliveryId=${request.delivery.id}，messageId=${request.delivery.messageId}，target=${request.target.stableValue()}，原因=${result.reason}"
+                "消息发送失败，已标记失败：deliveryId=${request.delivery.id}，messageId=${request.delivery.messageId}，target=${request.target.displayValue()}，原因=${result.reason}"
             }
             DeliveryOutcome.FAILED
         }
@@ -417,7 +418,7 @@ public class DeliveryDispatcher(
             routedSinkIds += pluginId
             val routes = runCatching { sink.listMessageSinkRoutes(target) }
                 .getOrElse { error ->
-                    logger.warn(error) { "消息出口路线读取失败：pluginId=$pluginId，target=${target.stableValue()}" }
+                    logger.warn(error) { "消息出口路线读取失败：pluginId=$pluginId，target=${target.displayValue()}" }
                     emptyList()
                 }
             routes

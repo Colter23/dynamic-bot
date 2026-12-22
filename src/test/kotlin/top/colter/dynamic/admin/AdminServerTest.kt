@@ -2861,6 +2861,51 @@ class AdminServerTest {
     }
 
     @Test
+    fun logsShouldSanitizeControlCharactersAndPreserveEmojiSurrogatePairs() {
+        AdminLogBuffer.clearForTest()
+        try {
+            AdminLogBuffer.append(
+                AdminLogRecord(
+                    seq = AdminLogBuffer.nextSequence(),
+                    timestampEpochMillis = 100,
+                    level = "WARN",
+                    loggerName = "test.sanitize",
+                    threadName = "test",
+                    message = "target=qq-official\u001FGROUP\u001F43\u001F\u001F,platform=bilibili target=onebot\u001FGROUP\u001F100\u001F\u001F，platform=bilibili scope=discord\u001FCHANNEL\u001F200\u001Fg1\u001Ft1\u0000\nline\t2",
+                    throwable = "err\u0007\u001Fdetail\u001F",
+                )
+            )
+            val entry = service(FakePublisherFollowPlugin()).logs(query = "qq-official:GROUP:43", limit = 10).entries.single()
+            assertEquals(
+                "target=qq-official:GROUP:43,platform=bilibili target=onebot:GROUP:100，platform=bilibili scope=discord:CHANNEL:200:g1:t1\nline\t2",
+                entry.message,
+            )
+            assertEquals("err:detail", entry.throwable)
+
+            val suffixLen = "\n... 已截断，完整内容请查看控制台日志".length
+            val prefixLen = AdminLogBuffer.MAX_MESSAGE_CHARS - suffixLen - 1
+            val emojiMessage = "a".repeat(prefixLen) + "😀" + "b".repeat(100)
+            AdminLogBuffer.append(
+                AdminLogRecord(
+                    seq = AdminLogBuffer.nextSequence(),
+                    timestampEpochMillis = 101,
+                    level = "INFO",
+                    loggerName = "test.surrogate",
+                    threadName = "test",
+                    message = emojiMessage,
+                )
+            )
+            val truncated = service(FakePublisherFollowPlugin()).logs(logger = "test.surrogate", limit = 10).entries.single().message
+            assertTrue(truncated.length <= AdminLogBuffer.MAX_MESSAGE_CHARS)
+            assertTrue(truncated.contains("已截断"))
+            val beforeSuffix = truncated.substringBefore("\n... 已截断")
+            assertFalse(beforeSuffix.last().isHighSurrogate())
+        } finally {
+            AdminLogBuffer.clearForTest()
+        }
+    }
+
+    @Test
     fun dashboardShouldShowOnlyRecentWarningsAndErrorsFromFullLogBuffer() = runBlocking {
         initDb("admin-dashboard-log-buffer")
         AdminLogBuffer.clearForTest(capacity = 100)

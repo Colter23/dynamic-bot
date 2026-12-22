@@ -35,6 +35,8 @@ public object AdminLogBuffer {
     public const val MAX_THROWABLE_CHARS: Int = 16_000
 
     private const val TRUNCATED_SUFFIX: String = "\n... 已截断，完整内容请查看控制台日志"
+    private val TRAILING_UNIT_SEPARATOR_PATTERN: Regex = Regex("\u001F+(?=$|[\\s,，。；;、）)\\]】}'\"])")
+    private val CONTROL_CHAR_PATTERN: Regex = Regex("[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001E\\u007F]")
 
     private val sequence = AtomicLong(0)
     private val entries = ArrayDeque<AdminLogRecord>()
@@ -118,14 +120,26 @@ public object AdminLogBuffer {
 
     private fun AdminLogRecord.truncated(): AdminLogRecord {
         return copy(
-            message = message.truncateLogText(MAX_MESSAGE_CHARS),
-            throwable = throwable?.truncateLogText(MAX_THROWABLE_CHARS),
+            message = message.sanitizeLogText().truncateLogText(MAX_MESSAGE_CHARS),
+            throwable = throwable?.sanitizeLogText()?.truncateLogText(MAX_THROWABLE_CHARS),
         )
+    }
+
+    private fun String.sanitizeLogText(): String {
+        val normalizedSeparator = if ('\u001F' in this) {
+            replace(TRAILING_UNIT_SEPARATOR_PATTERN, "").replace('\u001F', ':')
+        } else {
+            this
+        }
+        return normalizedSeparator.replace(CONTROL_CHAR_PATTERN, "")
     }
 
     private fun String.truncateLogText(maxChars: Int): String {
         if (length <= maxChars) return this
-        val keepChars = (maxChars - TRUNCATED_SUFFIX.length).coerceAtLeast(1)
+        var keepChars = (maxChars - TRUNCATED_SUFFIX.length).coerceAtLeast(1)
+        if (keepChars > 1 && this[keepChars - 1].isHighSurrogate()) {
+            keepChars -= 1
+        }
         return take(keepChars) + TRUNCATED_SUFFIX
     }
 }
