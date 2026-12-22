@@ -700,7 +700,7 @@ public object MainConfigForms {
                     label = "头部装饰",
                     type = ConfigFieldType.SELECT,
                     section = "绘图",
-                    description = "可以显示平台标识、二维码，或不显示装饰。\n星笺、映刊布局优先把二维码放在媒体信息旁，普通图文放在作者栏。声场布局将二维码放在右下角。",
+                    description = "可以显示平台标识、二维码，或不显示装饰。\n星笺、映刊布局优先把二维码放在媒体信息旁，普通图文放在作者栏。声场布局将二维码放在右下角。中继站布局在视频、直播标题旁显示二维码，其他动态放在作者栏。",
                     options = DrawOrnament.entries.map { ConfigFieldOption(it.name, it.name) },
                     required = true,
                 ),

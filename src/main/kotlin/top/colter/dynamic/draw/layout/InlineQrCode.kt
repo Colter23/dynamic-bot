@@ -14,12 +14,13 @@ import top.colter.skiko.data.LayoutAlignment
 import top.colter.skiko.layout.Canvas
 import top.colter.skiko.layout.Layout
 
-internal fun DrawConfig.inlineQrCode(link: String?, target: Dp): Image? {
+internal fun DrawConfig.inlineQrCode(link: String?, target: Dp, modulesOnly: Boolean = false): Image? {
     if (settings.ornament != DrawOrnament.QRCODE || link.isNullOrBlank()) return null
     // 82 px 可容纳 33 个模块和两侧各 4 格留白，每格 2 px。
     val side = target.px.roundToInt().coerceAtLeast(82)
     val image = try {
-        qrCode(link, Color.BLACK, Color.WHITE, size = side, margin = 4, correction = ErrorCorrectionLevel.M)
+        // 传 0 时由 ZXing 输出每格 1 px 的原始矩阵，供需要在布局完成后决定倍率的卡片使用。
+        qrCode(link, Color.BLACK, Color.WHITE, size = if (modulesOnly) 0 else side, margin = 4, correction = ErrorCorrectionLevel.M)
     } catch (_: WriterException) {
         return null
     }

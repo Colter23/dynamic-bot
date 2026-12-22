@@ -9,6 +9,7 @@ import top.colter.dynamic.core.data.SourceUpdate
 import top.colter.dynamic.draw.layout.default.DefaultDrawLayoutSuite
 import top.colter.dynamic.draw.layout.folio.FolioDrawLayoutSuite
 import top.colter.dynamic.draw.layout.minimal.MinimalDrawLayoutSuite
+import top.colter.dynamic.draw.layout.relay.RelayDrawLayoutSuite
 import top.colter.dynamic.draw.layout.soundfield.SoundFieldDrawLayoutSuite
 import top.colter.dynamic.draw.layout.starletter.StarLetterDrawLayoutSuite
 import top.colter.skiko.Dp
@@ -34,6 +35,7 @@ public object DrawLayoutRegistry {
         StarLetterDrawLayoutSuite.id to StarLetterDrawLayoutSuite,
         FolioDrawLayoutSuite.id to FolioDrawLayoutSuite,
         SoundFieldDrawLayoutSuite.id to SoundFieldDrawLayoutSuite,
+        RelayDrawLayoutSuite.id to RelayDrawLayoutSuite,
     )
 
     fun register(suite: DrawLayoutSuite) {

@@ -72,13 +72,17 @@ internal fun Layout.drawMediaCaption(
     }
 }
 
-private fun DynamicMediaCard.videoBadge(): String? {
+internal fun DynamicMediaCard.videoBadge(): String? {
     val label = badge?.trim()?.takeIf(String::isNotEmpty) ?: return null
     if (label == "视频" || label == "投稿视频" || label.equals("Video", ignoreCase = true)) return null
     return label.takeUnless { it == title.trim() || it == durationSeconds?.toDurationText() }
 }
 
-private fun Layout.drawMediaMetrics(card: DynamicMediaCard, theme: DrawTheme) {
+internal fun Layout.drawMediaMetrics(
+    card: DynamicMediaCard,
+    theme: DrawTheme,
+    modifier: Modifier = Modifier().fillMaxWidth().margin(top = 29.dp),
+) {
     val summary = card.metricSummary()
     if (summary.isBlank() || summary == card.badge) return
     val metrics = card.metrics.take(3).filterNot { it.display.isNullOrBlank() }
@@ -90,7 +94,6 @@ private fun Layout.drawMediaMetrics(card: DynamicMediaCard, theme: DrawTheme) {
         }
         metric.key to label
     }
-    val modifier = Modifier().fillMaxWidth().margin(top = 29.dp)
     val labelLength = items.fold(0) { size, item -> size + item.second.length }
     if (summary != metrics.formatMetricInfo() || items.any { it.first !in metricIcons } || labelLength > 15) {
         Text(summary, theme.textColor, 29.dp, maxLinesCount = 3, modifier = modifier)
