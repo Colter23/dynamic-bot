@@ -6,6 +6,7 @@ import top.colter.dynamic.template.TemplateFormatSnippetDto
 import top.colter.dynamic.core.plugin.MessageFormatDescriptor
 import top.colter.dynamic.core.plugin.MessageButtonLimits
 import top.colter.dynamic.core.plugin.MessageFormatProvider
+import top.colter.dynamic.util.displayValue
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
@@ -1539,7 +1540,7 @@ public class AdminService(
         }
         val linkParseConfig = LinkParseTargetConfigRepository.findByAddress(address)
         logger.info {
-            "后台消息目标已${upsert.operationLabel()}：subscriberId=${upsert.value.id}，target=${address.stableValue()}，state=${upsert.value.state}"
+            "后台消息目标已${upsert.operationLabel()}：subscriberId=${upsert.value.id}，target=${address.displayValue()}，state=${upsert.value.state}"
         }
         return upsert.value.toDto(
             linkParseTriggerMode = linkParseConfig?.triggerMode,
@@ -1587,7 +1588,7 @@ public class AdminService(
         }
         val linkParseConfig = LinkParseTargetConfigRepository.findByAddress(updated.address)
         logger.info {
-            "后台消息目标已更新：subscriberId=$id，target=${updated.address.stableValue()}，state=${updated.state}"
+            "后台消息目标已更新：subscriberId=$id，target=${updated.address.displayValue()}，state=${updated.state}"
         }
         return (SubscriberRepository.findById(id) ?: updated).toDto(
             linkParseTriggerMode = linkParseConfig?.triggerMode,
@@ -1599,7 +1600,7 @@ public class AdminService(
     public suspend fun refreshSubscriberProfile(id: Int): SubscriberDto {
         val subscriber = SubscriberRepository.findById(id) ?: throw NoSuchElementException("未找到消息目标：$id")
         val targetProfile = resolveSubscriberTarget(subscriber.address)
-            ?: throw NoSuchElementException("未找到消息目标资料：${subscriber.address.stableValue()}")
+            ?: throw NoSuchElementException("未找到消息目标资料：${subscriber.address.displayValue()}")
         val updated = subscriber.copy(
             name = targetProfile.name.targetDisplayName(subscriber.address) ?: subscriber.name,
             avatar = targetProfile.avatar,
@@ -1607,7 +1608,7 @@ public class AdminService(
         SubscriberRepository.replace(updated)
         val linkParseConfig = LinkParseTargetConfigRepository.findByAddress(updated.address)
         logger.info {
-            "后台消息目标资料已刷新：subscriberId=$id，target=${updated.address.stableValue()}"
+            "后台消息目标资料已刷新：subscriberId=$id，target=${updated.address.displayValue()}"
         }
         return updated.toDto(
             linkParseTriggerMode = linkParseConfig?.triggerMode,
@@ -1634,7 +1635,7 @@ public class AdminService(
         val removed = SubscriberRepository.deleteById(subscriber.id)
         if (removed) {
             logger.info {
-                "后台消息目标已删除：subscriberId=${subscriber.id}，target=${subscriber.address.stableValue()}，关联订阅=$removedSubscriptions"
+                "后台消息目标已删除：subscriberId=${subscriber.id}，target=${subscriber.address.displayValue()}，关联订阅=$removedSubscriptions"
             }
         }
         return ActionResultResponse(

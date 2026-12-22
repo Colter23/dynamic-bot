@@ -13,6 +13,7 @@ import top.colter.dynamic.event.IncomingTextMessageEvent
 import top.colter.dynamic.event.Listener
 import top.colter.dynamic.incoming.IncomingBotAccountSelector
 import top.colter.dynamic.repository.LinkParseTargetConfigRepository
+import top.colter.dynamic.util.displayValue
 import kotlin.math.roundToLong
 
 private val autoParseLogger = loggerFor<LinkAutoParseListener>()
@@ -179,14 +180,14 @@ internal class LinkAutoParseListener(
     private fun logKnownBotSenderBlocked(event: IncomingTextMessageEvent) {
         val context = event.context
         autoParseLogger.debug {
-            "链接自动解析未触发：消息发送者是已知 Bot target=${context.target.stableValue()} senderId=${context.senderId} botAccountId=${context.botAccountId ?: "未知"}"
+            "链接自动解析未触发：消息发送者是已知 Bot target=${context.target.displayValue()} senderId=${context.senderId} botAccountId=${context.botAccountId ?: "未知"}"
         }
     }
 
     private fun logBotBlocked(event: IncomingTextMessageEvent) {
         val context = event.context
         autoParseLogger.debug {
-            "链接自动解析未触发：当前 Bot 不是主 Bot 且未被 @ target=${context.target.stableValue()} botAccountId=${context.botAccountId ?: "未知"} mentionedAccountIds=${context.mentionedAccountIds.joinToString(",").ifBlank { "无" }}"
+            "链接自动解析未触发：当前 Bot 不是主 Bot 且未被 @ target=${context.target.displayValue()} botAccountId=${context.botAccountId ?: "未知"} mentionedAccountIds=${context.mentionedAccountIds.joinToString(",").ifBlank { "无" }}"
         }
     }
 
@@ -194,10 +195,10 @@ internal class LinkAutoParseListener(
         val context = event.context
         when (triggerMode) {
             LinkParseTriggerMode.DISABLED -> autoParseLogger.debug {
-                "链接自动解析未触发：当前消息目标已关闭链接解析 target=${context.target.stableValue()}"
+                "链接自动解析未触发：当前消息目标已关闭链接解析 target=${context.target.displayValue()}"
             }
             LinkParseTriggerMode.MENTION_ONLY -> autoParseLogger.debug {
-                "链接自动解析未触发：需要在同一条消息中 @ 当前 bot target=${context.target.stableValue()} botAccountId=${context.botAccountId ?: "未知"} mentionedAccountIds=${context.mentionedAccountIds.joinToString(",").ifBlank { "无" }}"
+                "链接自动解析未触发：需要在同一条消息中 @ 当前 bot target=${context.target.displayValue()} botAccountId=${context.botAccountId ?: "未知"} mentionedAccountIds=${context.mentionedAccountIds.joinToString(",").ifBlank { "无" }}"
             }
             LinkParseTriggerMode.ALWAYS -> Unit
         }
@@ -211,17 +212,17 @@ internal class LinkAutoParseListener(
         val context = event.context
         when (triggerMode) {
             LinkParseTriggerMode.DISABLED -> autoParseLogger.debug {
-                "链接自动解析未触发：当前消息目标已关闭该插件链接解析 target=${context.target.stableValue()} platform=$platformId"
+                "链接自动解析未触发：当前消息目标已关闭该插件链接解析 target=${context.target.displayValue()} platform=$platformId"
             }
             LinkParseTriggerMode.MENTION_ONLY -> autoParseLogger.debug {
-                "链接自动解析未触发：该插件需要在同一条消息中 @ 当前 bot target=${context.target.stableValue()} platform=$platformId botAccountId=${context.botAccountId ?: "未知"} mentionedAccountIds=${context.mentionedAccountIds.joinToString(",").ifBlank { "无" }}"
+                "链接自动解析未触发：该插件需要在同一条消息中 @ 当前 bot target=${context.target.displayValue()} platform=$platformId botAccountId=${context.botAccountId ?: "未知"} mentionedAccountIds=${context.mentionedAccountIds.joinToString(",").ifBlank { "无" }}"
             }
             LinkParseTriggerMode.ALWAYS -> Unit
         }
     }
 
     private fun logForwardResult(event: IncomingTextMessageEvent, result: LinkParseBatchResult) {
-        val target = event.context.target.stableValue()
+        val target = event.context.target.displayValue()
         result.items.forEach { item ->
             when (item) {
                 is LinkParseItemResult.Forwarded -> autoParseLogger.info {

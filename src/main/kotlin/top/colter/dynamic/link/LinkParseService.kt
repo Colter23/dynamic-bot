@@ -52,10 +52,20 @@ import top.colter.dynamic.draw.LinkPreviewRenderer
 import top.colter.dynamic.message.OutboundMessageService
 import top.colter.dynamic.repository.IncomingMessageAuditRepository
 import top.colter.dynamic.repository.IncomingProcessingWriteRequest
+import top.colter.dynamic.util.displayValue
+import top.colter.dynamic.util.truncateForDisplay
 
 internal const val LINK_PARSE_EVENT_LABEL: String = SourceUpdateDeliveryTags.LINK_PREVIEW
 internal const val LINK_PARSE_EVENT_SOURCE: String = "main-link-parser"
 private const val LINK_RESULT_RETENTION_SECONDS: Long = 7L * 24L * 60L * 60L
+private const val MAX_SEND_FAILURE_REASON_CHARS: Int = 200
+private val FAILURE_URL_PATTERN = Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
+private val FAILURE_WHITESPACE_PATTERN = Regex("""\s+""")
+private val ALL_ROUTES_FAILED_PREFIX_PATTERN = Regex("""^[^：:]+所有发送路线均失败[：:]\s*""")
+private val ROUTE_FAILURE_ENTRY_PREFIX_PATTERN = Regex("""^[a-zA-Z0-9._:-]+=""")
+private val STRUCTURED_MESSAGE_PATTERN = Regex("""(?:状态码|业务码)\s*=\s*\S+.*?(?:消息|原因)\s*=\s*(.+)$""")
+private val RETCODE_SUFFIX = Regex("""\s*[（(]retcode\s*=\s*-?\d+[）)]$""", RegexOption.IGNORE_CASE)
+private val PUBLIC_SIZE_LIMIT = Regex("""文件过大（限 \d{1,6}(?:\.\d{1,2})? ?[KMG]B）""")
 
 private val linkParseLogger = loggerFor<LinkParseService>()
 
@@ -367,7 +377,12 @@ public class LinkParseService(
                     }
                     publish(session.render(plan.videoSteps, video))?.let { failure ->
                         if (video != null) sendVideoPrompt(
-                            videoFailurePrompt(config.linkParsing.videoDownload, downloadPreview, parsedLink, "发送未完成，请查看消息记录后再决定是否重发"),
+                            videoFailurePrompt(
+                                config.linkParsing.videoDownload,
+                                downloadPreview,
+                                parsedLink,
+                                failure.reason.ifBlank { "发送未完成，请查看消息记录后再决定是否重发" },
+                            ),
                             parsedLink, context, inReplyTo, correlationId,
                         )
                         return failure
@@ -572,11 +587,11 @@ public class LinkParseService(
             it is MessageSendResult.Sent || it is MessageSendResult.Uncertain
         }
         if (!result.accepted && !canContinue) {
-            return LinkParseItemResult.Failed(parsedLink, "链接结果未完整发送，请在消息记录中查看状态")
+            return LinkParseItemResult.Failed(parsedLink, formatSendFailureReason(result.sendResults))
         }
         if (result.sendResults.any { it is MessageSendResult.Uncertain }) {
             linkParseLogger.warn {
-                "链接结果发送状态未知，保留记录并继续后续独立步骤，不自动重发：messageId=${result.message.id}，target=${context.target.stableValue()}"
+                "链接结果发送状态未知，保留记录并继续后续独立步骤，不自动重发：messageId=${result.message.id}，target=${context.target.displayValue()}"
             }
         }
         return LinkParseItemResult.Forwarded(
@@ -783,21 +798,62 @@ public class LinkParseService(
         )
     }
 
+    private fun formatSendFailureReason(sendResults: List<MessageSendResult>): String {
+        val hasPartial = sendResults.any { it is MessageSendResult.PartiallySent }
+        val details = sendResults.flatMap { result ->
+            when (result) {
+                is MessageSendResult.Failed -> extractFailureDetails(result.reason)
+                is MessageSendResult.PartiallySent -> extractFailureDetails(result.reason)
+                is MessageSendResult.Sent, is MessageSendResult.Uncertain -> emptyList()
+            }
+        }.distinct()
+        if (details.isEmpty()) {
+            return if (hasPartial) "链接结果未完整发送，请在消息记录中查看状态"
+            else "链接结果发送失败，请在消息记录中查看状态"
+        }
+        val prefix = if (hasPartial) "部分发送失败" else "发送失败"
+        val summary = details.joinToString("；").truncateForDisplay(MAX_SEND_FAILURE_REASON_CHARS)
+        return "$prefix：$summary"
+    }
+
+    private fun extractFailureDetails(raw: String): List<String> {
+        // 路线之间没有空格，必须在处理 URL 之前拆分，避免吞掉下一条原因。
+        val reason = raw.trim()
+        val prefix = ALL_ROUTES_FAILED_PREFIX_PATTERN.find(reason)
+            ?: return listOfNotNull(publicFailureDetail(reason))
+        return reason.substring(prefix.range.last + 1).split('；').mapNotNull { entry ->
+            publicFailureDetail(entry.trim().replaceFirst(ROUTE_FAILURE_ENTRY_PREFIX_PATTERN, ""))
+        }
+    }
+
+    // 出口错误可能是异常原文。即使有结构化消息前缀，也只公开已知业务提示。
+    private fun publicFailureDetail(raw: String): String? {
+        val normalized = raw.replace(FAILURE_URL_PATTERN, " ").replace(FAILURE_WHITESPACE_PATTERN, " ").trim()
+        val message = STRUCTURED_MESSAGE_PATTERN.find(normalized)?.groupValues?.get(1) ?: normalized
+        val detail = message.replace(RETCODE_SUFFIX, "").trim(' ', '。', '！', '!')
+        return when (detail) {
+            "文件过大", "文件大小超限", "文件超过大小限制", "不支持的文件格式",
+            "消息内容违规", "发送被拒绝", "服务繁忙", "上传失败", "上传超时", "发送超时", "网络超时",
+            "消息发送无可用发送路线", "原始消息已过期或不可用，请重新发送指令或链接",
+            "被动回复窗口已过期，请重新发送指令或链接", "被动回复条数已达平台上限，请减少模板拆分或重新发送指令" -> detail
+            "回复消息msg_id已过期" -> "回复窗口已过期，请重新发送指令或链接"
+            "上传失败 超时" -> "上传超时"
+            "Bad Gateway", "Service Unavailable", "Gateway Timeout" -> "平台服务暂时不可用"
+            else -> detail.takeIf { PUBLIC_SIZE_LIMIT.matches(it) }
+        }
+    }
+
     private fun Throwable.toVideoDownloadFeedback(
         config: LinkVideoDownloadConfig,
         preview: LinkPreview,
         parsedLink: ParsedLink,
     ): String {
-        val reason = message?.trim()?.replace(Regex("https?://[^\\s]+"), "[资源地址已隐藏]")
-            ?.takeIf { it.isNotBlank() } ?: "下载失败，原因未知"
+        val reason = message.orEmpty().replace(FAILURE_URL_PATTERN, " ")
         val isSizeExceeded = reason.contains("maxBytes", ignoreCase = true) ||
-            reason.contains("大小") ||
-            reason.contains("size", ignoreCase = true)
+            reason.contains("大小") || reason.contains("size", ignoreCase = true)
         val normalized = when {
-            isSizeExceeded && config.maxFileBytes > 0 -> {
-                "文件超过大小限制 ${config.maxFileBytes.formatMegabytes()}"
-            }
-            else -> reason
+            isSizeExceeded && config.maxFileBytes > 0 -> "文件超过大小限制 " + config.maxFileBytes.formatMegabytes()
+            else -> publicFailureDetail(reason) ?: "下载失败，请稍后重试"
         }
         return videoFailurePrompt(config, preview, parsedLink, normalized)
     }
