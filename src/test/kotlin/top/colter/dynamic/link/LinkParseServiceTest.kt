@@ -68,6 +68,7 @@ import top.colter.dynamic.repository.PublisherRepository
 import top.colter.dynamic.testDynamicUpdate
 import top.colter.dynamic.testPublisherInfo
 import top.colter.dynamic.testPublisherKey
+import top.colter.dynamic.util.truncateForDisplay
 
 class LinkParseServiceTest {
     @Test
@@ -1181,7 +1182,8 @@ class LinkParseServiceTest {
             .mapNotNull { message -> message.batches.singleOrNull()?.content?.singleOrNull() as? MessageContent.Text }
             .map { text -> text.fallbackText }
         assertTrue(texts.any { it.contains("视频下载中") })
-        assertTrue(texts.any { it.contains("视频下载或推送未完成") })
+        assertTrue(texts.any { it.contains("视频下载或推送未完成") && it.contains("下载失败，请稍后重试") })
+        assertTrue(texts.none { it.contains("boom") })
         assertTrue(texts.any { it.startsWith("（") && it.endsWith("）") })
     }
 
@@ -1964,8 +1966,8 @@ class LinkParseServiceTest {
     @Test
     fun `failed or partially sent prefix still stops remaining steps`() = runBlocking {
         val cases = listOf(
-            MessageSendResult.failed("rejected", retryable = false) to "发送失败：rejected",
-            MessageSendResult.partiallySent(listOf(MessageSendResult.receipt("partial")), "incomplete") to "部分发送失败：incomplete",
+            MessageSendResult.failed("发送被拒绝", retryable = false) to "发送失败：发送被拒绝",
+            MessageSendResult.partiallySent(listOf(MessageSendResult.receipt("partial")), "服务繁忙") to "部分发送失败：服务繁忙",
         )
         for ((index, case) in cases.withIndex()) {
             val (sendResult, expectedReason) = case
@@ -2034,18 +2036,55 @@ class LinkParseServiceTest {
     }
 
     @Test
-    fun `send failure reason should sanitize urls collapse whitespace truncate and fallback when blank`() = runBlocking {
-        val longReason = "错".repeat(220)
+    fun `display budget never leaves an unpaired surrogate`() {
+        val prefix = "错".repeat(198)
+        assertEquals(prefix + "…", (prefix + "😀结束").truncateForDisplay(200))
+        assertEquals(prefix + "😀", (prefix + "😀").truncateForDisplay(200))
+    }
+
+    @Test
+    fun `only public send failures reach replies and routes are sanitized independently`() = runBlocking {
+        val fallback = "链接结果发送失败，请在消息记录中查看状态"
         val cases = listOf(
             Triple(
                 "sanitize-url",
-                MessageSendResult.failed("上传失败\n  https://cos.example.com/a/b?sig=secret\t超时", retryable = false),
-                "发送失败：上传失败 [资源地址已隐藏] 超时",
+                MessageSendResult.failed("上传失败\n  https://cos.example.com/a?sig=private\t超时"),
+                "发送失败：上传超时",
             ),
             Triple(
-                "truncate-long",
-                MessageSendResult.failed(longReason, retryable = false),
-                "发送失败：" + "错".repeat(199) + "…",
+                "local-media",
+                MessageSendResult.failed("QQ 官方机器人富媒体资源准备失败：D:/data/cache/demo.mp4"),
+                fallback,
+            ),
+            Triple(
+                "private-api-detail",
+                MessageSendResult.failed("发送失败：状态码=400 业务码=1234 消息=内部错误 /srv/private/demo.mp4"),
+                fallback,
+            ),
+            Triple(
+                "private-partial",
+                MessageSendResult.partiallySent(listOf(MessageSendResult.receipt("p")), "连接失败 host=internal"),
+                "链接结果未完整发送，请在消息记录中查看状态",
+            ),
+            Triple(
+                "upper-case-url",
+                MessageSendResult.failed("上传失败 HTTPS://example.org/a?sig=private"),
+                "发送失败：上传失败",
+            ),
+            Triple(
+                "route-url",
+                MessageSendResult.failed("消息发送所有发送路线均失败：a:1=上传失败 https://example.org/a；b:2=服务繁忙"),
+                "发送失败：上传失败；服务繁忙",
+            ),
+            Triple(
+                "private-and-public-routes",
+                MessageSendResult.failed("消息发送所有发送路线均失败：a:1=file:///private/demo.mp4；b:2=消息内容违规"),
+                "发送失败：消息内容违规",
+            ),
+            Triple(
+                "unknown-long",
+                MessageSendResult.failed("错".repeat(198) + "😀结束"),
+                fallback,
             ),
             Triple(
                 "blank-failed",
@@ -2071,7 +2110,7 @@ class LinkParseServiceTest {
                     "获取 QQ 官方机器人 WebSocket 接入点失败：状态码=502 消息=Bad Gateway",
                     retryable = false,
                 ),
-                "发送失败：Bad Gateway",
+                "发送失败：平台服务暂时不可用",
             ),
             Triple(
                 "strip-route-prefix-and-dedupe",
@@ -2104,6 +2143,14 @@ class LinkParseServiceTest {
 
             assertEquals(1, result.failures.size, suffix)
             assertEquals(expectedReason, result.failures.single().reason, suffix)
+            val original = when (sendResult) {
+                is MessageSendResult.Failed -> sendResult.reason
+                is MessageSendResult.PartiallySent -> sendResult.reason
+                else -> error("预期发送失败")
+            }
+            if (original.isNotBlank()) {
+                assertEquals(original, MessageDeliveryRepository.findRecent(limit = 1).single().lastError, suffix)
+            }
         }
     }
 

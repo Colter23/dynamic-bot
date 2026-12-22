@@ -9,6 +9,7 @@ import java.util.ArrayDeque
 import java.util.concurrent.atomic.AtomicLong
 import org.slf4j.bridge.SLF4JBridgeHandler
 import org.slf4j.LoggerFactory
+import top.colter.dynamic.util.truncateForDisplay
 
 public data class AdminLogRecord(
     val seq: Long,
@@ -134,14 +135,7 @@ public object AdminLogBuffer {
         return normalizedSeparator.replace(CONTROL_CHAR_PATTERN, "")
     }
 
-    private fun String.truncateLogText(maxChars: Int): String {
-        if (length <= maxChars) return this
-        var keepChars = (maxChars - TRUNCATED_SUFFIX.length).coerceAtLeast(1)
-        if (keepChars > 1 && this[keepChars - 1].isHighSurrogate()) {
-            keepChars -= 1
-        }
-        return take(keepChars) + TRUNCATED_SUFFIX
-    }
+    private fun String.truncateLogText(maxChars: Int): String = truncateForDisplay(maxChars, TRUNCATED_SUFFIX)
 }
 
 public class AdminLogAppender : AppenderBase<ILoggingEvent>() {

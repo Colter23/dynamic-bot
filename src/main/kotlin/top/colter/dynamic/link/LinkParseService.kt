@@ -53,21 +53,19 @@ import top.colter.dynamic.message.OutboundMessageService
 import top.colter.dynamic.repository.IncomingMessageAuditRepository
 import top.colter.dynamic.repository.IncomingProcessingWriteRequest
 import top.colter.dynamic.util.displayValue
+import top.colter.dynamic.util.truncateForDisplay
 
 internal const val LINK_PARSE_EVENT_LABEL: String = SourceUpdateDeliveryTags.LINK_PREVIEW
 internal const val LINK_PARSE_EVENT_SOURCE: String = "main-link-parser"
 private const val LINK_RESULT_RETENTION_SECONDS: Long = 7L * 24L * 60L * 60L
 private const val MAX_SEND_FAILURE_REASON_CHARS: Int = 200
-private val FAILURE_URL_PATTERN: Regex = Regex("https?://[^\\s]+")
-private val FAILURE_WHITESPACE_PATTERN: Regex = Regex("\\s+")
-private val ALL_ROUTES_FAILED_PREFIX_PATTERN: Regex = Regex("^[^：:]+所有发送路线均失败[：:]\\s*")
-private val ROUTE_FAILURE_ENTRY_PREFIX_PATTERN: Regex = Regex("^[a-zA-Z0-9._:-]+=")
-private val STRUCTURED_MESSAGE_PATTERN: Regex = Regex("(?:状态码|业务码)\\s*=\\s*\\S+.*?(?:消息|原因)\\s*=\\s*(.+)$")
-private val STRUCTURED_CODE_TOKEN_PATTERN: Regex = Regex(
-    "(?:HTTP\\s*)?(?:状态码|业务码|错误码|retcode|status(?:Code)?|err_?code|code)\\s*[=:]\\s*[^\\s，,；;）)]+",
-    RegexOption.IGNORE_CASE,
-)
-private val EMPTY_PARENS_PATTERN: Regex = Regex("[（(]\\s*[）)]")
+private val FAILURE_URL_PATTERN = Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
+private val FAILURE_WHITESPACE_PATTERN = Regex("""\s+""")
+private val ALL_ROUTES_FAILED_PREFIX_PATTERN = Regex("""^[^：:]+所有发送路线均失败[：:]\s*""")
+private val ROUTE_FAILURE_ENTRY_PREFIX_PATTERN = Regex("""^[a-zA-Z0-9._:-]+=""")
+private val STRUCTURED_MESSAGE_PATTERN = Regex("""(?:状态码|业务码)\s*=\s*\S+.*?(?:消息|原因)\s*=\s*(.+)$""")
+private val RETCODE_SUFFIX = Regex("""\s*[（(]retcode\s*=\s*-?\d+[）)]$""", RegexOption.IGNORE_CASE)
+private val PUBLIC_SIZE_LIMIT = Regex("""文件过大（限 \d{1,6}(?:\.\d{1,2})? ?[KMG]B）""")
 
 private val linkParseLogger = loggerFor<LinkParseService>()
 
@@ -802,58 +800,46 @@ public class LinkParseService(
 
     private fun formatSendFailureReason(sendResults: List<MessageSendResult>): String {
         val hasPartial = sendResults.any { it is MessageSendResult.PartiallySent }
-        val details = sendResults.flatMap { sendResult ->
-            when (sendResult) {
-                is MessageSendResult.Failed -> extractFailureDetails(sendResult.reason)
-                is MessageSendResult.PartiallySent -> extractFailureDetails(sendResult.reason)
-                is MessageSendResult.Sent,
-                is MessageSendResult.Uncertain,
-                -> emptyList()
+        val details = sendResults.flatMap { result ->
+            when (result) {
+                is MessageSendResult.Failed -> extractFailureDetails(result.reason)
+                is MessageSendResult.PartiallySent -> extractFailureDetails(result.reason)
+                is MessageSendResult.Sent, is MessageSendResult.Uncertain -> emptyList()
             }
         }.distinct()
-        val joined = details.joinToString("；")
-        val fallbackPrefix = if (hasPartial) "部分发送失败" else "发送失败"
-        if (joined.isBlank() || joined == fallbackPrefix) {
-            return if (hasPartial) {
-                "链接结果未完整发送，请在消息记录中查看状态"
-            } else {
-                "链接结果发送失败，请在消息记录中查看状态"
-            }
+        if (details.isEmpty()) {
+            return if (hasPartial) "链接结果未完整发送，请在消息记录中查看状态"
+            else "链接结果发送失败，请在消息记录中查看状态"
         }
-        return "$fallbackPrefix：$joined"
+        val prefix = if (hasPartial) "部分发送失败" else "发送失败"
+        val summary = details.joinToString("；").truncateForDisplay(MAX_SEND_FAILURE_REASON_CHARS)
+        return "$prefix：$summary"
     }
 
-    private fun extractFailureDetails(raw: String?): List<String> {
-        val normalized = raw
-            ?.replace(FAILURE_URL_PATTERN, "[资源地址已隐藏]")
-            ?.replace(FAILURE_WHITESPACE_PATTERN, " ")
-            ?.trim()
-            ?.takeIf { it.isNotBlank() }
-            ?: return emptyList()
-        val routeEntries = if (ALL_ROUTES_FAILED_PREFIX_PATTERN.containsMatchIn(normalized)) {
-            normalized
-                .replaceFirst(ALL_ROUTES_FAILED_PREFIX_PATTERN, "")
-                .split("；")
-                .map { entry -> entry.trim().replaceFirst(ROUTE_FAILURE_ENTRY_PREFIX_PATTERN, "") }
-        } else {
-            listOf(normalized)
+    private fun extractFailureDetails(raw: String): List<String> {
+        // 路线之间没有空格，必须在处理 URL 之前拆分，避免吞掉下一条原因。
+        val reason = raw.trim()
+        val prefix = ALL_ROUTES_FAILED_PREFIX_PATTERN.find(reason)
+            ?: return listOfNotNull(publicFailureDetail(reason))
+        return reason.substring(prefix.range.last + 1).split('；').mapNotNull { entry ->
+            publicFailureDetail(entry.trim().replaceFirst(ROUTE_FAILURE_ENTRY_PREFIX_PATTERN, ""))
         }
-        return routeEntries.mapNotNull(::sanitizeSingleFailureReason)
     }
 
-    private fun sanitizeSingleFailureReason(raw: String): String? {
-        val extracted = STRUCTURED_MESSAGE_PATTERN.find(raw)?.groupValues?.get(1) ?: raw
-        val cleaned = extracted
-            .replace(STRUCTURED_CODE_TOKEN_PATTERN, "")
-            .replace(EMPTY_PARENS_PATTERN, "")
-            .replace(FAILURE_WHITESPACE_PATTERN, " ")
-            .trim(' ', '\t', '：', ':', '，', ',', '；', ';')
-            .takeIf { it.isNotBlank() }
-            ?: return null
-        return if (cleaned.length > MAX_SEND_FAILURE_REASON_CHARS) {
-            cleaned.take(MAX_SEND_FAILURE_REASON_CHARS - 1) + "…"
-        } else {
-            cleaned
+    // 出口错误可能是异常原文。即使有结构化消息前缀，也只公开已知业务提示。
+    private fun publicFailureDetail(raw: String): String? {
+        val normalized = raw.replace(FAILURE_URL_PATTERN, " ").replace(FAILURE_WHITESPACE_PATTERN, " ").trim()
+        val message = STRUCTURED_MESSAGE_PATTERN.find(normalized)?.groupValues?.get(1) ?: normalized
+        val detail = message.replace(RETCODE_SUFFIX, "").trim(' ', '。', '！', '!')
+        return when (detail) {
+            "文件过大", "文件大小超限", "文件超过大小限制", "不支持的文件格式",
+            "消息内容违规", "发送被拒绝", "服务繁忙", "上传失败", "上传超时", "发送超时", "网络超时",
+            "消息发送无可用发送路线", "原始消息已过期或不可用，请重新发送指令或链接",
+            "被动回复窗口已过期，请重新发送指令或链接", "被动回复条数已达平台上限，请减少模板拆分或重新发送指令" -> detail
+            "回复消息msg_id已过期" -> "回复窗口已过期，请重新发送指令或链接"
+            "上传失败 超时" -> "上传超时"
+            "Bad Gateway", "Service Unavailable", "Gateway Timeout" -> "平台服务暂时不可用"
+            else -> detail.takeIf { PUBLIC_SIZE_LIMIT.matches(it) }
         }
     }
 
@@ -862,16 +848,12 @@ public class LinkParseService(
         preview: LinkPreview,
         parsedLink: ParsedLink,
     ): String {
-        val reason = message?.trim()?.replace(FAILURE_URL_PATTERN, "[资源地址已隐藏]")
-            ?.takeIf { it.isNotBlank() } ?: "下载失败，原因未知"
+        val reason = message.orEmpty().replace(FAILURE_URL_PATTERN, " ")
         val isSizeExceeded = reason.contains("maxBytes", ignoreCase = true) ||
-            reason.contains("大小") ||
-            reason.contains("size", ignoreCase = true)
+            reason.contains("大小") || reason.contains("size", ignoreCase = true)
         val normalized = when {
-            isSizeExceeded && config.maxFileBytes > 0 -> {
-                "文件超过大小限制 ${config.maxFileBytes.formatMegabytes()}"
-            }
-            else -> reason
+            isSizeExceeded && config.maxFileBytes > 0 -> "文件超过大小限制 " + config.maxFileBytes.formatMegabytes()
+            else -> publicFailureDetail(reason) ?: "下载失败，请稍后重试"
         }
         return videoFailurePrompt(config, preview, parsedLink, normalized)
     }
