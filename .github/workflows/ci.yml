@@ -45,7 +45,8 @@ jobs:
         run: chmod +x ./gradlew
 
       - name: Run tests and build application jar
-        run: ./gradlew --no-daemon test fatJar
+        # Recheck Maven Central after publishing Core, even if a previous run cached a miss.
+        run: ./gradlew --no-daemon --refresh-dependencies -PuseLocalCore=false test fatJar
 
       - name: Set up release validation Python
         uses: actions/setup-python@v5
