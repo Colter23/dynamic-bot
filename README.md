@@ -68,7 +68,7 @@ Vtuber粉丝群等如果需要动态推送，管理员可加群联系我使用�
 也可以直接下载 `dynamic-bot-*-all.jar` 手动运行：
 
 ```powershell
-java -jar dynamic-bot-0.0.12-all.jar
+java -jar dynamic-bot-0.0.13-all.jar
 ```
 
 默认后台地址：
@@ -92,7 +92,7 @@ http://127.0.0.1:2233
 
 不要直接把新包完整解压覆盖旧运行目录，避免误覆盖配置、数据库、插件数据或日志。插件如有新版本，推荐在 Web 后台的插件页面单独更新。
 
-**插件兼容性：** 主程序 `0.0.12` 支持插件 API 5 和 6。已有 API 5 插件可继续使用；要使用完整的会话记忆和动态引用功能，请将对应网关更新到 OneBot `0.0.10` 或 QQ 官方机器人 `0.0.4`。仍在使用主程序 `0.0.11` 时，请保留 OneBot `0.0.9` 和 QQ 官方机器人 `0.0.3`。
+**插件兼容性：** 主程序 `0.0.13` 支持插件 API 5、6、7。引用消息需要 OneBot `0.0.10` 或 QQ 官方机器人 `0.0.4` 及以上版本。使用 QQ Markdown 和按钮时，先升级主程序，再安装 QQ 官方机器人 `0.0.5`（API 7）。主程序 `0.0.12` 请继续使用 QQ 官方机器人 `0.0.4`；主程序 `0.0.11` 请保留 OneBot `0.0.9` 和 QQ 官方机器人 `0.0.3`。
 
 从 `0.0.10` 及更早版本升级时，需要替换不兼容的 API 4 及更早插件。在新主程序后台安装对应版本，或停机后手动替换 JAR；每个插件只保留一个 JAR，无需删除配置和数据。
 
@@ -217,7 +217,7 @@ dynamic-bot插件仓库建议添加 `dynamic-bot-plugin` Topics。
 发布用的一键启动包由 CI 自动生成；本地需要验证包结构时，可以在 Linux/macOS Shell 或已安装 `zip`、`tar`、`curl` 等工具的环境中运行：
 
 ```bash
-INCLUDE_JRE_PACKAGES=false ./scripts/package-release.sh 0.0.12 build/libs/dynamic-bot-0.0.12-all.jar release
+INCLUDE_JRE_PACKAGES=false ./scripts/package-release.sh 0.0.13 build/libs/dynamic-bot-0.0.13-all.jar release
 ```
 
 开发插件时，请优先依赖 `dynamic-bot-core` 中的公开 API，不要直接依赖主程序内部实现。提交代码前建议至少运行：

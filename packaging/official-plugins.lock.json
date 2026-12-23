@@ -1,15 +1,15 @@
 {
   "schemaVersion": 1,
-  "apiVersion": "6.0.0",
+  "apiVersion": "7.0.0",
   "plugins": [
     {
       "id": "bilibili-publisher",
       "name": "Bilibili 动态源插件",
       "repo": "Colter23/dynamic-bot-bilibili",
       "apiVersion": "5.0.0",
-      "version": "0.0.9",
-      "tag": "v0.0.9",
-      "asset": "dynamic-bot-bilibili-0.0.9-all.jar"
+      "version": "0.0.10",
+      "tag": "v0.0.10",
+      "asset": "dynamic-bot-bilibili-0.0.10-all.jar"
     },
     {
       "id": "onebot-gateway",
@@ -17,7 +17,8 @@
       "repo": "Colter23/dynamic-bot-onebot",
       "version": "0.0.10",
       "tag": "v0.0.10",
-      "asset": "dynamic-bot-onebot-0.0.10-all.jar"
+      "asset": "dynamic-bot-onebot-0.0.10-all.jar",
+      "apiVersion": "6.0.0"
     },
     {
       "id": "weibo-publisher",
@@ -32,9 +33,9 @@
       "id": "qqbot-gateway",
       "name": "QQ 官方机器人插件",
       "repo": "Colter23/dynamic-bot-qqbot",
-      "version": "0.0.4",
-      "tag": "v0.0.4",
-      "asset": "dynamic-bot-qqbot-0.0.4-all.jar"
+      "version": "0.0.5",
+      "tag": "v0.0.5",
+      "asset": "dynamic-bot-qqbot-0.0.5-all.jar"
     }
   ]
 }

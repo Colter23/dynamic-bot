@@ -73,7 +73,7 @@
         "provider": "GITHUB_RELEASE",
         "repository": "Colter23/dynamic-bot-qqbot",
         "tag": "v0.0.1",
-        "tagsByApiMajor": { "4": "v0.0.2", "5": "v0.0.3", "6": "v0.0.4" },
+        "tagsByApiMajor": { "4": "v0.0.2", "5": "v0.0.3", "6": "v0.0.4", "7": "v0.0.5" },
         "assetPattern": "dynamic-bot-qqbot-*-all.jar",
         "checksumAssetPattern": "dynamic-bot-qqbot-*-all.jar.sha256"
       },
