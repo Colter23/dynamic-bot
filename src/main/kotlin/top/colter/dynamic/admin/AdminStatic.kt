@@ -47,6 +47,7 @@ public object AdminStatic {
             "json" -> ContentType.Application.Json
             "svg" -> ContentType.Image.SVG
             "png" -> ContentType.Image.PNG
+            "webp" -> ContentType("image", "webp")
             "jpg",
             "jpeg" -> ContentType.Image.JPEG
             else -> ContentType.Application.OctetStream

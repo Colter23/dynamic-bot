@@ -1110,8 +1110,7 @@ const $ = id => document.getElementById(id);
       document.body.classList.remove("sidebar-open");
       updateActiveNav(document.querySelector(".nav"), nextPage, entering && !!$("content").firstElementChild);
       syncTopbarHeading(state.page, pages[state.page][0], pages[state.page][1]);
-      await loadPage(state.page, false, { entering, configTarget });
-      return true;
+      return loadPage(state.page, false, { entering, configTarget });
     }
 
     function syncTopbarHeading(pageKey, title, subtitle) {
@@ -1228,22 +1227,29 @@ const $ = id => document.getElementById(id);
       const loadSeq = ++state.pageLoadSeq;
       cancelPageEntrance?.();
       await unmountActivePage();
+      if (loadSeq !== state.pageLoadSeq) return false;
       releaseMediaObjectUrls();
       const pageSpec = pages[page] || pages.dashboard;
       const pluginPage = page.startsWith("plugin:");
-      const [html, builtinModule] = await Promise.all([
-        fetchText(pageSpec[2]), pluginPage ? null : loadPageModule(pageSpec[3]), loadLayoutSheet(page),
-      ]);
-      if (loadSeq !== state.pageLoadSeq) return;
-      const content = $("content");
-      content.innerHTML = html;
-      // 插件模块初始化时可能访问页面元素，沿用先挂载 HTML 的顺序。
-      const pageModule = pluginPage ? await loadPageModule(pageSpec[3]) : builtinModule;
-      if (loadSeq !== state.pageLoadSeq) return;
-      cancelPageEntrance = entering ? enterPageWhenReady(content) : undefined;
-      state.activePageModule = pageModule;
-      if (pageModule?.mount) {
-        await pageModule.mount({ ...pageContext(force), configTarget });
+      try {
+        const [html, builtinModule] = await Promise.all([
+          fetchText(pageSpec[2]), pluginPage ? null : loadPageModule(pageSpec[3]), loadLayoutSheet(page),
+        ]);
+        if (loadSeq !== state.pageLoadSeq) return false;
+        const content = $("content");
+        content.innerHTML = html;
+        // 插件模块初始化时可能访问页面元素，沿用先挂载 HTML 的顺序。
+        const pageModule = pluginPage ? await loadPageModule(pageSpec[3]) : builtinModule;
+        if (loadSeq !== state.pageLoadSeq) return false;
+        cancelPageEntrance = entering ? enterPageWhenReady(content) : undefined;
+        state.activePageModule = pageModule;
+        if (pageModule?.mount) {
+          await pageModule.mount({ ...pageContext(force), configTarget });
+        }
+        return loadSeq === state.pageLoadSeq;
+      } catch (error) {
+        if (loadSeq !== state.pageLoadSeq) return false;
+        throw error;
       }
     }
 
@@ -1274,8 +1280,25 @@ const $ = id => document.getElementById(id);
       if (!response.ok) throw new Error(`加载页面资源失败：${response.status}`);
       return response.text();
     }
-    async function loadPageModule(path) {
-      if (!pageModuleCache[path]) pageModuleCache[path] = import(path);
+    function isModuleFetchError(error) {
+      return error instanceof TypeError && /dynamically imported module|importing a module script failed/i.test(error.message);
+    }
+    function loadPageModule(path, importModule = url => import(url)) {
+      if (pageModuleCache[path]) return pageModuleCache[path];
+      pageModuleCache[path] = importModule(path).catch(async error => {
+        if (!isModuleFetchError(error)) throw error;
+        // 部分浏览器会记住同一 URL 的导入失败，重试时换一个 URL。
+        await new Promise(resolve => setTimeout(resolve, 250));
+        const retryUrl = new URL(path, location.href);
+        retryUrl.searchParams.set("_retry", Date.now());
+        return importModule(retryUrl.href);
+      }).catch(error => {
+        delete pageModuleCache[path];
+        if (isModuleFetchError(error)) {
+          throw new Error("页面模块加载失败，请检查后台连接后点击「刷新」重试。", { cause: error });
+        }
+        throw error;
+      });
       return pageModuleCache[path];
     }
     function pageRoot() {
@@ -1626,8 +1649,7 @@ const $ = id => document.getElementById(id);
             await loadPluginAdminPages(true);
           }
           invalidate(...(keysByPage[state.page] || []));
-          await loadPage(state.page, true);
-          notify("已刷新", false);
+          if (await loadPage(state.page, true)) notify("已刷新", false);
           return;
         }
         if (state.activePageModule?.handleAction) {

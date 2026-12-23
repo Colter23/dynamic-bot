@@ -565,6 +565,7 @@ async function renderConfigDetail(id, request = beginPageRequest("configs"), con
       </div>
     </div>`;
   wireConfigChanges(detail);
+  bindLayoutPicker();
   wireConfigFieldSearch(detail);
   renderShortUrlHostList();
   wireMediaDeliveryField(detail);
@@ -1105,6 +1106,78 @@ async function toggleConfigSecret(button) {
   button.title = "隐藏真实值";
 }
 
+const layoutPreviewScenes = { video: "视频", post: "图文", live: "直播" };
+const layoutsWithPreviews = new Set(["default", "minimal", "starletter", "folio", "soundfield", "relay"]);
+
+function layoutPickerHtml(field, id, select) {
+  const scenes = Object.entries(layoutPreviewScenes).map(([key, name]) =>
+    `<button type="button" class="secondary compact" data-layout-scene="${key}" aria-pressed="${key === "video"}">${name}</button>`
+  ).join("");
+  const toolbar = `<div class="layout-picker-tools">
+    <div role="group" aria-label="预览场景" class="layout-scenes">${scenes}</div>
+    ${select}
+  </div>`;
+  return configCompositeFieldHtml(field, id, toolbar,
+    `<div class="layout-choices" role="group" aria-label="布局效果预览"></div>`, "layout-picker");
+}
+
+function bindLayoutPicker() {
+  const picker = pageRoot().querySelector(".layout-picker");
+  if (!picker) return;
+  const select = picker.querySelector("select[data-config-path]");
+  const choices = picker.querySelector(".layout-choices");
+  const scenes = picker.querySelectorAll("[data-layout-scene]");
+  function syncSelection() {
+    choices.querySelectorAll("[data-layout-index]").forEach(button => {
+      button.setAttribute("aria-pressed", String(Number(button.dataset.layoutIndex) === select.selectedIndex));
+    });
+  }
+  function showScene(scene) {
+    scenes.forEach(button => button.setAttribute("aria-pressed", String(button.dataset.layoutScene === scene)));
+    choices.innerHTML = Array.from(select.options, (option, index) => {
+      const title = `${option.label} · ${layoutPreviewScenes[scene]}预览`;
+      const src = layoutsWithPreviews.has(option.value) ? `/admin/assets/layouts/${option.value}-${scene}.webp` : "";
+      return `<div class="layout-choice">
+        <button type="button" class="secondary layout-choice-select" data-layout-index="${index}"${select.disabled ? " disabled" : ""}>
+          <span class="layout-sample" aria-hidden="true">
+            ${src ? `<img loading="lazy" decoding="async" src="${src}" alt="">` : ""}
+            <span${src ? " hidden" : ""}>暂无样图</span>
+          </span>
+          <span class="layout-choice-label">${esc(option.label)}</span>
+        </button>
+        ${src ? `<button type="button" class="ghost compact layout-zoom" aria-label="放大${attr(title)}" data-layout-title="${attr(title)}">放大</button>` : ""}
+      </div>`;
+    }).join("");
+    syncSelection();
+  }
+  choices.addEventListener("error", event => {
+    const image = event.target;
+    if (!image.matches(".layout-sample img")) return;
+    image.hidden = true;
+    image.nextElementSibling.hidden = false;
+    image.closest(".layout-choice").querySelector(".layout-zoom").hidden = true;
+  }, true);
+  choices.addEventListener("click", event => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    const title = button.dataset.layoutTitle;
+    if (title) {
+      const image = button.closest(".layout-choice").querySelector("img");
+      openModal(title, `<div class="image-preview"><img src="${attr(image.src)}" alt="${attr(title)}"></div>`, null,
+        { size: "image", hideFooter: true, initialFocus: "#modalClose", returnFocus: button });
+      return;
+    }
+    const index = Number(button.dataset.layoutIndex);
+    if (select.disabled || select.selectedIndex === index) return;
+    select.selectedIndex = index;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  select.addEventListener("input", syncSelection);
+  select.addEventListener("change", syncSelection);
+  scenes.forEach(button => button.addEventListener("click", () => showScene(button.dataset.layoutScene)));
+  showScene("video");
+}
+
 function configFieldHtml(detail, field) {
   if (field.component === "MESSAGE_TEMPLATES") return templateSetHtml(detail, field);
   if (field.component === "DYNAMIC_REPLIES") return dynamicRepliesHtml(detail, field);
@@ -1128,11 +1201,9 @@ function configFieldHtml(detail, field) {
     return configToggleFieldHtml(field, id, raw === true);
   }
   if (field.type === "SELECT") {
-    return configControlFieldHtml(
-      field,
-      id,
-      `<select id="${attr(id)}" data-config-path="${attr(field.path)}" data-config-type="${field.type}"${readOnlyDisabledAttrs(field)}>${(field.options || []).map(opt => `<option value="${attr(opt.value)}"${String(raw) === String(opt.value) ? " selected" : ""}>${esc(opt.label)}</option>`).join("")}</select>`,
-    );
+    const select = `<select id="${attr(id)}" data-config-path="${attr(field.path)}" data-config-type="${field.type}"${readOnlyDisabledAttrs(field)}>${(field.options || []).map(opt => `<option value="${attr(opt.value)}"${String(raw) === String(opt.value) ? " selected" : ""}>${esc(opt.label)}</option>`).join("")}</select>`;
+    if (!detail.pluginId && field.path === "draw.layout") return layoutPickerHtml(field, id, select);
+    return configControlFieldHtml(field, id, select);
   }
   if (field.type === "TEXTAREA" || field.type === "JSON") {
     return configControlFieldHtml(

@@ -26,6 +26,66 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
+test("Page imports share one retry, release failures and cache successful modules", async () => {
+  const shell = await loadAdminScript("assets/shell.js", {
+    localStorage: { getItem: () => null },
+    createMediaImageLoader: () => ({}),
+    location: { href: "http://localhost/admin#configs" },
+    URL, TypeError, setTimeout: resolve => resolve(),
+  }, "    function pageRoot() {");
+  const path = "/admin/pages/configs.js";
+  const requests = [];
+  const module = { mount() {} };
+  const load = () => shell.loadPageModule(path, async url => {
+    requests.push(url);
+    if (requests.length <= 2) throw new TypeError("Failed to fetch dynamically imported module: " + url);
+    return module;
+  });
+
+  const first = load();
+  assert.equal(load(), first);
+  await assert.rejects(first, /页面模块加载失败.*刷新/);
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0], path);
+  assert.equal(new URL(requests[1]).pathname, path);
+  assert.ok(new URL(requests[1]).searchParams.has("_retry"));
+  assert.equal(await load(), module);
+  assert.equal(await load(), module);
+  assert.equal(requests.length, 3);
+
+  let attempts = 0;
+  const initError = new TypeError("Cannot read properties of undefined");
+  await assert.rejects(shell.loadPageModule("/admin/pages/plugins.js", async () => {
+    attempts++;
+    throw initError;
+  }), error => error === initError);
+  assert.equal(attempts, 1);
+});
+
+test("Only the current page reports failures from a shared module request", async () => {
+  const shell = await loadAdminScript("assets/shell.js", {
+    localStorage: { getItem: () => null },
+    createMediaImageLoader: () => ({ releaseMediaObjectUrls() {} }),
+  }, "    function pageRoot() {");
+  const moduleRequest = deferred();
+  const started = deferred();
+  shell.invalidatePageRequests = () => {};
+  shell.fetchText = async () => "";
+  shell.loadLayoutSheet = () => {};
+  shell.loadPageModule = () => {
+    started.resolve();
+    return moduleRequest.promise;
+  };
+
+  const first = shell.loadPage("configs", false);
+  await started.promise;
+  const refresh = shell.loadPage("configs", true);
+  const failure = new Error("页面模块加载失败");
+  moduleRequest.reject(failure);
+  await assert.rejects(refresh, error => error === failure);
+  assert.equal(await first, false);
+});
+
 async function candidatePicker(hydrate = async () => {}) {
   const nodes = { list: {}, manual: { value: "" }, refresh: {} };
   const requests = [];
