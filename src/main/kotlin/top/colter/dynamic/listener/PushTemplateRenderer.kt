@@ -6,6 +6,7 @@ import top.colter.dynamic.core.data.DynamicContentNodeMention
 import top.colter.dynamic.core.data.DynamicContentNodeTag
 import top.colter.dynamic.core.data.DynamicPayload
 import top.colter.dynamic.core.data.ImageGridBlock
+import top.colter.dynamic.core.data.ImageItem
 import top.colter.dynamic.core.data.LivePayload
 import top.colter.dynamic.core.data.MediaRef
 import top.colter.dynamic.core.data.MediaCardBlock
@@ -75,12 +76,19 @@ public class PushTemplateRenderer {
             "draw" -> drawImage?.let { contents += MessageContent.Image(fallbackText = "", image = it) }
             "images" -> collectDynamicBlocks(update, dynamic).filterIsInstance<ImageGridBlock>().forEach { block ->
                 block.images.forEach {
-                    contents += MessageContent.Image(fallbackText = "", image = it.image, altText = it.alt)
+                    contents += MessageContent.Image(fallbackText = "", image = it.originalImage(), altText = it.alt)
                 }
             }
             "links" -> appendText(contents, collectAdditionalLinks(update, dynamic).joinToString("\n"))
             else -> appendText(contents, dynamicTextValue(key, update, dynamic) ?: placeholder)
         }
+    }
+
+    // 部分来源将原图尺寸放在图集项上，不能把两组不同来源的宽高拼在一起。
+    private fun ImageItem.originalImage(): MediaRef {
+        if ((image.width ?: 0) > 0 && (image.height ?: 0) > 0) return image
+        if ((width ?: 0) <= 0 || (height ?: 0) <= 0) return image
+        return image.copy(width = width, height = height)
     }
 
     private fun dynamicTextValue(

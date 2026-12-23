@@ -40,6 +40,7 @@ class PushTemplateRendererTest {
         val update = testDynamicUpdate(
             payload = DynamicPayload(blocks = listOf(ImageGridBlock(images = listOf(ImageItem(
                 MediaRef(originalUri, MediaKind.IMAGE, previewUri = "$originalUri@1920w_80q.webp"),
+                width = 3000, height = 4000,
             ))))),
         )
 
@@ -47,6 +48,23 @@ class PushTemplateRendererTest {
             .single().content.single())
 
         assertEquals(originalUri, image.image.uri)
+        assertEquals(3000, image.image.width)
+        assertEquals(4000, image.image.height)
+        assertEquals("$originalUri@1920w_80q.webp", image.image.previewUri)
+    }
+
+    @Test
+    fun originalImagesUseOneCompleteSizeAndPreserveExistingMetadata() {
+        val ref = MediaRef("https://example.com/a.jpg", MediaKind.IMAGE, width = 800, height = 600)
+        val items = listOf(
+            ImageItem(ref, width = 40, height = 30),
+            ImageItem(ref.copy(width = 0), width = 900, height = 1200),
+            ImageItem(ref.copy(height = null), height = 200),
+        )
+        val update = testDynamicUpdate(payload = DynamicPayload(blocks = listOf(ImageGridBlock(items))))
+        val images = renderer.render("{format:markdown}{images}{/format}", update, null).single().content
+            .map { assertIs<MessageContent.Image>(it).image }
+        assertEquals(listOf(ref, ref.copy(width = 900, height = 1200), ref.copy(height = null)), images)
     }
 
     @Test

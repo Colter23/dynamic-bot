@@ -1,7 +1,6 @@
 package top.colter.dynamic.draw
 
 import java.nio.file.Files
-import java.nio.file.Path
 import java.nio.file.Paths
 import org.jetbrains.skia.EncodedImageFormat
 import top.colter.dynamic.DrawOutputFormat
@@ -46,26 +45,29 @@ public class DefaultDynamicDrawService(
             storedPublisher = storedPublisher,
             settings = config.draw,
         )
-        val path = renderToFile(
+        return renderToFile(
             update = update,
             config = config,
             theme = theme,
         )
-        return MediaRef(uri = path.toString(), kind = MediaKind.IMAGE)
     }
 
     private fun renderToFile(
         update: SourceUpdate,
         config: MainDynamicConfig,
         theme: DrawTheme,
-    ): Path {
+    ): MediaRef {
         val outputDir = Paths.get(config.imageCache.renderedRoot)
             .resolve(update.platformId.value)
             .resolve(update.publisher.externalId.ifBlank { "unknown" })
         Files.createDirectories(outputDir)
 
         val output = config.draw.outputFormat.toRenderedImageOutput()
-        val data = renderImage(
+        val outputPath = outputDir
+            .resolve(safeFileName(update.key.externalId) + ".${output.extension}")
+            .toAbsolutePath()
+            .normalize()
+        return renderImage(
             update = update,
             config = DrawConfig(
                 platform = PlatformDescriptor(
@@ -76,15 +78,11 @@ public class DefaultDynamicDrawService(
                 theme = theme,
                 assetResolver = assetResolver,
             ),
-        ).encodeToData(output.format, output.quality)
-            ?: error("动态图片编码失败")
-
-        val outputPath = outputDir
-            .resolve(safeFileName(update.key.externalId) + ".${output.extension}")
-            .toAbsolutePath()
-            .normalize()
-        Files.write(outputPath, data.bytes)
-        return outputPath
+        ).use { image ->
+            val data = image.encodeToData(output.format, output.quality) ?: error("动态图片编码失败")
+            data.use { Files.write(outputPath, it.bytes) }
+            MediaRef(uri = outputPath.toString(), kind = MediaKind.IMAGE, width = image.width, height = image.height)
+        }
     }
 
     private fun renderImage(update: SourceUpdate, config: DrawConfig): org.jetbrains.skia.Image {

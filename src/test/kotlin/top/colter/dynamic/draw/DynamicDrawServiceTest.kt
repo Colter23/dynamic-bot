@@ -9,11 +9,13 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
+import org.jetbrains.skia.Image
 import top.colter.dynamic.DrawOutputFormat
 import top.colter.dynamic.DrawSettings
 import top.colter.dynamic.ImageCacheConfig
 import top.colter.dynamic.MainDynamicConfig
 import top.colter.dynamic.core.data.MediaKind
+import top.colter.dynamic.core.data.MediaRef
 import top.colter.dynamic.draw.image.DynamicImageLoader
 import top.colter.dynamic.testDynamicUpdate
 
@@ -31,6 +33,7 @@ class DynamicDrawServiceTest {
         assertTrue(path.fileName.toString().endsWith(".png"))
         assertTrue(Files.isRegularFile(path))
         assertTrue(bytes.isPng())
+        assertImageDimensions(media, bytes)
     }
 
     @Test
@@ -49,6 +52,14 @@ class DynamicDrawServiceTest {
         assertTrue(path.fileName.toString().endsWith(".webp"))
         assertTrue(Files.isRegularFile(path))
         assertTrue(bytes.isWebP())
+        assertImageDimensions(media, bytes)
+    }
+
+    private fun assertImageDimensions(media: MediaRef, bytes: ByteArray) {
+        Image.makeFromEncoded(bytes).use { image ->
+            assertEquals(image.width, media.width)
+            assertEquals(image.height, media.height)
+        }
     }
 
     private fun drawService(
