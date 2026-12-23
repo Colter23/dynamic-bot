@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-ui-style="atelier">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -8,11 +8,15 @@
   <link rel="icon" type="image/svg+xml" href="/admin/assets/logo-icon.svg">
   <script>
     // 在首次绘制前恢复已保存的风格和主题，避免登录页闪烁。
-    if (localStorage.getItem("dynamicBotAdminUiStyle") === "atelier") {
-      document.documentElement.dataset.uiStyle = "atelier";
-    }
-    if (localStorage.getItem("dynamicBotAdminTheme") === "dark") {
-      document.documentElement.dataset.theme = "dark";
+    try {
+      if (localStorage.getItem("dynamicBotAdminUiStyle") === "classic") {
+        document.documentElement.dataset.uiStyle = "classic";
+      }
+      if (localStorage.getItem("dynamicBotAdminTheme") === "dark") {
+        document.documentElement.dataset.theme = "dark";
+      }
+    } catch {
+      // 浏览器禁用本地存储时沿用页面默认风格和主题。
     }
   </script>
   <link rel="stylesheet" href="/admin/assets/admin.css">
@@ -252,7 +256,7 @@
               </span>
               <span>刷新</span>
             </button>
-            <button type="button" class="secondary compact" id="toggleUiStyle" title="切换到澄境风格" aria-label="风格：经典，切换到澄境">
+            <button type="button" class="secondary compact" id="toggleUiStyle" title="切换到经典风格" aria-label="风格：澄境，切换到经典风格">
               <span class="button-icon" aria-hidden="true">
                 <svg class="shell-icon" viewBox="0 0 24 24">
                   <polygon points="12 2 2 7 12 12 22 7 12 2"/>
@@ -260,7 +264,7 @@
                   <polyline points="2 12 12 17 22 12"/>
                 </svg>
               </span>
-              <span id="uiStyleLabel">风格：经典</span>
+              <span id="uiStyleLabel">风格：澄境</span>
             </button>
             <button class="secondary compact" id="toggleTheme" title="切换主题">
               <span class="button-icon theme-icon switchable-icon" aria-hidden="true">
