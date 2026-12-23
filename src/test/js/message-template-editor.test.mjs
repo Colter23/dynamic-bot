@@ -45,10 +45,37 @@ const formatEditor = createMessageTemplateEditor({
   ] },
 });
 
+test("Default formatting is opt-in under one collapsed setting shared with forward nodes", () => {
+  const value = "**默认**{>>}**转发**{<<}{format:markdown}**指定格式**{/format}";
+  const html = formatEditor.editorHtml({ value, kind: "DYNAMIC" });
+  assert.equal(html.match(/data-rich-toggle/g)?.length, 1);
+  assert.match(html, /<details class="template-format-settings">\s*<summary>默认格式高级设置<\/summary>[\s\S]*?data-rich-toggle>解析排版语法[\s\S]*?<\/details>/);
+  assert.doesNotMatch(html, /默认格式富文本|data-rich-toggle checked/);
+  assert.match(html, /class="template-format-tools"[^>]* hidden>/);
+  const enabled = formatEditor.editorHtml({ value: "{rich}" + value, kind: "DYNAMIC" });
+  assert.match(enabled, /data-rich-toggle checked>/);
+  assert.doesNotMatch(enabled, /class="template-format-tools"[^>]* hidden>/);
+  const forward = formatEditor.editorHtml({ value: "{rich}{>>}**转发**{<<}", kind: "DYNAMIC" });
+  assert.match(forward, /<details class="template-format-settings">/);
+  assert.match(forward, /data-rich-toggle checked>/);
+});
+
+test("Explicit formats hide default settings and use their own syntax regardless of the prefix", () => {
+  for (const prefix of ["", "{rich}"]) {
+    for (const format of ["markdown", "card"]) {
+      const value = prefix + "{format:" + format + "}**内容**{/format}默认消息";
+      const html = formatEditor.editorHtml({ value, kind: "DYNAMIC" });
+      assert.match(html, /<details class="template-format-settings" hidden>/);
+      assert.equal(html.includes("data-rich-toggle checked"), !!prefix);
+      assert.equal(/class="template-format-tools"[^>]* hidden>/.test(html), format === "card");
+    }
+  }
+});
+
 test("Mixed formats count each message and forward node without styling adjacent text", () => {
   const value = "**普通**{format:markdown}## 发布\\n{draw}\\r**重点**{/format}{>>}甲\\r乙{<<}结束";
   const html = formatEditor.editorHtml({ value, kind: "DYNAMIC" });
-  assert.equal(formatEditor.messageTemplateStats(value, "DYNAMIC"), "5 条消息 / 7 行");
+  assert.equal(formatEditor.messageTemplateStats(value, "DYNAMIC"), "5 个消息块 · 2 个转发节点");
   assert.equal(html.match(/<select [^>]*data-message-format/g)?.length, 4);
   assert.equal(html.match(/value="markdown" selected/g)?.length, 2);
   assert.equal(html.match(/data-format-snippet="0"/g)?.length, 2);
@@ -68,7 +95,7 @@ test("Unloaded formats keep their ID, and format permissions apply only to the c
   assert.match(html, /other-v2（未加载）/);
   assert.equal(html.match(/message-template-field-chip is-disabled/g)?.length, 2);
   assert.equal(formatEditor.renderMessageTemplatePreview(value, "DYNAMIC").match(/@全体/g)?.length, 1);
-  assert.equal(formatEditor.messageTemplateStats("{format:markdown}{/format}", "DYNAMIC"), "0 条消息 / 0 行");
+  assert.equal(formatEditor.messageTemplateStats("{format:markdown}{/format}", "DYNAMIC"), "0 个消息块");
 });
 
 test("Markdown actions render as one keyboard, outside the body, only on formatted messages", () => {
@@ -79,9 +106,84 @@ test("Markdown actions render as one keyboard, outside the body, only on formatt
   assert.equal(preview.match(/template-button-preview/g)?.length, 3);
   assert.match(preview, /primary">详情/);
   assert.match(preview, /danger">搜索/);
-  assert.doesNotMatch(preview, /cmd:|input:|https:/);
+  assert.doesNotMatch(preview.replace(/<[^>]+>/g, ""), /cmd:|input:|https:|\/db help/);
+  assert.match(preview, /title="跳转链接：https:\/\/t.bilibili.com\/987654321"/);
+  assert.match(preview, /title="发送指令：\/db help"/);
+  assert.match(preview, /title="预填文字：关键词"/);
+  assert.doesNotMatch(preview, /<a\b|\shref=|\sonclick=/i);
   assert.doesNotMatch(formatEditor.renderMessageTemplatePreview(buttons, "DYNAMIC"), /template-button-preview/);
   assert.doesNotMatch(formatEditor.renderMessageTemplatePreview("{format:markdown}[[错误|cmd://错误]]{/format}", "DYNAMIC"), /template-button-preview/);
+});
+
+test("A default block offers explicit formatting without altering the original, plain formats do not", () => {
+  const value = "**默认**{format:card}**卡片**{/format}{format:markdown}**已排版**{/format}";
+  const preview = formatEditor.renderMessageTemplatePreview(value, "DYNAMIC");
+  assert.equal(preview.match(/data-enable-rich/g)?.length, 1);
+  assert.match(preview, /排版标记将原样发送/);
+  assert.match(preview, /\*\*默认\*\*/);
+  assert.match(preview, /<strong>已排版<\/strong>/);
+  for (const marker of ["# 标题", "## 标题", "> 引用", "[链接]({link})", "[[访问|{link}]]", "---"]) {
+    assert.match(formatEditor.renderMessageTemplatePreview(marker, "DYNAMIC"), /data-enable-rich/);
+  }
+  assert.doesNotMatch(formatEditor.renderMessageTemplatePreview(value, "DYNAMIC", true), /data-enable-rich/);
+  assert.doesNotMatch(formatEditor.renderMessageTemplatePreview("普通 * 内容 > 1", "DYNAMIC"), /data-enable-rich/);
+  assert.match(formatEditor.renderMessageTemplatePreview("{format:not-loaded}文本{/format}", "DYNAMIC"), /未加载/);
+});
+
+test("Forward actions stay readable without a keyboard and keep surrounding formatting", () => {
+  const html = formatEditor.renderMessageTemplatePreview("{rich}前文{>>}**转发**\\n[[访问|{link}]]\\r[[帮助|cmd:/db help]]{<<}", "DYNAMIC");
+  assert.match(html, /data-preview-block="1"/);
+  assert.match(html, /data-preview-node="1"/);
+  assert.match(html, /<strong>转发<\/strong>/);
+  assert.match(html, /访问：https:\/\/t.bilibili.com/);
+  assert.match(html, /帮助：\/db help/);
+  assert.doesNotMatch(html, /data-preview-action|template-keyboard-preview/);
+});
+
+test("Forward preview distinguishes native text from buttons after splitting by channel", () => {
+  const template = "{rich}{>>}**通知**\\n[[帮助|cmd:/db help]]\\r[[查看|{link}]]{<<}";
+  const preview = (automaticRichText, plain = false, value = template) => {
+    const format = { id: "markdown", label: "Markdown", syntax: "RICH", automaticRichText,
+      buttonLimits: { maxLabelCodePoints: 5, maxButtons: 1, maxButtonsPerRow: 1 } };
+    return createMessageTemplateEditor({ document: {}, esc: String, attr: String, catalog: { formats: [format] } })
+      .renderMessageTemplatePreview(value, "DYNAMIC", plain);
+  };
+  const smart = preview(true);
+  assert.match(smart, /原生.*文字.*拆分.*按钮/);
+  assert.match(smart, /<strong>通知<\/strong>/);
+  assert.equal(smart.match(/data-preview-action/g)?.length, 2);
+  assert.match(smart, /发送指令：\/db help/);
+  assert.doesNotMatch(smart, /最多 1 个按钮/);
+  assert.match(preview(undefined), /拆分.*按钮/);
+  for (const text of [preview(true, true), preview(false), preview(undefined)]) {
+    assert.doesNotMatch(text, /data-preview-action/);
+    assert.match(text, /帮助：\/db help/);
+  }
+  const over = preview(true, false, template.replace("\\r", "\\n"));
+  assert.match(over, /最多 1 个按钮/);
+  assert.doesNotMatch(over, /data-preview-action|拆分.*按钮/);
+});
+
+test("Field hints distinguish unrecognized fields from optional ones without warning on link metrics", () => {
+  const catalog = { kinds: ["DYNAMIC", "VIDEO"].map(key => ({key, fields:["name"]})),
+    fields: ["name", "area", "play"].map(key => ({key, label:key})) };
+  const local = createMessageTemplateEditor({document:{}, esc:String, attr:String, catalog});
+  const value = "{name} {typo} {typo} {area}";
+  const html = local.renderMessageTemplatePreview(value, "DYNAMIC");
+  assert.equal(html.match(/未识别的字段/g)?.length, 1);
+  assert.match(html, /当前模板可能不提供 \{area\}/);
+  assert.match(local.editorHtml({value, kind:"DYNAMIC"}), /has-warning/);
+  assert.doesNotMatch(local.renderMessageTemplatePreview("{play} {follow}", "VIDEO"), /template-preview-warning/);
+  assert.doesNotMatch(editor.renderMessageTemplatePreview(value, "DYNAMIC"), /template-preview-warning/);
+});
+
+test("Action descriptions and button captions are escaped and never become active markup", () => {
+  const encode = value => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+  const local = createMessageTemplateEditor({ document: {}, esc: encode, attr: encode });
+  const preview = local.renderMessageTemplatePreview('{rich}[[<b>名称</b>|input:"><i>示例</i>]]', "DYNAMIC");
+  assert.match(preview, /title="预填文字：&quot;&gt;&lt;i&gt;/);
+  assert.match(preview, /&lt;b&gt;名称/);
+  assert.doesNotMatch(preview, /<i>|<b>|<a\b/);
 });
 
 test("Only literal commands and inputs become actions; URL and label fields remain usable", () => {

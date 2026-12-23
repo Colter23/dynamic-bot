@@ -8,6 +8,7 @@ export function createMessageTemplateEditor(deps) {
   const mentionDisabledTitle = "此处不支持 @全体，发送时将忽略该字段。";
   // Lucide icons, ISC/MIT: see lucide-LICENSE.txt.
   const icons = {
+    pencil: '<path d="M21.174 6.812a2.82 2.82 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
     up: '<path d="m18 15-6-6-6 6"/>',
     down: '<path d="m6 9 6 6 6-6"/>',
     duplicate: '<rect x="8" y="8" width="14" height="14" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
@@ -40,16 +41,28 @@ export function createMessageTemplateEditor(deps) {
     return '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + icons[name] + '</svg>';
   }
 
-  function formatToolbar(enabled) {
-    return '<div class="template-format-bar"><label title="普通消息和合并转发的文字排版"><input type="checkbox" data-rich-toggle ' + (enabled ? "checked" : "") + '>默认格式富文本</label>' +
-      '<div class="template-format-tools" role="group" aria-label="文字排版" ' + (enabled ? "" : "hidden") + '>' +
-      tools.map(([icon, name]) => '<button type="button" class="compact template-icon-button" title="' + name + '" aria-label="' + name + '" data-format="' + icon + '">' +
-        iconHtml(icon) + '</button>').join("") + '</div></div>';
+  function showFormatTools(format, enabled) {
+    return format ? usesRichSyntax(format) : enabled;
+  }
+
+  function formatToolbar(format, enabled) {
+    return `<div class="template-format-bar">
+      <details class="template-format-settings"${format ? " hidden" : ""}>
+        <summary>默认格式高级设置</summary>
+        <label>
+          <input type="checkbox" aria-describedby="messageTemplateRichScope" data-rich-toggle${enabled ? " checked" : ""}>解析排版语法
+        </label>
+        <span id="messageTemplateRichScope">适用于本模板的所有默认格式消息和合并转发节点。</span>
+      </details>
+      <div class="template-format-tools" role="group" aria-label="文字排版"${showFormatTools(format, enabled) ? "" : " hidden"}>
+        ${tools.map(([icon, name]) => `<button type="button" class="compact template-icon-button" title="${name}" aria-label="${name}" data-format="${icon}">${iconHtml(icon)}</button>`).join("")}
+      </div>
+    </div>`;
   }
 
   function formatSelect(id = "") {
     if (!formats.length && !id) return "";
-    const options = [{ id: "", label: "默认格式" }, ...formats];
+    const options = [{ id: "", label: "默认（跟随渠道）" }, ...formats];
     if (id && !formatFor(id)) options.push({ id, label: id + "（未加载）" });
     return '<select class="template-format-select" data-message-format aria-label="消息格式">' +
       options.map(item => '<option value="' + attr(item.id) + '"' + (item.id === id ? " selected" : "") +
@@ -72,11 +85,7 @@ export function createMessageTemplateEditor(deps) {
     let before = contentSource(content);
     let after = "";
     if (inside) {
-      const source = part => {
-        const holder = doc.createElement("div");
-        holder.append(part.cloneContents());
-        return encodeLineBreaks(readContentText(holder));
-      };
+      const source = part => encodeLineBreaks(readContentText(part.cloneContents()));
       selected = source(range);
       const part = doc.createRange();
       part.selectNodeContents(content);
@@ -110,35 +119,43 @@ export function createMessageTemplateEditor(deps) {
     } catch { return false; }
   }
 
-  function previewButton(match, fill, warnings) {
-    if (mediaField.test(match[1]) || mediaField.test(match[2])) {
-      warnings.add("图片、视频和 @全体不能作为按钮标签或目标，本按钮按普通内容发送。");
-      return null;
-    }
-    const label = fill(match[1]).trim();
+  const inline = /\[\[([^|\]\n]+)\|([^|\]\n]*)(?:\|([^\]\n]*))?\]\]|\*\*([^*\n]+)\*\*|\[([^\[\]\n]+)\]\(([^()\s]*)\)/g;
+  const actionNames = { url: "跳转链接", cmd: "发送指令", input: "预填文字" };
+
+  function buttonValues(match) {
     const raw = match[2].trimStart();
-    const controls = /[\x00-\x1f\x7f-\x9f]/;
-    if (!label || controls.test(label)) return null;
-    let target;
-    if (/^(?:cmd:|input:|\/)/i.test(raw)) {
-      if (/\{[a-zA-Z0-9_]+\}/.test(raw)) {
-        warnings.add("指令和预填内容不能使用动态字段，相关按钮将作为普通文字发送。");
-        return null;
-      }
-      const input = /^input:/i.test(raw);
-      target = input ? raw.slice(6) : raw.replace(/^cmd:/i, "").trim();
-      if (!target.trim() || target.length > 500 || controls.test(target)) return null;
-      if (!input && !/^\/(?!\/)./.test(target)) return null;
-    } else {
-      target = fill(raw).trim();
-      if (!webUrl(target)) return null;
-    }
+    const action = /^input:/i.test(raw) ? "input" : /^(cmd:|\/)/i.test(raw) ? "cmd" : "url";
+    const target = action === "input" ? raw.slice(6) : raw.replace(/^cmd:/i, "").trim();
     const style = (match[3] || "").trim();
-    const variant = /^(primary|solid|4)$/i.test(style) ? " primary" : /^(danger|red|3)$/i.test(style) ? " danger" : "";
-    return { label, target, variant };
+    const variant = /^(primary|solid|4)$/i.test(style) ? "primary" : /^(danger|red|3)$/i.test(style) ? "danger" : "";
+    return { label: match[1].trim(), action, target, variant };
   }
 
-  function richPreview(source, fill, format, explicit, plain) {
+  function actionProblem({ label, action, target }) {
+    if (!label.trim()) return "请填写按钮名称。";
+    if (mediaField.test(label) || mediaField.test(target)) return "图片、视频和 @全体不能作为按钮标签或目标。";
+    if (!target.trim()) return "请填写" + actionNames[action] + "。";
+    if (/[\x00-\x1f\x7f-\x9f]/.test(label + target)) return "按钮不能包含换行或控制字符。";
+    if (action === "url") return webUrl(target) ? "" : "请使用 HTTP(S) 地址或链接字段。";
+    if (/\{[a-zA-Z0-9_]+\}/.test(target)) return "指令和预填内容不能使用动态字段。";
+    if (target.length > 500) return "指令和预填内容不能超过 500 个字符。";
+    if (action === "cmd" && !/^\/(?!\/)./.test(target)) return "指令必须以单个 / 开头。";
+    return "";
+  }
+
+  function previewButton(match, fill, warnings) {
+    const button = buttonValues(match);
+    if (!mediaField.test(button.label) && !mediaField.test(button.target)) {
+      button.label = fill(button.label).trim();
+      if (button.action === "url") button.target = fill(button.target).trim();
+    }
+    const problem = actionProblem(button);
+    if (!problem) return button;
+    warnings.add(problem + "本按钮按普通文字预览。");
+    return null;
+  }
+
+  function richPreview(source, fill, format, explicit, plain, forward) {
     const buttons = [];
     const warnings = new Set();
     const limits = format?.buttonLimits;
@@ -152,7 +169,6 @@ export function createMessageTemplateEditor(deps) {
     }
     const text = value => esc(fill(value)).replace(/\n/g, "<br>");
     // 和 RichTemplate 一样，先在原始模板上识别单层排版，再填入字段值。
-    const inline = /\[\[([^|\]\n]+)\|([^|\]\n]*)(?:\|([^\]\n]*))?\]\]|\*\*([^*\n]+)\*\*|\[([^\[\]\n]+)\]\(([^()\s]*)\)/g;
     const lines = source.split("\n").map(line => {
       if (/^(---|\*\*\*)$/.test(line)) return [plain ? "──────" : "<hr>"];
       if (line.startsWith("## ")) return [plain ? text(line.slice(3)) : '<strong class="template-h2">' + text(line.slice(3)) + '</strong>'];
@@ -187,7 +203,12 @@ export function createMessageTemplateEditor(deps) {
     const tooLong = !plain && limits && buttons.some(button => Array.from(button.label).length > limits.maxLabelCodePoints);
     if (tooMany) warnings.add("每条消息最多 " + limits.maxButtons + " 个按钮，本条所有按钮将转为文字。");
     if (tooLong) warnings.add("按钮标签最多 " + limits.maxLabelCodePoints + " 个字符，本条所有按钮将转为文字。");
-    const keyboard = !plain && buttons.length && !tooMany && !tooLong;
+    // 渠道不支持原生合并转发时，展开的节点仍保留排版和按钮动作。
+    const canShowButtons = !plain && buttons.length > 0 && !tooMany && !tooLong;
+    const keyboard = canShowButtons && (!forward || format?.automaticRichText === true);
+    if (forward && canShowButtons) {
+      warnings.add("原生转发中按钮显示为文字，拆分发送时可能保留按钮。");
+    }
     const body = lines.map(parts => {
       const html = parts.map(part => {
         if (typeof part === "string") return part;
@@ -201,17 +222,87 @@ export function createMessageTemplateEditor(deps) {
     const rowSize = limits?.maxButtonsPerRow > 0 ? limits.maxButtonsPerRow : buttons.length;
     const rows = [];
     for (let i = 0; i < buttons.length; i += rowSize) {
-      const row = buttons.slice(i, i + rowSize).map(button =>
-        '<span class="template-button-preview' + button.variant + '">' + esc(button.label) + '</span>');
+      const row = buttons.slice(i, i + rowSize).map(button => {
+        const hint = actionNames[button.action] + "：" + button.target;
+        const variant = button.variant ? " " + button.variant : "";
+        return '<button type="button" data-preview-action aria-expanded="false" title="' + attr(hint) +
+          '" class="template-button-preview' + variant + '">' + esc(button.label) + '</button>';
+      });
       rows.push('<div class="template-button-row">' + row.join("") + '</div>');
     }
-    return notice + (body || "请选择操作") + '<div class="template-keyboard-preview">' + rows.join("") + '</div>';
+    return notice + (body || "请选择操作") + '<div class="template-keyboard-preview">' + rows.join("") + '<output class="template-action-detail" hidden></output></div>';
+  }
+
+  function editButton(match, format, kind, existing, apply) {
+    const dialog = doc.createElement("dialog");
+    dialog.className = "template-action-dialog";
+    dialog.setAttribute("aria-labelledby", "templateActionTitle");
+    dialog.innerHTML = '<form method="dialog">' +
+      '<strong id="templateActionTitle">' + (existing ? "编辑按钮" : "插入按钮") + '</strong>' +
+      '<label>按钮名称<input name="caption" autofocus autocomplete="off"></label>' +
+      '<label>点击动作<select name="operation">' + Object.entries(actionNames).map(([key, label]) =>
+        '<option value="' + key + '">' + label + '</option>').join("") + '</select></label>' +
+      '<label class="template-action-target"><span></span><input name="targetValue" spellcheck="false" autocomplete="off"></label>' +
+      '<fieldset><legend>样式</legend>' + [["", "默认"], ["primary", "强调"], ["danger", "警示"]].map(([value, label]) =>
+        '<label><input type="radio" name="variant" value="' + value + '"><span class="template-button-preview ' + value + '">' + label + '</span></label>').join("") + '</fieldset>' +
+      '<div role="alert" class="template-preview-warning" hidden></div>' +
+      '<footer><button type="button" class="compact secondary" data-cancel>取消</button>' +
+      '<button type="submit" class="compact primary">' + (existing ? "更新按钮" : "插入按钮") + '</button></footer></form>';
+    const form = dialog.querySelector("form");
+    const { caption, operation, targetValue, variant } = form.elements;
+    const alert = form.querySelector('[role="alert"]');
+    const initial = buttonValues(match);
+    const values = { url: "", cmd: "", input: "", [initial.action]: initial.target };
+    const targets = { url: ["链接地址", "{link} 或 https://…"], cmd: ["固定指令", "/db help"], input: ["预填内容", "固定文字"] };
+    caption.value = initial.label;
+    operation.value = initial.action;
+    variant.value = initial.variant;
+    function updateAction() {
+      const [title, sample] = targets[operation.value];
+      form.querySelector(".template-action-target span").textContent = title;
+      targetValue.placeholder = sample;
+      targetValue.value = values[operation.value];
+    }
+    updateAction();
+    operation.addEventListener("change", updateAction);
+    form.addEventListener("input", event => {
+      if (event.target === targetValue) values[operation.value] = targetValue.value;
+      alert.hidden = true;
+    });
+    form.querySelector("[data-cancel]").addEventListener("click", () => dialog.close());
+    dialog.addEventListener("keydown", event => event.stopPropagation());
+    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      const label = caption.value.trim();
+      const action = operation.value;
+      const target = action === "input" ? targetValue.value : targetValue.value.trim();
+      const reserved = /[|\]]|\[\[|\\[nr]|\{(?:>>|<<|rich|format:[^{}]*|\/format)\}/;
+      const limit = format?.buttonLimits?.maxLabelCodePoints;
+      const problem = reserved.test(label) || reserved.test(target) ? "按钮内容不能包含分隔符、换行或模板结构标记。"
+        : limit && !/\{\w+\}/.test(label) && Array.from(label).length > limit ? "按钮标签最多 " + limit + " 个字符。"
+        : actionProblem({ label, action, target: action === "url" && !mediaField.test(target) ? fragmentRenderer(kind)(target) : target });
+      if (problem) {
+        alert.textContent = problem;
+        alert.hidden = false;
+        return;
+      }
+      const prefix = action === "url" ? "" : action + ":";
+      const suffix = variant.value ? "|" + variant.value : "";
+      dialog.close();
+      if (existing && label === initial.label && action === initial.action && target === initial.target && variant.value === initial.variant) return;
+      apply("[[" + label + "|" + prefix + target + suffix + "]]");
+    });
+    doc.querySelector("[data-message-template-editor]").append(dialog);
+    dialog.showModal();
+    caption.select();
   }
 
   function editorHtml(options) {
     const kind = normalizeKind(options.kind);
     const value = String(options.value || "");
     const fields = tokenPaletteHtml(kind);
+    const blocks = parseTemplateBlocks(bodyOf(value));
     const batches = messageTemplatePreviewBatches(value, kind);
     return `
       <div class="message-template-editor-modal${options.extraClass ? " " + attr(options.extraClass) : ""}" data-message-template-editor data-view="builder">
@@ -236,10 +327,13 @@ export function createMessageTemplateEditor(deps) {
             <summary>插入字段<span data-template-destination></span></summary>
             <div class="template-field-groups">${fields}</div>
           </details>` : ""}
-          ${formatToolbar(value.startsWith(RICH))}
+          ${formatToolbar(blocks[0].format, value.startsWith(RICH))}
           <div class="template-block-scroll"><div id="messageTemplateBlockList" class="message-template-block-list">
-            ${renderEditorBlocks(parseTemplateBlocks(bodyOf(value)), kind)}
+            ${renderEditorBlocks(blocks, kind)}
           </div></div>
+          <div class="template-source-tools" hidden>
+            <button type="button" class="compact template-tint" data-insert-break title="消息间分条，合并转发内分节点">插入分隔符 <code>\\r</code></button>
+          </div>
           <div class="message-template-source-panel" hidden>
             <textarea id="messageTemplateSourceInput" class="message-template-editor-input" aria-label="模板源码" aria-describedby="messageTemplateIssue" spellcheck="false" wrap="soft">${esc(sourceDisplayValue(value))}</textarea>
           </div>
@@ -247,8 +341,8 @@ export function createMessageTemplateEditor(deps) {
         <div class="message-template-preview-pane">
           <div class="message-template-preview-head">
             <div class="template-views template-preview-modes" role="group" aria-label="消息预览">
-              <button type="button" class="compact" data-preview-mode="format" aria-pressed="true">格式预览</button>
-              <button type="button" class="compact" data-preview-mode="plain" aria-pressed="false">普通消息</button>
+              <button type="button" class="compact" data-preview-mode="format" aria-pressed="true">排版预览</button>
+              <button type="button" class="compact" data-preview-mode="plain" aria-pressed="false">普通预览</button>
             </div>
             <span id="messageTemplateEditorStats" class="sub-line">${esc(previewStats(batches))}</span>
           </div>
@@ -275,6 +369,7 @@ export function createMessageTemplateEditor(deps) {
     if (!root || !hiddenInput || !blockList || !preview) return;
 
     let activeContent = blockList.querySelector("[data-template-content]");
+    const formatSettings = root.querySelector(".template-format-settings");
     const toggle = root.querySelector("[data-rich-toggle]");
     const toolbar = root.querySelector(".template-format-tools");
     const issue = root.querySelector("#messageTemplateIssue");
@@ -287,25 +382,38 @@ export function createMessageTemplateEditor(deps) {
     const previewModes = root.querySelectorAll("[data-preview-mode]");
     let plainPreview = false;
     let builderValue = hiddenInput.value;
+    let positions = null;
     let sourceValue = null;
     let lastDeletion = null;
     let draggingChip = null;
     let draggingToken = "";
     let savedRange = null;
 
+    function syncButtonChips(content) {
+      const block = content.closest("[data-template-block]");
+      const enabled = showFormatTools(block.dataset.messageFormat, toggle.checked);
+      content.dataset.editButtons = String(enabled);
+      const value = readContentText(content);
+      if (!value.includes("[[")) return;
+      content.innerHTML = renderEditableContent(value, kind, content.dataset.templateAllowAtAll !== "false", enabled);
+      if (content === activeContent) savedRange = null;
+    }
+
     function refreshToolbar() {
       const source = root.dataset.view === "source";
       const block = activeContent.closest("[data-template-block]");
       const node = activeContent.closest("[data-template-node]");
       const format = block.dataset.messageFormat;
-      toolbar.hidden = format ? !usesRichSyntax(format) : !toggle.checked;
-      root.querySelectorAll(".is-current").forEach(el => el.classList.remove("is-current"));
+      formatSettings.hidden = !!format;
+      toolbar.hidden = !showFormatTools(format, toggle.checked);
+      blockList.querySelectorAll(".is-current").forEach(el => el.classList.remove("is-current"));
       block.classList.add("is-current");
       node?.classList.add("is-current");
+      syncPreviewSelection(true);
       if (destination) {
         const title = block.querySelector(".message-template-builder-block-title").textContent;
         const suffix = node ? " · " + node.querySelector(".message-template-forward-editor-node-head > span").textContent : "";
-        destination.textContent = source ? "源码" : title + suffix;
+        destination.textContent = "插入到：" + (source ? "源码" : title + suffix);
       }
       if (mention) {
         mention.disabled = !source && !canInsertTokenIntoContent(activeContent, MENTION_ALL_TOKEN);
@@ -314,14 +422,71 @@ export function createMessageTemplateEditor(deps) {
       }
     }
 
+    function syncPreviewSelection(scroll = false) {
+      preview.querySelectorAll(".is-current").forEach(el => el.classList.remove("is-current"));
+      if (root.dataset.view === "source" || hiddenInput.value !== builderValue) return;
+      const index = activeContent.closest("[data-template-block]").dataset.blockIndex;
+      const node = activeContent.closest("[data-template-node]")?.dataset.nodeIndex;
+      const card = preview.querySelector('[data-preview-block="' + index + '"]');
+      if (!card) return;
+      card.classList.add("is-current");
+      const target = node == null ? card : card.querySelector('[data-preview-node="' + node + '"]');
+      target?.classList.add("is-current");
+      if (scroll && target && preview.clientHeight) target.scrollIntoView({ block: "nearest" });
+    }
+
+    preview.addEventListener("click", event => {
+      const enable = event.target.closest("[data-enable-rich]");
+      if (enable) {
+        const value = hiddenInput.value;
+        if (value.startsWith(RICH) || !issue.hidden) return;
+        if (value === builderValue) {
+          toggle.checked = true;
+          builderValue = RICH + value;
+          blockList.querySelectorAll("[data-template-content]").forEach(syncButtonChips);
+        }
+        if (root.dataset.view === "source") {
+          const { selectionStart, selectionEnd } = sourceInput;
+          sourceInput.setRangeText(RICH, 0, 0, "start");
+          sourceInput.setSelectionRange(selectionStart + RICH.length, selectionEnd + RICH.length);
+          sourceValue = RICH + value;
+        }
+        refreshOutputs(RICH + value);
+        refreshToolbar();
+        return;
+      }
+      const action = event.target.closest("[data-preview-action]");
+      if (action) {
+        const keyboard = action.closest(".template-keyboard-preview");
+        const detail = keyboard.querySelector("output");
+        const expand = action.getAttribute("aria-expanded") !== "true";
+        keyboard.querySelectorAll("button").forEach(item => item.setAttribute("aria-expanded", String(expand && item === action)));
+        detail.textContent = expand ? action.title : "";
+        detail.hidden = !expand;
+        return;
+      }
+      const card = event.target.closest("[data-preview-block]");
+      const selection = doc.getSelection();
+      if (!card || event.target.closest("button:not([data-locate]), a, summary, output")) return;
+      if (!event.target.closest("[data-locate]") && selection?.toString() && preview.contains(selection.anchorNode)) return;
+      const node = event.target.closest("[data-preview-node]")?.dataset.previewNode;
+      changeView("builder");
+      const block = blockList.querySelector('[data-block-index="' + card.dataset.previewBlock + '"]');
+      const scope = node == null ? block : block?.querySelector('[data-node-index="' + node + '"]');
+      const content = scope?.querySelector("[data-template-content]");
+      content?.focus({ preventScroll: true });
+      content?.scrollIntoView({ block: "nearest" });
+    });
+
     function refreshPreview(value) {
       const { segments, error } = parseTemplate(bodyOf(value));
       issue.hidden = !error;
       issue.textContent = error || "";
       sourceInput.setAttribute("aria-invalid", String(!!error));
-      const batches = error ? [] : messageTemplatePreviewBatches(value, kind, segments);
+      const batches = error ? [] : messageTemplatePreviewBatches(value, kind, segments, value === builderValue ? positions : null);
       preview.innerHTML = error ? '<div class="empty">模板有误，暂时无法预览</div>' : renderPreviewBatches(batches, plainPreview);
       stats.textContent = error ? "" : previewStats(batches);
+      syncPreviewSelection();
     }
 
     previewModes.forEach(button => button.addEventListener("click", () => {
@@ -337,12 +502,18 @@ export function createMessageTemplateEditor(deps) {
     }
 
     function commitBuilder() {
-      const value = serializeBuilder(blockList);
+      positions = [];
+      const value = serializeBuilder(blockList, positions);
       builderValue = toggle.checked && value ? RICH + value : value;
       refreshOutputs(builderValue);
     }
 
     function commitStructure(content) {
+      const block = content.closest("[data-template-block]");
+      block.querySelectorAll("[data-template-content]").forEach(item => {
+        const enabled = showFormatTools(block.dataset.messageFormat, toggle.checked);
+        if (item.dataset.editButtons !== String(enabled)) syncButtonChips(item);
+      });
       updateEditorState(blockList);
       activeContent = content;
       refreshToolbar();
@@ -361,9 +532,11 @@ export function createMessageTemplateEditor(deps) {
       if (view === "builder" && hiddenInput.value !== builderValue) {
         const index = Array.from(blockList.querySelectorAll("[data-template-content]")).indexOf(activeContent);
         builderValue = hiddenInput.value;
+        positions = null;
         toggle.checked = builderValue.startsWith(RICH);
         blockList.innerHTML = renderEditorBlocks(parseTemplateBlocks(bodyOf(builderValue)), kind);
         const contents = blockList.querySelectorAll("[data-template-content]");
+        contents.forEach(syncButtonChips);
         activeContent = contents[Math.min(index, contents.length - 1)] || contents[0];
         savedRange = null;
         lastDeletion = null;
@@ -378,6 +551,7 @@ export function createMessageTemplateEditor(deps) {
       root.dataset.view = view;
       viewButtons.forEach(button => button.setAttribute("aria-pressed", String(button.dataset.templateView === view)));
       root.querySelectorAll("[data-builder-only], .template-block-scroll, .template-format-bar").forEach(el => el.hidden = view !== "builder");
+      root.querySelector(".template-source-tools").hidden = view !== "source";
       root.querySelector(".message-template-source-panel").hidden = view !== "source";
       root.querySelector(".message-template-editor-pane").hidden = view === "preview";
       refreshToolbar();
@@ -398,6 +572,7 @@ export function createMessageTemplateEditor(deps) {
     }
 
     toggle.addEventListener("change", () => {
+      blockList.querySelectorAll("[data-template-content]").forEach(syncButtonChips);
       refreshToolbar();
       commitBuilder();
     });
@@ -423,14 +598,17 @@ export function createMessageTemplateEditor(deps) {
         chip.classList.toggle("is-disabled", !allowed);
         chip.title = allowed ? MENTION_ALL_TOKEN : mentionDisabledTitle;
       });
-      activeContent.dataset.placeholder = formatFor(id)?.placeholder || "消息内容";
+      activeContent.dataset.placeholder = formatFor(id)?.placeholder || "输入内容或插入字段，空消息不发送";
       activeContent.setAttribute("aria-label", activeContent.dataset.placeholder);
       block.querySelector("[data-format-snippets]").innerHTML = formatSnippets(id);
+      syncButtonChips(activeContent);
       refreshToolbar();
       commitBuilder();
     });
     blockList.addEventListener("mousedown", event => {
-      if (event.target.closest?.("[data-format-snippet]")) event.preventDefault();
+      // 避免按下按钮时先触发 focusin，工具栏高度变化会让松开时的点击落空。
+      // 鼠标在 click 中选中目标，键盘仍通过 focusin 选中。
+      if (event.button === 0 && event.target.closest?.("button")) event.preventDefault();
     });
     function readSource() {
       sourceValue = encodeLineBreaks(sourceInput.value);
@@ -470,13 +648,22 @@ export function createMessageTemplateEditor(deps) {
       });
     });
 
-    blockList.addEventListener("focusin", event => {
-      const content = event.target.closest?.("[data-template-content]");
-      if (content) {
+    function selectTarget(target) {
+      const block = target.closest?.("[data-template-block]");
+      if (!block) return;
+      const node = target.closest("[data-template-node]");
+      const content = node?.querySelector("[data-template-content]") ||
+        (block.contains(activeContent) ? activeContent : block.querySelector("[data-template-content]"));
+      if (content && content !== activeContent) {
         activeContent = content;
+        savedRange = null;
         refreshToolbar();
       }
+    }
+    blockList.addEventListener("pointerdown", event => {
+      if (event.target.closest?.("select[data-message-format]")) selectTarget(event.target);
     });
+    blockList.addEventListener("focusin", event => selectTarget(event.target));
     blockList.addEventListener("input", event => {
       if (event.target.closest?.("[data-template-content]")) commitBuilder();
     });
@@ -490,12 +677,31 @@ export function createMessageTemplateEditor(deps) {
     });
     blockList.addEventListener("keydown", event => {
       const content = event.target.closest?.("[data-template-content]");
-      if (!content || event.isComposing || event.key !== "Enter") return;
+      if (!content || event.isComposing || event.key !== "Enter" || event.target.closest("[data-template-action]")) return;
       event.preventDefault();
       activeContent = content;
       insertSourceIntoContent(content, "\\n", kind);
       commitBuilder();
     });
+    function copySelection(event) {
+      const content = event.target.closest?.("[data-template-content]");
+      const selection = doc.getSelection();
+      if (!content || !event.clipboardData || !selection?.rangeCount || selection.isCollapsed) return;
+      const range = selection.getRangeAt(0);
+      if (!content.contains(range.commonAncestorContainer)) return;
+      const fragment = range.cloneContents();
+      // 普通文字保留浏览器默认行为。按钮和字段要复制模板语法，不能只复制可见标签。
+      if (!fragment.querySelector("[data-template-action], [data-template-token]")) return;
+      event.clipboardData.setData("text/plain", readContentText(fragment));
+      event.preventDefault();
+      if (event.type === "cut") {
+        range.deleteContents();
+        placeCaretFromRange(content, range);
+        commitBuilder();
+      }
+    }
+    blockList.addEventListener("copy", copySelection);
+    blockList.addEventListener("cut", copySelection);
     blockList.addEventListener("paste", event => {
       const content = event.target.closest?.("[data-template-content]");
       if (!content) return;
@@ -507,23 +713,40 @@ export function createMessageTemplateEditor(deps) {
       commitBuilder();
     });
     blockList.addEventListener("click", event => {
-      const content = event.target.closest?.("[data-template-content]");
-      if (content) activeContent = content;
+      selectTarget(event.target);
 
+      const chip = event.target.closest?.("[data-template-action]");
       const snippet = event.target.closest?.("[data-format-snippet]");
-      if (snippet) {
-        const block = snippet.closest("[data-template-block]");
-        const item = formatFor(block.dataset.messageFormat)?.snippets?.[Number(snippet.dataset.formatSnippet)];
-        if (!item) return;
-        activeContent = block.querySelector("[data-template-content]");
+      if (chip || snippet) {
+        const block = (chip || snippet).closest("[data-template-block]");
+        const format = formatFor(block.dataset.messageFormat);
+        const raw = chip?.dataset.templateAction || format?.snippets?.[Number(snippet.dataset.formatSnippet)]?.snippet;
+        if (!raw) return;
+        const content = activeContent;
         restoreSelection();
-        let source = encodeLineBreaks(item.snippet);
-        if (source.startsWith("[[")) {
-          const { start, end } = selectionParts(activeContent);
-          source = start + source + end;
+        const source = encodeLineBreaks(raw);
+        const match = source.matchAll(inline).next().value;
+        if (match?.[1] && match[0] === source && content.dataset.editButtons === "true") {
+          const { start, end } = selectionParts(content);
+          const selection = doc.getSelection();
+          const range = selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
+          editButton(match, format, kind, !!chip, value => {
+            if (chip) {
+              const next = fragmentFromSource(value, kind, content.dataset.templateAllowAtAll !== "false", true);
+              const last = next.lastChild;
+              chip.replaceWith(next);
+              const caret = doc.createRange();
+              caret.setStartAfter(last);
+              placeCaretFromRange(content, caret);
+            } else {
+              insertSourceIntoContent(content, start + value + end, kind, range);
+            }
+            commitBuilder();
+          });
+        } else {
+          insertSourceIntoContent(content, source, kind);
+          commitBuilder();
         }
-        insertSourceIntoContent(activeContent, source, kind);
-        commitBuilder();
         return;
       }
 
@@ -659,7 +882,12 @@ export function createMessageTemplateEditor(deps) {
       commitBuilder();
     });
 
+    root.querySelector("[data-insert-break]").addEventListener("click", () => {
+      insertIntoTextarea(sourceInput, "\\r");
+      readSource();
+    });
     sourceInput.addEventListener("input", readSource);
+    blockList.querySelectorAll("[data-template-content]").forEach(syncButtonChips);
     updateEditorState(blockList);
     refreshOutputs(hiddenInput.value);
     changeView(issue.hidden ? "builder" : "source");
@@ -679,7 +907,7 @@ export function createMessageTemplateEditor(deps) {
           ${controlButtonsHtml("block")}
         </div>
       </div>
-      ${contentEditorHtml(block.text, kind, formatFor(block.format)?.placeholder || "消息内容", allowAtAll(block.format))}
+      ${contentEditorHtml(block.text, kind, formatFor(block.format)?.placeholder || "输入内容或插入字段，空消息不发送", allowAtAll(block.format))}
       <div class="template-format-snippets" data-format-snippets>${formatSnippets(block.format)}</div>
     </section>`;
   }
@@ -708,7 +936,7 @@ export function createMessageTemplateEditor(deps) {
           ${controlButtonsHtml("node")}
         </div>
       </div>
-      ${contentEditorHtml(node.text, kind, "节点内容", false)}
+      ${contentEditorHtml(node.text, kind, "输入节点内容，空节点不发送", false)}
     </div>`;
   }
 
@@ -722,7 +950,23 @@ export function createMessageTemplateEditor(deps) {
       .map(([action, verb]) => '<button type="button" class="compact template-icon-button" data-template-' + scope + '-action="' + action + '" title="' + verb + label + '" aria-label="' + verb + label + '">' + iconHtml(action) + '</button>').join("");
   }
 
-  function renderEditableContent(source, kind, allowMentionAll = true) {
+  function renderEditableContent(source, kind, allowMentionAll = true, editButtons = false) {
+    if (editButtons && source.includes("[[")) {
+      return sourceDisplayValue(source).split("\n").map(line => {
+        const fields = text => renderEditableContent(text, kind, allowMentionAll);
+        if (/^(##? |> )/.test(line)) return fields(line);
+        let html = "", index = 0;
+        for (const match of line.matchAll(inline)) {
+          if (!match[1] || mediaField.test(match[0])) continue;
+          const { label, action, target } = buttonValues(match);
+          const title = "编辑按钮 · " + actionNames[action] + "：" + target;
+          html += fields(line.slice(index, match.index)) + '<button type="button" contenteditable="false" class="compact template-tint template-action-chip" data-template-action="' +
+            attr(match[0]) + '" title="' + attr(title) + '">' + iconHtml("pencil") + esc(label || "未命名") + '</button>';
+          index = match.index + match[0].length;
+        }
+        return html + fields(line.slice(index));
+      }).join("<br>");
+    }
     const tokenRegex = /(?:\\n|\{[a-zA-Z0-9_]+\})/g;
     const value = String(source || "");
     let html = "";
@@ -821,7 +1065,7 @@ export function createMessageTemplateEditor(deps) {
       }
     }
     if (!range) return null;
-    const chip = closestElement(range.commonAncestorContainer, ".message-template-field-chip");
+    const chip = closestElement(range.commonAncestorContainer, ".message-template-field-chip, [data-template-action]");
     if (chip) {
       const rect = chip.getBoundingClientRect();
       const chipRange = doc.createRange();
@@ -871,9 +1115,10 @@ export function createMessageTemplateEditor(deps) {
     const walker = doc.createTreeWalker(content, nodeFilter.SHOW_TEXT | nodeFilter.SHOW_ELEMENT, {
       acceptNode(node) {
         if (node.nodeType === Node.TEXT_NODE) {
+          if (node.parentElement?.closest(".message-template-field-chip, [data-template-action]")) return nodeFilter.FILTER_REJECT;
           return String(node.nodeValue || "").length ? nodeFilter.FILTER_ACCEPT : nodeFilter.FILTER_SKIP;
         }
-        if (node.matches?.(".message-template-field-chip")) return nodeFilter.FILTER_ACCEPT;
+        if (node.matches?.(".message-template-field-chip, [data-template-action]")) return nodeFilter.FILTER_ACCEPT;
         if (node.tagName === "BR") return nodeFilter.FILTER_ACCEPT;
         return nodeFilter.FILTER_SKIP;
       },
@@ -885,7 +1130,7 @@ export function createMessageTemplateEditor(deps) {
         if (rect) anchors.push({ type: "text", node, rect });
         continue;
       }
-      if (node.matches?.(".message-template-field-chip")) {
+      if (node.matches?.(".message-template-field-chip, [data-template-action]")) {
         anchors.push({ type: "chip", node, rect: node.getBoundingClientRect() });
         continue;
       }
@@ -1011,14 +1256,16 @@ export function createMessageTemplateEditor(deps) {
 
   function fieldChipHtml(token, kind, allowMentionAll = true) {
     const disabled = token === MENTION_ALL_TOKEN && !allowMentionAll;
-    const className = `message-template-field-chip${disabled ? " is-disabled" : ""}`;
-    const title = disabled ? mentionDisabledTitle : token;
+    const problem = fieldProblem(token.slice(1, -1), kind);
+    const className = `message-template-field-chip${disabled ? " is-disabled" : problem ? " has-warning" : ""}`;
+    const title = disabled ? mentionDisabledTitle : problem || token;
     return `<span class="${className}" contenteditable="false" draggable="true" data-template-token="${attr(token)}" data-token-group="${fieldGroup(token.slice(1, -1))}" title="${attr(title)}">${esc(templateTokenTitle(token, kind))}</span>`;
   }
 
   function updateEditorState(blockList) {
     const blocks = Array.from(blockList.querySelectorAll(":scope > [data-template-block]"));
     blocks.forEach((block, index) => {
+      block.dataset.blockIndex = index;
       const title = block.querySelector(":scope > .message-template-builder-block-head .message-template-builder-block-title");
       if (title) title.textContent = block.dataset.templateBlockType === "forward" ? `合并转发 ${index + 1}` : `消息 ${index + 1}`;
       const head = block.querySelector(":scope > .message-template-builder-block-head");
@@ -1028,6 +1275,7 @@ export function createMessageTemplateEditor(deps) {
 
       const nodes = Array.from(block.querySelectorAll(":scope .message-template-forward-editor-nodes > [data-template-node]"));
       nodes.forEach((node, nodeIndex) => {
+        node.dataset.nodeIndex = nodeIndex;
         const nodeTitle = node.querySelector(":scope > .message-template-forward-editor-node-head > span");
         if (nodeTitle) nodeTitle.textContent = `节点 ${nodeIndex + 1}`;
         const nodeHead = node.querySelector(":scope > .message-template-forward-editor-node-head");
@@ -1057,11 +1305,11 @@ export function createMessageTemplateEditor(deps) {
     return content?.dataset?.templateAllowAtAll !== "false";
   }
 
-  function insertSourceIntoContent(content, source, kind) {
+  function insertSourceIntoContent(content, source, kind, insertionRange) {
     if (!content || !source) return;
     const selection = doc.getSelection();
     // focus() 可能自动把光标放到段首。没有本段选区时，快捷字段应追加在末尾。
-    let range = selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
+    let range = insertionRange === undefined ? (selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : null) : insertionRange;
     content.focus();
     if (!range || !content.contains(range.commonAncestorContainer)) {
       range = doc.createRange();
@@ -1069,7 +1317,7 @@ export function createMessageTemplateEditor(deps) {
       range.collapse(false);
     }
     range.deleteContents();
-    const fragment = fragmentFromSource(source, kind, content.dataset?.templateAllowAtAll !== "false");
+    const fragment = fragmentFromSource(source, kind, content.dataset?.templateAllowAtAll !== "false", content.dataset?.editButtons === "true");
     const lastNode = fragment.lastChild;
     range.insertNode(fragment);
     if (lastNode) {
@@ -1080,9 +1328,9 @@ export function createMessageTemplateEditor(deps) {
     }
   }
 
-  function fragmentFromSource(source, kind, allowMentionAll = true) {
+  function fragmentFromSource(source, kind, allowMentionAll = true, editButtons = false) {
     const template = doc.createElement("template");
-    template.innerHTML = renderEditableContent(source, kind, allowMentionAll);
+    template.innerHTML = renderEditableContent(source, kind, allowMentionAll, editButtons);
     return template.content;
   }
 
@@ -1103,16 +1351,22 @@ export function createMessageTemplateEditor(deps) {
     return element?.closest?.(selector) || null;
   }
 
-  function serializeBuilder(blockList) {
+  // 空块不写入模板。保留编排位置，避免后续预览指向错误的消息或节点。
+  function serializeBuilder(blockList, positions) {
     const blocks = Array.from(blockList.querySelectorAll(":scope > [data-template-block]"));
     let source = "";
     let previousMessage = false;
-    blocks.forEach(block => {
+    blocks.forEach((block, index) => {
       if (block.dataset.templateBlockType === "forward") {
-        const nodes = Array.from(block.querySelectorAll("[data-template-node]"))
-          .map(node => contentSource(node.querySelector("[data-template-content]")))
-          .filter(hasTemplateContent);
+        const nodes = [], nodeIndices = [];
+        block.querySelectorAll("[data-template-node]").forEach((node, nodeIndex) => {
+          const text = contentSource(node.querySelector("[data-template-content]"));
+          if (!hasTemplateContent(text)) return;
+          nodes.push(text);
+          for (const _ of text.split("\\r")) nodeIndices.push(nodeIndex);
+        });
         if (!nodes.length) return;
+        positions.push({ index, nodeIndices });
         source += `{>>}${nodes.join("\\r")}{<<}`;
         previousMessage = false;
         return;
@@ -1120,6 +1374,9 @@ export function createMessageTemplateEditor(deps) {
       const text = contentSource(block.querySelector("[data-template-content]"));
       if (!hasTemplateContent(text)) return;
       const format = block.dataset.messageFormat;
+      // 编排区也可能直接粘贴分条符或完整的格式块，拆出的预览仍指向同一个编辑框。
+      const count = format ? text.split("\\r").length : /\\r|\{(?:>>|format:)/.test(text) ? parseTemplateBlocks(text).length : 1;
+      for (let i = 0; i < count; i++) positions.push({ index });
       if (format) {
         source += "{format:" + format + "}" + text + "{/format}";
         previousMessage = false;
@@ -1153,8 +1410,9 @@ export function createMessageTemplateEditor(deps) {
   function readContentText(node, isRoot = true) {
     if (!node) return "";
     if (node.nodeType === Node.TEXT_NODE) return String(node.nodeValue || "").replace(/\u00a0/g, " ");
-    if (node.nodeType !== Node.ELEMENT_NODE) return "";
+    if (node.nodeType !== Node.ELEMENT_NODE && node.nodeType !== Node.DOCUMENT_FRAGMENT_NODE) return "";
     if (node.dataset?.templateToken) return node.dataset.templateToken;
+    if (node.dataset?.templateAction) return node.dataset.templateAction;
     if (node.tagName === "BR") return "\n";
     const text = Array.from(node.childNodes).map(child => readContentText(child, false)).join("");
     if (!isRoot && ["DIV", "P"].includes(node.tagName) && text && !text.endsWith("\n")) return `${text}\n`;
@@ -1165,9 +1423,9 @@ export function createMessageTemplateEditor(deps) {
     return String(value || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").replace(/\n/g, "\\n");
   }
 
-  function parseTemplateBlocks(template) {
+  function parseTemplateBlocks(template, parsed) {
     const source = String(template || "");
-    const { segments } = parseTemplate(source);
+    const segments = parsed || parseTemplate(source).segments;
     if (!segments) return [{ type: "message", text: source }];
     const blocks = [];
     segments.forEach(segment => {
@@ -1225,9 +1483,24 @@ export function createMessageTemplateEditor(deps) {
     })).filter(group => group.items.length);
   }
 
+  function catalogFor(kind) {
+    const key = normalizeKind(kind);
+    const catalogKind = ({ LINK_VIDEO: "VIDEO", LINK_LIVE: "LIVE", LINK_USER: "USER", LINK_OTHER: "LINK" })[key] || key;
+    return fieldCatalog?.kinds?.find(item => item.key === catalogKind);
+  }
+
+  function fieldProblem(key, kind) {
+    const fields = catalogFor(kind)?.fields;
+    if (!fields || !fieldCatalog?.fields?.length || fields.includes(key)) return "";
+    // 链接解析还可按来源返回统计字段，不限于字段面板列出的常用项。
+    if (normalizeKind(kind).startsWith("LINK_") && /^(play|danmaku|like|coin|favorite|comment|share|repost|online|follow)$/.test(key)) return "";
+    return fieldCatalog.fields.some(field => field.key === key)
+      ? "当前模板可能不提供 {" + key + "}，缺值时会省略。"
+      : "未识别的字段 {" + key + "}，可能按原文发送。";
+  }
+
   function messageTemplatePlaceholders(kind) {
-    const catalogKind = ({ LINK_VIDEO: "VIDEO", LINK_MESSAGE: "VIDEO", LINK_LIVE: "LIVE", LINK_USER: "USER", LINK_OTHER: "LINK" })[kind] || kind;
-    const catalog = fieldCatalog?.kinds?.find(item => item.key === catalogKind);
+    const catalog = catalogFor(kind);
     return (catalog?.fields || []).map(key => {
       const field = fieldCatalog.fields.find(item => item.key === key);
       const title = ({ atAll: "@全体", video: "视频", content: "正文", url: "链接别名" })[key] || field?.label || key;
@@ -1277,11 +1550,8 @@ export function createMessageTemplateEditor(deps) {
   }
 
   function previewStats(batches) {
-    const lines = batches.reduce((total, batch) => {
-      const parts = batch.type === "forward" ? batch.nodes : [batch];
-      return total + parts.reduce((sum, part) => sum + part.text.split("\n").length, 0);
-    }, 0);
-    return `${batches.length} 条消息 / ${lines} 行`;
+    const nodes = batches.reduce((sum, item) => sum + (item.nodes?.length || 0), 0);
+    return batches.length + " 个消息块" + (nodes ? " · " + nodes + " 个转发节点" : "");
   }
 
   function renderMessageTemplatePreview(template, kind, plain = false) {
@@ -1290,7 +1560,7 @@ export function createMessageTemplateEditor(deps) {
 
   function renderPreviewBatches(batches, plain = false) {
     if (!batches.length) return `<div class="empty">预览为空</div>`;
-    return batches.map((item, index) => renderMessageTemplatePreviewItem(item, index, plain)).join("");
+    return batches.map((item, index) => renderMessageTemplatePreviewItem(item, item.index ?? index, plain)).join("");
   }
 
   function compactLine(value) {
@@ -1298,28 +1568,46 @@ export function createMessageTemplateEditor(deps) {
     return text.length > 48 ? `${text.slice(0, 48)}...` : (text || "-");
   }
 
-  function messageTemplatePreviewBatches(template, kind, parsed) {
+  function messageTemplatePreviewBatches(template, kind, parsed, positions) {
     const original = String(template || "");
     const source = bodyOf(original);
     const segments = parsed || parseTemplate(source).segments;
     if (!segments) return messageTemplatePlainPreviewBatches(source, kind);
     const batches = [];
-    for (const segment of segments) {
-      const rich = segment.format ? usesRichSyntax(segment.format) : original.startsWith(RICH);
-      const forward = segment.type === "forward";
-      const fill = fragmentRenderer(kind, !forward && allowAtAll(segment.format));
-      const format = segment.format ? formatFor(segment.format) :
-        formats.find(item => item.automaticRichText === true && usesRichSyntax(item.id)) || formatFor("markdown");
-      const parts = segment.value.split("\\r").map(part => {
-        const source = part.replace(/\\n/g, "\n").replace(/^[\r\n]+|[\r\n]+$/g, "");
-        return { text: fill(source).trim(), preview: rich ? plain => richPreview(source, fill, format, !!segment.format, plain) : null };
-      }).filter(part => part.text);
+    const auto = formats.find(item => item.automaticRichText === true && usesRichSyntax(item.id)) || formatFor("markdown");
+    parseTemplateBlocks(source, segments).forEach((block, blockIndex) => {
+      const position = positions?.[blockIndex];
+      const index = position?.index ?? blockIndex;
+      const rich = showFormatTools(block.format, original.startsWith(RICH));
+      const forward = block.type === "forward";
+      const fill = fragmentRenderer(kind, !forward && allowAtAll(block.format));
+      const format = block.format ? formatFor(block.format) : auto;
+      const part = (item, i) => {
+        const source = item.text.replace(/\\n/g, "\n").replace(/^[\r\n]+|[\r\n]+$/g, "");
+        const text = fill(source).trim();
+        const warnings = new Set();
+        for (const match of source.matchAll(/\{(\w+)\}/g)) {
+          const warning = fieldProblem(match[1], kind);
+          if (warning) warnings.add(warning);
+        }
+        if (block.format && !format) warnings.add("格式 “" + block.format + "” 未加载，无法确认实际排版。");
+        const suggest = !rich && !block.format && (/^(?:##? |> |---$|\*\*\*$)/m.test(source) || source.match(inline));
+        const preview = plain => {
+          const notices = Array.from(warnings, warning => '<div class="template-preview-warning">' + esc(warning) + '</div>').join("");
+          const prompt = suggest && !plain ? '<div class="template-preview-warning">排版标记将原样发送。<button type="button" data-enable-rich title="适用于全部默认消息和转发节点">开启默认排版</button></div>' : "";
+          const body = rich ? richPreview(source, fill, format, !!block.format, plain, forward) : esc(text).replace(/\n/g, "<br>");
+          return notices + prompt + body;
+        };
+        return { text, preview, nodeIndex: position?.nodeIndices?.[i] ?? i };
+      };
       if (forward) {
-        if (parts.length) batches.push({ type: "forward", nodes: parts });
+        const nodes = block.nodes.map(part).filter(node => node.text);
+        if (nodes.length) batches.push({ type: "forward", nodes, index });
       } else {
-        for (const part of parts) batches.push({ type: "text", ...part, format: segment.format });
+        const message = part(block);
+        if (message.text) batches.push({ type: "text", ...message, format: block.format, index });
       }
-    }
+    });
     return batches;
   }
 
@@ -1380,18 +1668,18 @@ export function createMessageTemplateEditor(deps) {
     const labelText = item.type === "forward" ? `合并转发 ${index + 1}` : `消息 ${index + 1}` +
       (!plain && item.format ? " · " + (formatFor(item.format)?.label || item.format) : "");
     if (item.type !== "forward") {
-      return `<div class="message-template-preview-message">
-        <span class="message-template-preview-index">${esc(labelText)}</span>
+      return `<div class="message-template-preview-message" data-preview-block="${index}">
+        <button type="button" class="message-template-preview-index" data-locate title="定位到编排区">${esc(labelText)}</button>
         <div class="message-template-preview-body">${preview(item)}</div>
       </div>`;
     }
-    return `<div class="message-template-preview-message message-template-preview-forward">
-      <span class="message-template-preview-index">${esc(labelText)}</span>
+    return `<div class="message-template-preview-message message-template-preview-forward" data-preview-block="${index}">
+      <button type="button" class="message-template-preview-index" data-locate title="定位到编排区">${esc(labelText)}</button>
       <div class="message-template-forward-card">
         <div class="message-template-forward-summary">合并转发节点：${item.nodes.length} 条</div>
         <div class="message-template-forward-nodes">
-          ${item.nodes.map((node, nodeIndex) => `<div class="message-template-forward-node">
-            <span class="message-template-forward-node-title">节点 ${nodeIndex + 1}</span>
+          ${item.nodes.map(node => `<div class="message-template-forward-node" data-preview-node="${node.nodeIndex}">
+            <button type="button" class="message-template-forward-node-title" data-locate title="定位到转发节点">节点 ${node.nodeIndex + 1}</button>
             <div class="message-template-preview-body">${preview(node)}</div>
           </div>`).join("")}
         </div>
@@ -1480,8 +1768,7 @@ export function createMessageTemplateEditor(deps) {
   }
 
   function templateKindLabel(kind) {
-    const catalogKind = ({ LINK_VIDEO: "VIDEO", LINK_MESSAGE: "VIDEO", LINK_LIVE: "LIVE", LINK_USER: "USER", LINK_OTHER: "LINK" })[kind] || kind;
-    const catalogLabel = fieldCatalog?.kinds?.find(item => item.key === catalogKind)?.label;
+    const catalogLabel = catalogFor(kind)?.label;
     if (catalogLabel) return `${catalogLabel}模板`;
     const map = {
       DYNAMIC: "动态推送模板",

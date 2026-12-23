@@ -1381,7 +1381,8 @@ function openTemplateSetEditor(kind) {
     if (globalBase && !next.trim()) throw new Error("基础模板不能为空");
     updateTemplateSet(kind, next);
     closeModal();
-  }, { size: "wide" });
+    notify("模板已更新，请保存配置", false);
+  }, { size: "wide", confirmText: "应用修改" });
   messageTemplateEditor.bindEditor({ kind });
 }
 
@@ -1673,7 +1674,7 @@ function openMessageTemplateModal(path) {
     setMessageTemplateValue(field, next);
     closeModal();
     notify(`${field.label}已更新，请保存配置`, false);
-  }, { size: "wide" });
+  }, { size: "wide", confirmText: "应用修改" });
   messageTemplateEditor.bindEditor({ kind });
 }
 
