@@ -55,6 +55,38 @@ class DynamicDrawServiceTest {
         assertImageDimensions(media, bytes)
     }
 
+    @Test
+    fun `different layouts render to distinct files without overwriting each other`() = runTest {
+        val renderedRoot = createTempDirectory("dynamic-draw-layouts")
+        val sourceRoot = createTempDirectory("dynamic-draw-layouts-source")
+        val update = testDynamicUpdate(externalId = "same-dynamic")
+        val paths = listOf("default", "starletter", "folio").map { layout ->
+            val service = DefaultDynamicDrawService(
+                configProvider = {
+                    MainDynamicConfig(
+                        imageCache = ImageCacheConfig(
+                            sourceRoot = sourceRoot.toString(),
+                            renderedRoot = renderedRoot.toString(),
+                        ),
+                        draw = DrawSettings(
+                            layout = layout,
+                            autoTheme = false,
+                            outputFormat = DrawOutputFormat.PNG,
+                        ),
+                    )
+                },
+                imageLoader = DynamicImageLoader { },
+            )
+            Paths.get(service.render(update, storedPublisher = null).uri)
+        }
+
+        assertEquals(3, paths.distinct().size)
+        assertEquals("same-dynamic.png", paths[0].fileName.toString())
+        assertEquals("same-dynamic__starletter.png", paths[1].fileName.toString())
+        assertEquals("same-dynamic__folio.png", paths[2].fileName.toString())
+        assertTrue(paths.all { Files.isRegularFile(it) })
+    }
+
     private fun assertImageDimensions(media: MediaRef, bytes: ByteArray) {
         Image.makeFromEncoded(bytes).use { image ->
             assertEquals(image.width, media.width)

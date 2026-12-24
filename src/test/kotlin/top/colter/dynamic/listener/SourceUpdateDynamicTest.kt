@@ -528,6 +528,99 @@ class SourceUpdateDynamicTest {
         assertNull(withTimeoutOrNull(300) { targetReceived.await() })
     }
 
+    @Test
+    fun `subscription push groups targets by per-plugin draw layout and keeps manual query override`() = runBlocking {
+        initDb("target-plugin-draw-layout")
+        val eventBus = EventBus()
+        val publisher = createPublisher()
+        val defaultGroup = createSubscriber(id = 10, targetId = "100")
+        val starGroupA = createSubscriber(id = 11, targetId = "101")
+        val starGroupB = createSubscriber(id = 12, targetId = "102")
+        val folioGroup = createSubscriber(id = 13, targetId = "103")
+        listOf(defaultGroup, starGroupA, starGroupB, folioGroup).forEach {
+            SubscriptionRepository.subscribe(it.id, publisher.id)
+        }
+        top.colter.dynamic.repository.TargetDrawLayoutRepository.upsertPlatformLayout(
+            address = starGroupA.address,
+            sourcePlatformId = "bilibili",
+            drawLayout = "starletter",
+        )
+        top.colter.dynamic.repository.TargetDrawLayoutRepository.upsertPlatformLayout(
+            address = starGroupB.address,
+            sourcePlatformId = "bilibili",
+            drawLayout = "starletter",
+        )
+        top.colter.dynamic.repository.TargetDrawLayoutRepository.upsertPlatformLayout(
+            address = folioGroup.address,
+            sourcePlatformId = "bilibili",
+            drawLayout = "folio",
+        )
+        // 其他来源平台的覆盖不应影响 bilibili 推送
+        top.colter.dynamic.repository.TargetDrawLayoutRepository.upsertPlatformLayout(
+            address = defaultGroup.address,
+            sourcePlatformId = "heibox",
+            drawLayout = "relay",
+        )
+
+        val renderedLayouts = mutableListOf<String>()
+        val captureDrawService = object : top.colter.dynamic.draw.DynamicDrawService {
+            private var layout = "default"
+
+            override fun withConfig(config: MainDynamicConfig): top.colter.dynamic.draw.DynamicDrawService {
+                val copy = object : top.colter.dynamic.draw.DynamicDrawService {
+                    override suspend fun render(update: SourceUpdate, storedPublisher: Publisher?): MediaRef {
+                        renderedLayouts += config.draw.layout
+                        return MediaRef("D:/tmp/draw-${config.draw.layout}.png", MediaKind.IMAGE)
+                    }
+                }
+                return copy
+            }
+
+            override suspend fun render(update: SourceUpdate, storedPublisher: Publisher?): MediaRef {
+                renderedLayouts += layout
+                return MediaRef("D:/tmp/draw-$layout.png", MediaKind.IMAGE)
+            }
+        }
+
+        val processor = SourceUpdateProcessor(
+            config = MainDynamicConfig(
+                templates = PushTemplates(dynamic = "{draw}\n{name}"),
+                draw = top.colter.dynamic.DrawSettings(layout = "default"),
+            ),
+            eventBus = eventBus,
+            drawService = captureDrawService,
+        )
+
+        val received = captureMessageEvents(eventBus)
+        val result = processor.process(SourceUpdatePublishRequest(sourcePlugin = "test", update = demoDynamic(publisher)))
+        assertEquals(SourceUpdatePublishStatus.ENQUEUED, result.status)
+        assertEquals(4, result.deliveryCount)
+        assertEquals(listOf("default", "starletter", "folio"), renderedLayouts)
+
+        val events = List(3) { withTimeout(3_000) { received.receive() } }.associateBy { it.message.renderVariant }
+        assertEquals(setOf("default", "layout:starletter", "layout:folio"), events.keys)
+        assertEquals(listOf(defaultGroup.address), events.getValue("default").message.targets)
+        assertEquals(setOf(starGroupA.address, starGroupB.address), events.getValue("layout:starletter").message.targets.toSet())
+        assertEquals(listOf(folioGroup.address), events.getValue("layout:folio").message.targets)
+        assertTrue(events.getValue("layout:starletter").message.batches.flattenContent().any { it is MessageContent.Image && it.image.uri == "D:/tmp/draw-starletter.png" })
+        assertTrue(events.getValue("layout:folio").message.batches.flattenContent().any { it is MessageContent.Image && it.image.uri == "D:/tmp/draw-folio.png" })
+
+        renderedLayouts.clear()
+        processor.process(
+            SourceUpdatePublishRequest(
+                sourcePlugin = "manual-query",
+                deliveryTarget = folioGroup,
+                update = demoDynamic(publisher),
+                deliveryTag = SourceUpdateDeliveryTags.MANUAL_QUERY,
+                deliveryMode = SourceUpdateDeliveryMode.MANUAL_QUERY,
+            ),
+        )
+        val manualEvent = withTimeout(3_000) { received.receive() }
+        assertEquals(listOf("folio"), renderedLayouts)
+        assertEquals("layout:folio", manualEvent.message.renderVariant)
+        assertTrue(manualEvent.message.batches.flattenContent().any { it is MessageContent.Image && it.image.uri == "D:/tmp/draw-folio.png" })
+    }
+
     private fun captureMessageEvent(eventBus: EventBus): CompletableDeferred<MessageEvent> {
         val received = CompletableDeferred<MessageEvent>()
         eventBus.subscribe(

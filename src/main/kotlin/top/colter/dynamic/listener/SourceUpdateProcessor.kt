@@ -34,6 +34,7 @@ import top.colter.dynamic.template.TemplateSelector
 import top.colter.dynamic.template.TemplateContentKind
 import top.colter.dynamic.core.plugin.OutboundMessagePublishRequest
 import top.colter.dynamic.draw.DefaultDynamicDrawService
+import top.colter.dynamic.draw.DrawLayoutRegistry
 import top.colter.dynamic.draw.DynamicDrawService
 import top.colter.dynamic.filter.DynamicFilterEvaluator
 import top.colter.dynamic.repository.DynamicFilterRuleRepository
@@ -42,6 +43,7 @@ import top.colter.dynamic.repository.PublisherRepository
 import top.colter.dynamic.repository.SourceUpdateSnapshotRepository
 import top.colter.dynamic.repository.SubscriberRepository
 import top.colter.dynamic.repository.SubscriptionRepository
+import top.colter.dynamic.repository.TargetDrawLayoutRepository
 import top.colter.dynamic.repository.isDeliveryAllowed
 import top.colter.dynamic.core.tools.loggerFor
 import top.colter.dynamic.message.OutboundMessagePublishResult
@@ -61,6 +63,9 @@ public class SourceUpdateProcessor(
     private val outboundMessageService: OutboundMessageService = OutboundMessageService(
         onMessagesQueued = onDeliveriesQueued,
     ),
+    private val targetDrawLayoutResolver: (Collection<TargetAddress>, String) -> Map<String, String> = { addresses, platformId ->
+        TargetDrawLayoutRepository.findLayoutsForTargets(addresses, platformId)
+    },
 ) {
     private val fixedConfig: MainDynamicConfig by lazy {
         config ?: configService.loadOrCreate(MainDynamicConfig.CONFIG_ID, MainConfigForms.migrations) {
@@ -119,16 +124,12 @@ public class SourceUpdateProcessor(
             return SourceUpdatePublishResult.ignored("所有目标均未订阅该事件、被过滤或订阅时间晚于动态时间")
         }
 
-        val chain = buildMessageBatches(resolveTemplate(request, normalizedUpdate, config), normalizedUpdate, storedPublisher, config)
-        return publishMessage(
-            sourcePlugin = request.sourcePlugin,
+        return renderAndPublish(
+            request = request,
             update = normalizedUpdate,
+            storedPublisher = storedPublisher,
             targets = deliverableTargets,
-            batches = chain,
-            skipReason = "update=${normalizedUpdate.key.stableValue()}",
-            messageIdNonce = request.onDemandPreviewMessageIdNonce(deliveryMode),
-            correlationId = request.correlationId,
-            replyToMessageId = request.replyToMessageId,
+            config = config,
             requireActiveTarget = requireActiveTarget,
             deliveryMode = deliveryMode,
         )
@@ -152,18 +153,71 @@ public class SourceUpdateProcessor(
             return SourceUpdatePublishResult.ignored("没有可投递目标")
         }
 
-        val chain = buildMessageBatches(resolveTemplate(request, normalizedUpdate, config), normalizedUpdate, storedPublisher, config)
-        return publishMessage(
-            sourcePlugin = request.sourcePlugin,
+        return renderAndPublish(
+            request = request,
             update = normalizedUpdate,
+            storedPublisher = storedPublisher,
             targets = targets,
-            batches = chain,
-            skipReason = "update=${normalizedUpdate.key.stableValue()}",
+            config = config,
+            requireActiveTarget = !request.deliveryMode.isOnDemandPreview,
+            deliveryMode = request.deliveryMode,
+        )
+    }
+
+    private suspend fun renderAndPublish(
+        request: SourceUpdatePublishRequest,
+        update: SourceUpdate,
+        storedPublisher: Publisher?,
+        targets: List<DeliveryTarget>,
+        config: MainDynamicConfig,
+        requireActiveTarget: Boolean,
+        deliveryMode: SourceUpdateDeliveryMode,
+    ): SourceUpdatePublishResult {
+        val template = resolveTemplate(request, update, config)
+        val globalLayout = config.draw.layout
+        val targetsByLayout = if (!templateRenderer.requiresDraw(template, update)) {
+            linkedMapOf(globalLayout to targets)
+        } else {
+            val layoutOverrides = targetDrawLayoutResolver(targets.map { it.address }, update.platformId.value)
+            targets.groupBy { target ->
+                layoutOverrides[target.address.stableValue()]
+                    ?.trim()
+                    ?.takeIf { it.isNotBlank() && DrawLayoutRegistry.hasSuite(it) }
+                    ?: globalLayout
+            }
+        }
+        val groupPublications = targetsByLayout.map { (effectiveLayout, groupTargets) ->
+            val effectiveConfig = if (effectiveLayout == globalLayout) {
+                config
+            } else {
+                config.copy(draw = config.draw.copy(layout = effectiveLayout))
+            }
+            val batches = buildMessageBatches(template, update, storedPublisher, effectiveConfig)
+            val (mentionAllTargets, normalTargets) = if (deliveryMode.isOnDemandPreview) {
+                emptyList<DeliveryTarget>() to groupTargets
+            } else {
+                groupTargets.partition { it.shouldMentionAll(update) }
+            }
+            val normalVariant = if (effectiveLayout == globalLayout) "default" else "layout:$effectiveLayout"
+            val mentionAllVariant = if (effectiveLayout == globalLayout) "mention_all" else "mention_all:layout:$effectiveLayout"
+            RenderedGroupPublication(
+                normalTargets = normalTargets,
+                mentionAllTargets = mentionAllTargets,
+                batches = batches,
+                normalVariant = normalVariant,
+                mentionAllVariant = mentionAllVariant,
+            )
+        }
+        return publishMessageGroups(
+            sourcePlugin = request.sourcePlugin,
+            update = update,
+            groups = groupPublications,
+            skipReason = "update=${update.key.stableValue()}",
+            messageIdNonce = request.onDemandPreviewMessageIdNonce(deliveryMode),
             correlationId = request.correlationId,
             replyToMessageId = request.replyToMessageId,
-            deliveryMode = request.deliveryMode,
-            requireActiveTarget = !request.deliveryMode.isOnDemandPreview,
-            messageIdNonce = request.onDemandPreviewMessageIdNonce(request.deliveryMode),
+            requireActiveTarget = requireActiveTarget,
+            deliveryMode = deliveryMode,
         )
     }
 
@@ -295,11 +349,10 @@ public class SourceUpdateProcessor(
         TemplateSelector.select(config.templates, update.publisher.platformId.value,
             TemplateContentKind.of(update), request.deliveryMode).template
 
-    private suspend fun publishMessage(
+    private suspend fun publishMessageGroups(
         sourcePlugin: String,
         update: SourceUpdate,
-        targets: List<DeliveryTarget>,
-        batches: RenderedPushBatches,
+        groups: List<RenderedGroupPublication>,
         skipReason: String,
         messageIdNonce: String? = null,
         correlationId: String? = null,
@@ -307,46 +360,45 @@ public class SourceUpdateProcessor(
         requireActiveTarget: Boolean = true,
         deliveryMode: SourceUpdateDeliveryMode = SourceUpdateDeliveryMode.SUBSCRIPTION,
     ): SourceUpdatePublishResult {
-        val (mentionAllTargets, normalTargets) = if (deliveryMode.isOnDemandPreview) {
-            emptyList<DeliveryTarget>() to targets
-        } else {
-            targets.partition { it.shouldMentionAll(update) }
+        val sendableGroups = groups.filter { group ->
+            (group.normalTargets.isNotEmpty() && group.batches.normal.isNotEmpty()) ||
+                (group.mentionAllTargets.isNotEmpty() && group.batches.mentionAll.isNotEmpty())
         }
-        if ((normalTargets.isEmpty() || batches.normal.isEmpty()) &&
-            (mentionAllTargets.isEmpty() || batches.mentionAll.isEmpty())
-        ) {
+        if (sendableGroups.isEmpty()) {
             logger.warn { "跳过来源更新：$skipReason，渲染后的消息为空" }
             return SourceUpdatePublishResult.ignored("渲染后的消息为空")
         }
 
         SourceUpdateSnapshotRepository.upsert(sourcePlugin, update)
 
-        val results = listOfNotNull(
-            publishMessageVariant(
-                sourcePlugin,
-                update,
-                normalTargets,
-                batches.normal,
-                "default",
-                messageIdNonce,
-                correlationId,
-                requireActiveTarget,
-                deliveryMode,
-                replyToMessageId,
-            ),
-            publishMessageVariant(
-                sourcePlugin,
-                update,
-                mentionAllTargets,
-                batches.mentionAll,
-                "mention_all",
-                messageIdNonce,
-                correlationId,
-                requireActiveTarget,
-                deliveryMode,
-                replyToMessageId,
-            ),
-        )
+        val results = sendableGroups.flatMap { group ->
+            listOfNotNull(
+                publishMessageVariant(
+                    sourcePlugin,
+                    update,
+                    group.normalTargets,
+                    group.batches.normal,
+                    group.normalVariant,
+                    messageIdNonce,
+                    correlationId,
+                    requireActiveTarget,
+                    deliveryMode,
+                    replyToMessageId,
+                ),
+                publishMessageVariant(
+                    sourcePlugin,
+                    update,
+                    group.mentionAllTargets,
+                    group.batches.mentionAll,
+                    group.mentionAllVariant,
+                    messageIdNonce,
+                    correlationId,
+                    requireActiveTarget,
+                    deliveryMode,
+                    replyToMessageId,
+                ),
+            )
+        }
         val newDeliveryCount = results.sumOf { it.newDeliveries.size }
         return when {
             results.any { !it.accepted } -> SourceUpdatePublishResult.failed("来源更新未完整发送，请查看消息投递记录")
@@ -509,6 +561,14 @@ public class SourceUpdateProcessor(
     private data class RenderedPushBatches(
         val normal: List<MessageBatch>,
         val mentionAll: List<MessageBatch>,
+    )
+
+    private data class RenderedGroupPublication(
+        val normalTargets: List<DeliveryTarget>,
+        val mentionAllTargets: List<DeliveryTarget>,
+        val batches: RenderedPushBatches,
+        val normalVariant: String,
+        val mentionAllVariant: String,
     )
 
     private companion object {

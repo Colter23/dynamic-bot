@@ -2214,6 +2214,85 @@ class LinkParseServiceTest {
         return withTimeout(3_000) { result.await() }
     }
 
+    @Test
+    fun `link parse preview and dynamic should apply target per-plugin draw layout`() = runBlocking {
+        initDb("target-draw-layout")
+        val targetWithStarletter = CommandContext.of(
+            platform = "onebot",
+            kind = TargetKind.GROUP,
+            externalId = "301",
+            senderId = "sender",
+        )
+        val targetWithDefault = CommandContext.of(
+            platform = "onebot",
+            kind = TargetKind.GROUP,
+            externalId = "302",
+            senderId = "sender",
+        )
+        top.colter.dynamic.repository.TargetDrawLayoutRepository.upsertPlatformLayout(
+            address = targetWithStarletter.target,
+            sourcePlatformId = "bilibili",
+            drawLayout = "starletter",
+        )
+        top.colter.dynamic.repository.TargetDrawLayoutRepository.upsertPlatformLayout(
+            address = targetWithDefault.target,
+            sourcePlatformId = "heibox",
+            drawLayout = "folio",
+        )
+
+        val previewLayouts = mutableListOf<String>()
+        val dynamicLayouts = mutableListOf<String>()
+        val recordingPreviewRenderer = object : LinkPreviewRenderer {
+            override fun withConfig(config: MainDynamicConfig): LinkPreviewRenderer {
+                return LinkPreviewRenderer {
+                    previewLayouts += config.draw.layout
+                    MediaRef("D:/tmp/preview-${config.draw.layout}.png", MediaKind.IMAGE)
+                }
+            }
+
+            override suspend fun render(preview: LinkPreview): MediaRef {
+                previewLayouts += "default"
+                return MediaRef("D:/tmp/preview-default.png", MediaKind.IMAGE)
+            }
+        }
+        val recordingDrawService = object : top.colter.dynamic.draw.DynamicDrawService {
+            override fun withConfig(config: MainDynamicConfig): top.colter.dynamic.draw.DynamicDrawService {
+                return top.colter.dynamic.draw.DynamicDrawService { _, _ ->
+                    dynamicLayouts += config.draw.layout
+                    MediaRef("D:/tmp/dynamic-${config.draw.layout}.png", MediaKind.IMAGE)
+                }
+            }
+
+            override suspend fun render(update: top.colter.dynamic.core.data.SourceUpdate, storedPublisher: top.colter.dynamic.core.data.Publisher?): MediaRef {
+                dynamicLayouts += "default"
+                return MediaRef("D:/tmp/dynamic-default.png", MediaKind.IMAGE)
+            }
+        }
+
+        val service = linkService(
+            resolversProvider = { listOf(FakeVideoLinkResolver(), FakeLinkResolver()) },
+            configProvider = {
+                MainDynamicConfig(
+                    templates = PushTemplates(
+                        dynamic = "{draw}",
+                        linkParsing = TemplateOverrides(dynamic = "{draw}", video = "{draw}"),
+                    ),
+                    draw = top.colter.dynamic.DrawSettings(layout = "default"),
+                )
+            },
+            previewRenderer = recordingPreviewRenderer,
+            dynamicDrawService = recordingDrawService,
+        )
+
+        service.parseAndDispatch("https://www.bilibili.com/video/BV1test", targetWithStarletter, maxLinks = 1)
+        service.parseAndDispatch("https://www.bilibili.com/video/BV1test", targetWithDefault, maxLinks = 1)
+        assertEquals(listOf("starletter", "default"), previewLayouts)
+
+        service.parseAndDispatch("https://t.bilibili.com/1", targetWithStarletter, maxLinks = 1)
+        service.parseAndDispatch("https://t.bilibili.com/1", targetWithDefault, maxLinks = 1)
+        assertEquals(listOf("starletter", "default"), dynamicLayouts)
+    }
+
     private fun linkService(
         resolversProvider: () -> List<LinkResolver>,
         configProvider: () -> MainDynamicConfig = { MainDynamicConfig(templates = PushTemplates(dynamic = "{name}\\n{content}\\n{link}")) },

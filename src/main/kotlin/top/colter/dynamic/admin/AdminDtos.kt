@@ -445,6 +445,18 @@ public data class PublisherDrawThemeDto(
 )
 
 @Serializable
+public data class DrawLayoutOptionDto(
+    val id: String,
+    val name: String,
+)
+
+@Serializable
+public data class DrawLayoutsResponse(
+    val currentLayout: String = "default",
+    val layouts: List<DrawLayoutOptionDto> = emptyList(),
+)
+
+@Serializable
 public data class LinkParseResolverDto(
     val platformId: String,
     val pluginId: String,
@@ -471,6 +483,7 @@ public data class SubscriberDto(
     val effectiveLinkParseTriggerMode: String = "MENTION_ONLY",
     val linkParseConfigSource: String = "FALLBACK",
     val linkParsePlatformModes: Map<String, String> = emptyMap(),
+    val drawPlatformLayouts: Map<String, String> = emptyMap(),
 )
 
 @Serializable
@@ -561,6 +574,7 @@ public data class SubscriptionExportItem(
     val filterRules: List<SubscriptionExportFilterRule> = emptyList(),
     val linkParseTriggerMode: String? = null,
     val linkParsePlatformModes: Map<String, String> = emptyMap(),
+    val drawPlatformLayouts: Map<String, String> = emptyMap(),
     val publisherLookupMode: String? = null,
 )
 
@@ -883,6 +897,8 @@ public data class UpdateSubscriberRequest(
     val clearLinkParseTrigger: Boolean = false,
     val linkParsePlatformModes: Map<String, String>? = null,
     val clearLinkParsePlatformModes: Boolean = false,
+    val drawPlatformLayouts: Map<String, String>? = null,
+    val clearDrawPlatformLayouts: Boolean = false,
 )
 
 @Serializable
@@ -897,6 +913,7 @@ public data class CreateSubscriberRequest(
     val state: String? = null,
     val linkParseTriggerMode: String? = null,
     val linkParsePlatformModes: Map<String, String>? = null,
+    val drawPlatformLayouts: Map<String, String>? = null,
 )
 
 @Serializable
@@ -910,6 +927,7 @@ public data class CreateSubscriptionRequest(
     val subscriberAccountId: String? = null,
     val subscriberLinkParseTriggerMode: String? = null,
     val subscriberLinkParsePlatformModes: Map<String, String>? = null,
+    val subscriberDrawPlatformLayouts: Map<String, String>? = null,
     val publisherPlatform: String? = null,
     val publisherKind: String? = null,
     val publisherExternalId: String? = null,

@@ -39,9 +39,11 @@ import top.colter.dynamic.core.event.SourceUpdateDeliveryMode
 import top.colter.dynamic.template.TemplateSelector
 import top.colter.dynamic.template.TemplateContentKind
 import top.colter.dynamic.draw.DefaultDynamicDrawService
+import top.colter.dynamic.draw.DrawLayoutRegistry
 import top.colter.dynamic.draw.DynamicDrawService
 import top.colter.dynamic.repository.SourceUpdateSnapshotRepository
 import top.colter.dynamic.repository.PublisherRepository
+import top.colter.dynamic.repository.TargetDrawLayoutRepository
 import top.colter.dynamic.core.link.ParsedLink
 import top.colter.dynamic.core.plugin.OutboundMessagePublishRequest
 import top.colter.dynamic.core.plugin.MessageSendResult
@@ -90,6 +92,9 @@ public class LinkParseService(
     private val snapshotRecorder: suspend (String, SourceUpdate) -> Unit = { source, update -> SourceUpdateSnapshotRepository.upsert(source, update); Unit },
     private val incomingProcessingRecorder: (IncomingProcessingWriteRequest) -> Boolean = {
         IncomingMessageAuditRepository.recordProcessing(it)
+    },
+    private val targetDrawLayoutResolver: (TargetAddress, String) -> String? = { address, platformId ->
+        TargetDrawLayoutRepository.findLayout(address, platformId)
     },
 ) {
     private val videoDownloadSemaphores: MutableMap<Int, Semaphore> = ConcurrentHashMap()
@@ -308,8 +313,16 @@ public class LinkParseService(
         inReplyTo: String?,
         correlationId: String?,
     ): LinkParseItemResult {
-        val config = configProvider()
+        val baseConfig = configProvider()
         val parsedLink = resolution.parsedLink
+        val targetLayout = targetDrawLayoutResolver(context.target, parsedLink.platformId.value)
+            ?.trim()
+            ?.takeIf { it.isNotBlank() && DrawLayoutRegistry.hasSuite(it) }
+        val config = if (targetLayout != null && targetLayout != baseConfig.draw.layout) {
+            baseConfig.copy(draw = baseConfig.draw.copy(layout = targetLayout))
+        } else {
+            baseConfig
+        }
         val update = (resolution as? LinkResolution.Dynamic)?.update?.let { publisherEnricher.enrich(it) }
         val resource = when (resolution) {
             is LinkResolution.Dynamic -> resolution.video

@@ -55,6 +55,8 @@ let linkParsePluginModeOptions;
 let loadSubscriberTargets;
 let loadSubscriberTargetPlatforms;
 let loadLinkParseResolvers;
+let loadPublisherPlatforms;
+let loadDrawLayouts;
 let messageTargetChoiceHtml;
 let messageTargetSearchHtml;
 let messageTargetToolbarHtml;
@@ -243,6 +245,8 @@ function bindContext(nextCtx) {
     loadSubscriberTargets,
     loadSubscriberTargetPlatforms,
     loadLinkParseResolvers,
+    loadPublisherPlatforms,
+    loadDrawLayouts,
     messageTargetChoiceHtml,
     messageTargetSearchHtml,
     messageTargetToolbarHtml,
@@ -490,7 +494,7 @@ function linkParseResolverStateText(stateValue) {
   return label(normalized);
 }
 
-function mergeLinkParseResolverRows(resolvers, configuredModes) {
+function mergeLinkParseResolverRows(resolvers, configuredModes, publisherPlatforms = [], configuredDrawLayouts = {}) {
   const byPlatform = new Map();
   (resolvers || []).forEach(resolver => {
     const platformId = String(resolver && resolver.platformId || "").trim().toLowerCase();
@@ -500,7 +504,21 @@ function mergeLinkParseResolverRows(resolvers, configuredModes) {
       pluginId: resolver.pluginId || platformId,
       pluginName: resolver.pluginName || platformId,
       pluginState: resolver.pluginState || "ACTIVE",
+      supportsLinkParse: true,
     });
+  });
+  (publisherPlatforms || []).forEach(platform => {
+    const platformId = String(platform && platform.platformId || "").trim().toLowerCase();
+    if (!platformId) return;
+    if (!byPlatform.has(platformId)) {
+      byPlatform.set(platformId, {
+        platformId,
+        pluginId: platform.pluginId || platformId,
+        pluginName: platform.pluginName || platformId,
+        pluginState: platform.pluginState || "ACTIVE",
+        supportsLinkParse: false,
+      });
+    }
   });
   Object.keys(configuredModes || {}).forEach(platformId => {
     if (!byPlatform.has(platformId)) {
@@ -509,23 +527,76 @@ function mergeLinkParseResolverRows(resolvers, configuredModes) {
         pluginId: platformId,
         pluginName: "未加载插件",
         pluginState: "MISSING",
+        supportsLinkParse: true,
+      });
+    }
+  });
+  Object.keys(configuredDrawLayouts || {}).forEach(platformId => {
+    if (!byPlatform.has(platformId)) {
+      byPlatform.set(platformId, {
+        platformId,
+        pluginId: platformId,
+        pluginName: "未加载插件",
+        pluginState: "MISSING",
+        supportsLinkParse: false,
       });
     }
   });
   return Array.from(byPlatform.values()).sort((a, b) => a.platformId.localeCompare(b.platformId));
 }
 
-function linkParsePlatformSectionHtml(rows, configuredModes, inheritSelectLabel, prefix) {
+function normalizedDrawPlatformLayouts(raw) {
+  const result = {};
+  if (!raw || typeof raw !== "object") return result;
+  Object.entries(raw).forEach(([key, value]) => {
+    const platformId = String(key || "").trim().toLowerCase();
+    const layout = String(value || "").trim();
+    if (platformId && layout && layout.toUpperCase() !== "INHERIT") {
+      result[platformId] = layout;
+    }
+  });
+  return result;
+}
+
+function drawLayoutDisplayName(layoutId, drawLayoutOptions) {
+  const id = String(layoutId || "").trim();
+  if (!id) return "";
+  const layouts = drawLayoutOptions?.layouts || state?.cache?.drawLayouts?.layouts || [];
+  const match = layouts.find(item => item.id === id);
+  return match?.name || id;
+}
+
+function drawLayoutSelectOptionsHtml(selectedLayout, drawLayoutOptions) {
+  const currentId = drawLayoutOptions?.currentLayout || "default";
+  const layouts = Array.isArray(drawLayoutOptions?.layouts) ? drawLayoutOptions.layouts : [];
+  const selected = String(selectedLayout || "").trim();
+  const globalName = drawLayoutDisplayName(currentId, drawLayoutOptions) || currentId;
+  const options = [`<option value=""${!selected ? " selected" : ""}>跟随全局设置（${esc(globalName)}）</option>`];
+  const seen = new Set();
+  layouts.forEach(item => {
+    seen.add(item.id);
+    options.push(`<option value="${attr(item.id)}"${item.id === selected ? " selected" : ""}>${esc(item.name || item.id)}</option>`);
+  });
+  if (selected && !seen.has(selected)) {
+    options.push(`<option value="${attr(selected)}" selected>${esc(`${selected}（不可用）`)}</option>`);
+  }
+  return options.join("");
+}
+
+function linkParsePlatformSectionHtml(rows, configuredModes, inheritSelectLabel, prefix, drawLayoutOptions = null, configuredDrawLayouts = {}) {
   const modes = ["INHERIT", "DISABLED", "MENTION_ONLY", "ALWAYS"];
-  const hasOverrides = Object.keys(configuredModes || {}).length > 0;
+  const withDrawLayout = drawLayoutOptions != null;
+  const hasModeOverrides = Object.keys(configuredModes || {}).length > 0;
+  const hasDrawOverrides = withDrawLayout && Object.keys(configuredDrawLayouts || {}).length > 0;
+  const hasOverrides = hasModeOverrides || hasDrawOverrides;
   const resetId = `${prefix}PlatformReset`;
   if (!rows.length) {
     return `<div class="at-sheet-section at-lp-platform-section">
       <div class="at-dlg-label-row">
         <label>按插件单独设置</label>
-        <span class="at-dlg-subhint">针对单个链接解析插件覆盖默认规则</span>
+        <span class="at-dlg-subhint">${withDrawLayout ? "针对单个插件覆盖链接解析规则或绘图主题" : "针对单个链接解析插件覆盖默认规则"}</span>
       </div>
-      <div class="at-lp-platform-empty">当前未加载支持链接解析的插件</div>
+      <div class="at-lp-platform-empty">${withDrawLayout ? "当前未加载可用的来源或链接解析插件" : "当前未加载支持链接解析的插件"}</div>
     </div>`;
   }
   return `<div class="at-sheet-section at-lp-platform-section">
@@ -533,28 +604,61 @@ function linkParsePlatformSectionHtml(rows, configuredModes, inheritSelectLabel,
       <label>按插件单独设置</label>
       <button type="button" class="secondary compact" id="${attr(resetId)}"${hasOverrides ? "" : " disabled"}>全部恢复默认</button>
     </div>
-    <span class="inline-note">仅对选定插件生效，例如 Bilibili 设为匹配即解析、小黑盒设为必须 @bot；未单独设置的插件沿用上方默认触发方式。</span>
+    <span class="inline-note">${withDrawLayout ? "仅对选定插件生效，未单独设置的插件沿用上方默认触发方式和全局绘图主题。" : "仅对选定插件生效，例如 Bilibili 设为匹配即解析、小黑盒设为必须 @bot；未单独设置的插件沿用上方默认触发方式。"}</span>
     <div class="at-lp-platform-list">
       ${rows.map(row => {
+        const supportsLinkParse = row.supportsLinkParse !== false;
         const selected = configuredModes[row.platformId] || "INHERIT";
-        const overridden = selected !== "INHERIT";
+        const selectedLayout = withDrawLayout ? (configuredDrawLayouts[row.platformId] || "") : "";
+        const overridden = (supportsLinkParse && selected !== "INHERIT") || Boolean(selectedLayout);
         const stateText = linkParseResolverStateText(row.pluginState);
-        return `<div class="at-lp-platform-row${overridden ? " is-overridden" : ""}" data-link-parse-platform-row="${attr(row.platformId)}">
+        if (!withDrawLayout) {
+          return `<div class="at-lp-platform-row${overridden ? " is-overridden" : ""}" data-link-parse-platform-row="${attr(row.platformId)}">
+            <div class="at-lp-platform-meta">
+              ${platformTag(row.platformId, row.platformId)}
+              <span class="at-lp-platform-name" title="${attr(`${row.pluginName} (${row.pluginId})`)}">${esc(row.pluginName)}</span>
+              ${stateText ? `<span class="at-lp-platform-state">${esc(stateText)}</span>` : ""}
+            </div>
+            <select class="at-dlg-native-sync at-lp-platform-select" data-link-parse-platform="${attr(row.platformId)}" aria-label="${attr(`${row.pluginName} 链接解析触发方式`)}">
+              ${linkParsePluginModeOptions(selected, inheritSelectLabel)}
+            </select>
+            <div class="at-dlg-pills at-dlg-pills-wrap at-compact-pills at-lp-platform-pills" data-lp-platform-pills="${attr(row.platformId)}" role="group" aria-label="${attr(`${row.pluginName} 链接解析触发方式`)}">
+              <span class="at-dlg-glide" aria-hidden="true"></span>
+              ${modes.map(mode => {
+                const pillText = mode === "INHERIT" ? "跟随默认" : linkParseModeLabel(mode);
+                const active = mode === selected;
+                return `<button type="button" class="at-dlg-pill${active ? " active" : ""}" data-lp-platform-mode="${attr(mode)}" aria-pressed="${active ? "true" : "false"}">${esc(pillText)}</button>`;
+              }).join("")}
+            </div>
+          </div>`;
+        }
+        return `<div class="at-lp-platform-row has-draw-layout${overridden ? " is-overridden" : ""}" data-link-parse-platform-row="${attr(row.platformId)}">
           <div class="at-lp-platform-meta">
             ${platformTag(row.platformId, row.platformId)}
             <span class="at-lp-platform-name" title="${attr(`${row.pluginName} (${row.pluginId})`)}">${esc(row.pluginName)}</span>
             ${stateText ? `<span class="at-lp-platform-state">${esc(stateText)}</span>` : ""}
           </div>
-          <select class="at-dlg-native-sync at-lp-platform-select" data-link-parse-platform="${attr(row.platformId)}" aria-label="${attr(`${row.pluginName} 链接解析触发方式`)}">
-            ${linkParsePluginModeOptions(selected, inheritSelectLabel)}
-          </select>
-          <div class="at-dlg-pills at-dlg-pills-wrap at-compact-pills at-lp-platform-pills" data-lp-platform-pills="${attr(row.platformId)}" role="group" aria-label="${attr(`${row.pluginName} 链接解析触发方式`)}">
-            <span class="at-dlg-glide" aria-hidden="true"></span>
-            ${modes.map(mode => {
-              const pillText = mode === "INHERIT" ? "跟随默认" : linkParseModeLabel(mode);
-              const active = mode === selected;
-              return `<button type="button" class="at-dlg-pill${active ? " active" : ""}" data-lp-platform-mode="${attr(mode)}" aria-pressed="${active ? "true" : "false"}">${esc(pillText)}</button>`;
-            }).join("")}
+          <div class="at-lp-platform-controls">
+            ${supportsLinkParse ? `<div class="at-lp-platform-control">
+              <span class="at-lp-control-label">链接解析</span>
+              <select class="at-dlg-native-sync at-lp-platform-select" data-link-parse-platform="${attr(row.platformId)}" aria-label="${attr(`${row.pluginName} 链接解析触发方式`)}">
+                ${linkParsePluginModeOptions(selected, inheritSelectLabel)}
+              </select>
+              <div class="at-dlg-pills at-dlg-pills-wrap at-compact-pills at-lp-platform-pills" data-lp-platform-pills="${attr(row.platformId)}" role="group" aria-label="${attr(`${row.pluginName} 链接解析触发方式`)}">
+                <span class="at-dlg-glide" aria-hidden="true"></span>
+                ${modes.map(mode => {
+                  const pillText = mode === "INHERIT" ? "跟随默认" : linkParseModeLabel(mode);
+                  const active = mode === selected;
+                  return `<button type="button" class="at-dlg-pill${active ? " active" : ""}" data-lp-platform-mode="${attr(mode)}" aria-pressed="${active ? "true" : "false"}">${esc(pillText)}</button>`;
+                }).join("")}
+              </div>
+            </div>` : ""}
+            <div class="at-lp-platform-control at-lp-draw-control">
+              <span class="at-lp-control-label">绘图主题</span>
+              <select class="at-lp-draw-layout-select" data-draw-layout-platform="${attr(row.platformId)}" aria-label="${attr(`${row.pluginName} 绘图主题`)}">
+                ${drawLayoutSelectOptionsHtml(selectedLayout, drawLayoutOptions)}
+              </select>
+            </div>
           </div>
         </div>`;
       }).join("")}
@@ -567,34 +671,37 @@ function bindLinkParsePlatformSection(container, options = {}) {
   const resetButton = options.resetId ? container.querySelector(`#${options.resetId}`) : null;
   const rows = Array.from(container.querySelectorAll("[data-link-parse-platform-row]"));
 
+  const isRowOverridden = row => {
+    const modeSelect = row.querySelector("[data-link-parse-platform]");
+    const drawSelect = row.querySelector("[data-draw-layout-platform]");
+    return Boolean((modeSelect && modeSelect.value !== "INHERIT") || (drawSelect && drawSelect.value));
+  };
+
   const syncRowVisual = (row, mode, instant = false) => {
-    const overridden = mode !== "INHERIT";
-    row.classList.toggle("is-overridden", overridden);
     const select = row.querySelector("[data-link-parse-platform]");
-    if (select && select.value !== mode) select.value = mode;
+    if (mode !== undefined && select && select.value !== mode) select.value = mode;
+    const activeMode = select ? (select.value || "INHERIT") : "INHERIT";
     const bar = row.querySelector("[data-lp-platform-pills]");
-    if (bar) {
+    if (bar && mode !== undefined) {
       bar.querySelectorAll("[data-lp-platform-mode]").forEach(btn => {
-        const active = btn.dataset.lpPlatformMode === mode;
+        const active = btn.dataset.lpPlatformMode === activeMode;
         btn.classList.toggle("active", active);
         btn.setAttribute("aria-pressed", active ? "true" : "false");
       });
       syncDialogGlide(bar, instant);
     }
+    row.classList.toggle("is-overridden", isRowOverridden(row));
   };
 
   const refreshResetButton = () => {
     if (!resetButton) return;
-    const hasOverride = rows.some(row => {
-      const select = row.querySelector("[data-link-parse-platform]");
-      return select && select.value !== "INHERIT";
-    });
-    resetButton.disabled = !hasOverride;
+    resetButton.disabled = !rows.some(isRowOverridden);
   };
 
   rows.forEach(row => {
     const select = row.querySelector("[data-link-parse-platform]");
     const bar = row.querySelector("[data-lp-platform-pills]");
+    const drawSelect = row.querySelector("[data-draw-layout-platform]");
     if (select) {
       select.onchange = () => {
         syncRowVisual(row, select.value || "INHERIT", false);
@@ -610,11 +717,21 @@ function bindLinkParsePlatformSection(container, options = {}) {
         };
       });
     }
+    if (drawSelect) {
+      drawSelect.onchange = () => {
+        syncRowVisual(row, undefined, false);
+        refreshResetButton();
+      };
+    }
   });
 
   if (resetButton) {
     resetButton.onclick = () => {
-      rows.forEach(row => syncRowVisual(row, "INHERIT", false));
+      rows.forEach(row => {
+        const drawSelect = row.querySelector("[data-draw-layout-platform]");
+        if (drawSelect) drawSelect.value = "";
+        syncRowVisual(row, "INHERIT", false);
+      });
       refreshResetButton();
     };
   }
@@ -654,25 +771,46 @@ function collectLinkParsePlatformModes(container) {
   return result;
 }
 
+function collectDrawPlatformLayouts(container) {
+  const result = {};
+  if (!container) return result;
+  container.querySelectorAll("[data-draw-layout-platform]").forEach(select => {
+    const platformId = String(select.dataset.drawLayoutPlatform || "").trim().toLowerCase();
+    const layout = String(select.value || "").trim();
+    if (platformId && layout && layout.toUpperCase() !== "INHERIT") {
+      result[platformId] = layout;
+    }
+  });
+  return result;
+}
+
 function linkParseCell(target) {
   const source = target.linkParseConfigSource === "CUSTOM" ? "当前目标配置" : "全局回退";
-  const overrides = Object.entries(normalizedLinkParsePlatformModes(target.linkParsePlatformModes));
-  if (!overrides.length) {
+  const modeOverrides = Object.entries(normalizedLinkParsePlatformModes(target.linkParsePlatformModes));
+  const drawOverrides = Object.entries(normalizedDrawPlatformLayouts(target.drawPlatformLayouts));
+  if (!modeOverrides.length && !drawOverrides.length) {
     return cell(linkParseModeLabel(target.effectiveLinkParseTriggerMode), source);
   }
-  const fullTitle = overrides
-    .map(([platformId, mode]) => `${platformId}: ${linkParseModeLabel(mode)}`)
-    .join("；");
-  const visible = overrides.slice(0, 2);
-  const rest = overrides.length - visible.length;
+  const overrideItems = [
+    ...modeOverrides.map(([platformId, mode]) => ({
+      text: `${platformId} · ${linkParseModeLabel(mode)}`,
+      title: `${platformId} 链接解析: ${linkParseModeLabel(mode)}`,
+    })),
+    ...drawOverrides.map(([platformId, layout]) => ({
+      text: `${platformId} · ${drawLayoutDisplayName(layout)}`,
+      title: `${platformId} 绘图主题: ${drawLayoutDisplayName(layout)}`,
+    })),
+  ];
+  const fullTitle = overrideItems.map(item => item.title).join("；");
+  const visible = overrideItems.slice(0, 2);
+  const rest = overrideItems.length - visible.length;
   const tagsHtml = `<div class="link-parse-override-tags" title="${attr(fullTitle)}">${
-    visible.map(([platformId, mode]) =>
-      `<span class="link-parse-override-tag">${esc(platformId)} · ${esc(linkParseModeLabel(mode))}</span>`
-    ).join("")
+    visible.map(item => `<span class="link-parse-override-tag">${esc(item.text)}</span>`).join("")
   }${rest > 0 ? `<span class="link-parse-override-tag more">+${rest}</span>` : ""}</div>`;
+  const pluginCount = new Set([...modeOverrides.map(([p]) => p), ...drawOverrides.map(([p]) => p)]).size;
   return `<div class="cell-stack">
     <span class="primary-line">${esc(linkParseModeLabel(target.effectiveLinkParseTriggerMode))}</span>
-    <span class="sub-line">${esc(source)} · ${overrides.length} 个插件覆盖</span>
+    <span class="sub-line">${esc(source)} · ${pluginCount} 个插件覆盖</span>
     ${tagsHtml}
   </div>`;
 }
@@ -1052,16 +1190,23 @@ function linkParseBadgeHtml(target) {
   const modeText = linkParseModeLabel(target.effectiveLinkParseTriggerMode);
   const custom = target.linkParseConfigSource === "CUSTOM";
   const modeCode = String(target.effectiveLinkParseTriggerMode || "DISABLED");
-  const overrides = Object.entries(normalizedLinkParsePlatformModes(target.linkParsePlatformModes));
+  const modeOverrides = Object.entries(normalizedLinkParsePlatformModes(target.linkParsePlatformModes));
+  const drawOverrides = Object.entries(normalizedDrawPlatformLayouts(target.drawPlatformLayouts));
+  const overrideCount = new Set([...modeOverrides.map(([p]) => p), ...drawOverrides.map(([p]) => p)]).size;
   const tone = modeCode === "ALWAYS" ? "is-always" : modeCode === "MENTION_ONLY" ? "is-mention" : "is-off";
-  const overrideSummary = overrides.length
-    ? `；插件覆盖：${overrides.map(([platformId, mode]) => `${platformId}=${linkParseModeLabel(mode)}`).join("，")}`
-    : "";
+  const summaryParts = [];
+  if (modeOverrides.length) {
+    summaryParts.push(`链接解析覆盖：${modeOverrides.map(([platformId, mode]) => `${platformId}=${linkParseModeLabel(mode)}`).join("，")}`);
+  }
+  if (drawOverrides.length) {
+    summaryParts.push(`绘图主题覆盖：${drawOverrides.map(([platformId, layout]) => `${platformId}=${drawLayoutDisplayName(layout)}`).join("，")}`);
+  }
+  const overrideSummary = summaryParts.length ? `；${summaryParts.join("；")}` : "";
   return `<span class="at-lp-chip ${tone}" title="链接解析策略：${attr(modeText)}（${custom ? "自定义" : "全局回退"}）${attr(overrideSummary)}">
     <svg class="ui-svg-icon sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
     <b>${esc(modeText)}</b>
     <small>${custom ? "自定义" : "全局"}</small>
-    ${overrides.length ? `<small class="is-plugin-override">+${overrides.length} 插件</small>` : ""}
+    ${overrideCount ? `<small class="is-plugin-override">+${overrideCount} 插件</small>` : ""}
   </span>`;
 }
 
@@ -1309,6 +1454,7 @@ async function loadEntities(force) {
   const [publishers, subscribers] = await Promise.all([
     force || !state.cache.publishers ? api("/publishers") : state.cache.publishers,
     force || !state.cache.subscribers ? api("/subscribers") : state.cache.subscribers,
+    loadDrawLayouts(force),
   ]);
   if (!isCurrentPageRequest(request)) return;
   entitySelections.publisher.reconcileAvailable(publishers.map(row => row.id));
@@ -1838,10 +1984,16 @@ function renderPublisherCursors(rows) {
 
 async function openSubscriberDetail(id) {
   if (!state.cache.subscribers) state.cache.subscribers = await api("/subscribers");
+  const drawLayoutOptions = await loadDrawLayouts(false);
   const item = state.cache.subscribers.find(row => Number(row.id) === Number(id));
   if (!item) throw new Error("消息目标不存在");
   const linkParseSource = item.linkParseConfigSource === "CUSTOM" ? "当前目标配置" : "全局回退";
-  const platformOverrides = Object.entries(normalizedLinkParsePlatformModes(item.linkParsePlatformModes));
+  const platformModeMap = normalizedLinkParsePlatformModes(item.linkParsePlatformModes);
+  const platformDrawMap = normalizedDrawPlatformLayouts(item.drawPlatformLayouts);
+  const overridePlatforms = Array.from(new Set([
+    ...Object.keys(platformModeMap),
+    ...Object.keys(platformDrawMap),
+  ])).sort((a, b) => a.localeCompare(b));
   openModal("消息目标详情", `
     <div class="entity-detail">
       ${modalEntityBannerHtml(item, "subscriber")}
@@ -1864,19 +2016,20 @@ async function openSubscriberDetail(id) {
       <section class="plugin-detail-section">
         <div class="entity-detail-head">
           <h3>按插件单独规则</h3>
-          <span class="entity-detail-count">${platformOverrides.length} 项</span>
+          <span class="entity-detail-count">${overridePlatforms.length} 项</span>
         </div>
-        ${platformOverrides.length
+        ${overridePlatforms.length
           ? `<div class="entity-detail-table-wrap">
               <table class="entity-detail-table">
-                <thead><tr><th>解析插件平台</th><th>触发方式</th></tr></thead>
-                <tbody>${platformOverrides.map(([platformId, mode]) => `<tr>
+                <thead><tr><th>插件平台</th><th>链接解析触发方式</th><th>绘图主题</th></tr></thead>
+                <tbody>${overridePlatforms.map(platformId => `<tr>
                   <td>${platformTag(platformId, platformId)}</td>
-                  <td><span class="primary-line">${esc(linkParseModeLabel(mode))}</span></td>
+                  <td><span class="primary-line">${esc(platformModeMap[platformId] ? linkParseModeLabel(platformModeMap[platformId]) : "跟随目标默认")}</span></td>
+                  <td><span class="primary-line">${esc(platformDrawMap[platformId] ? drawLayoutDisplayName(platformDrawMap[platformId], drawLayoutOptions) : "跟随全局设置")}</span></td>
                 </tr>`).join("")}</tbody>
               </table>
             </div>`
-          : entityDetailEmpty("未单独配置插件规则", "所有支持链接解析的插件当前均跟随该目标的默认触发方式。")}
+          : entityDetailEmpty("未单独配置插件规则", "所有插件当前均跟随该目标的默认触发方式与全局绘图主题。")}
       </section>
     </div>
   `, null, {
@@ -2371,13 +2524,15 @@ async function openCreateSubscriber() {
   const modalSeq = ++createSubscriberModalSeq;
   let modalClosed = false;
   const isModalActive = () => !modalClosed && createSubscriberModalSeq === modalSeq && !!$("newTargetCandidateList");
-  const [existingSubscribers, targetPlatforms, linkParseResolvers] = await Promise.all([
+  const [existingSubscribers, targetPlatforms, linkParseResolvers, publisherPlatforms, drawLayoutOptions] = await Promise.all([
     loadSubscriberTargets(false),
     loadSubscriberTargetPlatforms(false),
     loadLinkParseResolvers(true),
+    loadPublisherPlatforms(true),
+    loadDrawLayouts(true),
   ]);
   const fallbackTargets = targetPlatforms.length ? targetPlatforms : [{ platformId: "qq", pluginName: "手动", supportedTypes: ["GROUP", "USER"] }];
-  const resolverRows = mergeLinkParseResolverRows(linkParseResolvers, {});
+  const resolverRows = mergeLinkParseResolverRows(linkParseResolvers, {}, publisherPlatforms, {});
   let targetController;
 
   const platformPillsHtml = fallbackTargets.map((p, idx) => {
@@ -2450,7 +2605,7 @@ async function openCreateSubscriber() {
         </div>
       </div>
 
-      ${resolverRows.length ? linkParsePlatformSectionHtml(resolverRows, {}, "跟随目标默认（全局回退）", "newTargetLinkParse") : ""}
+      ${resolverRows.length ? linkParsePlatformSectionHtml(resolverRows, {}, "跟随目标默认（全局回退）", "newTargetLinkParse", drawLayoutOptions, {}) : ""}
 
       <div class="at-toggle-card" id="newTargetChainCard">
         <div class="publisher-follow-copy">
@@ -2469,6 +2624,7 @@ async function openCreateSubscriber() {
     const targetKind = $("newTargetKind").value;
     const mode = $("newTargetLinkParse").value;
     const platformModes = collectLinkParsePlatformModes($("modalBody"));
+    const drawPlatformLayouts = collectDrawPlatformLayouts($("modalBody"));
     const chainSub = Boolean($("newTargetChainSub")?.checked);
     if (!platformId || !targetKind || selectedTargets.length === 0) throw new Error("请选择或填写至少一个消息目标");
     let lastCreatedId = null;
@@ -2484,6 +2640,7 @@ async function openCreateSubscriber() {
       if (target.name) payload.name = target.name;
       if (mode !== "INHERIT") payload.linkParseTriggerMode = mode;
       if (Object.keys(platformModes).length) payload.linkParsePlatformModes = platformModes;
+      if (Object.keys(drawPlatformLayouts).length) payload.drawPlatformLayouts = drawPlatformLayouts;
       const res = await api("/subscribers", { method: "POST", body: JSON.stringify(payload) });
       if (res?.id) lastCreatedId = Number(res.id);
     }
@@ -2858,9 +3015,11 @@ async function openEditPublisher(id) {
 }
 
 async function openEditSubscriber(id) {
-  const [subscribers, resolvers] = await Promise.all([
+  const [subscribers, resolvers, publisherPlatforms, drawLayoutOptions] = await Promise.all([
     state.cache.subscribers ? Promise.resolve(state.cache.subscribers) : api("/subscribers"),
     loadLinkParseResolvers(true),
+    loadPublisherPlatforms(true),
+    loadDrawLayouts(true),
   ]);
   state.cache.subscribers = subscribers;
   const item = state.cache.subscribers.find(row => Number(row.id) === Number(id));
@@ -2868,7 +3027,8 @@ async function openEditSubscriber(id) {
   const normalizedState = item.state === "DISABLED" ? "DELIVERY_PAUSED" : item.state;
   const currentLinkParse = item.linkParseConfigSource === "CUSTOM" ? item.linkParseTriggerMode : "INHERIT";
   const configuredPlatformModes = normalizedLinkParsePlatformModes(item.linkParsePlatformModes);
-  const resolverRows = mergeLinkParseResolverRows(resolvers, configuredPlatformModes);
+  const configuredDrawLayouts = normalizedDrawPlatformLayouts(item.drawPlatformLayouts);
+  const resolverRows = mergeLinkParseResolverRows(resolvers, configuredPlatformModes, publisherPlatforms, configuredDrawLayouts);
   const fallbackEffectiveLabel = item.linkParseConfigSource === "CUSTOM"
     ? "全局回退"
     : linkParseModeLabel(item.effectiveLinkParseTriggerMode);
@@ -2905,12 +3065,13 @@ async function openEditSubscriber(id) {
         <span class="inline-note">选择「使用全局回退」会清除当前目标的默认覆盖配置（不影响下方按插件单独设置的规则）。当前默认生效：<strong id="editSubLpEffective">${esc(resolveDefaultEffectiveText(currentLinkParse))}</strong></span>
       </div>
 
-      ${linkParsePlatformSectionHtml(resolverRows, configuredPlatformModes, resolveInheritSelectLabel(currentLinkParse), "editSubLinkParse")}
+      ${linkParsePlatformSectionHtml(resolverRows, configuredPlatformModes, resolveInheritSelectLabel(currentLinkParse), "editSubLinkParse", drawLayoutOptions, configuredDrawLayouts)}
     </div>
   `, async () => {
     const body = {
       state: $("entityState").value,
       linkParsePlatformModes: collectLinkParsePlatformModes($("modalBody")),
+      drawPlatformLayouts: collectDrawPlatformLayouts($("modalBody")),
     };
     const mode = $("subscriberLinkParse").value;
     if (mode === "INHERIT") body.clearLinkParseTrigger = true;

@@ -7,6 +7,9 @@ import top.colter.dynamic.core.plugin.MessageFormatDescriptor
 import top.colter.dynamic.core.plugin.MessageButtonLimits
 import top.colter.dynamic.core.plugin.MessageFormatProvider
 import top.colter.dynamic.util.displayValue
+import top.colter.dynamic.draw.DrawLayoutRegistry
+import top.colter.dynamic.repository.TargetDrawLayoutRepository
+import top.colter.dynamic.repository.normalizeDrawLayoutPlatformId
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
@@ -1398,18 +1401,28 @@ public class AdminService(
         val subscriptions = SubscriptionRepository.findAll()
         val subscriptionCounts = subscriptions.groupingBy { it.subscriberId }.eachCount()
         val linkParseConfigs = LinkParseTargetConfigRepository.findAll().associateBy { it.address.stableValue() }
+        val drawLayoutsByTarget = TargetDrawLayoutRepository.findAllByTargetKey()
         val fallbackTriggerMode = configProvider().linkParsing.fallbackTriggerMode
         return SubscriberRepository.findAll()
             .sortedWith(compareBy<Subscriber> { it.platformId.value }.thenBy { it.kind.name }.thenBy { it.externalId })
             .map { subscriber ->
-                val linkParseConfig = linkParseConfigs[subscriber.address.stableValue()]
+                val targetKey = subscriber.address.stableValue()
+                val linkParseConfig = linkParseConfigs[targetKey]
                 subscriber.toDto(
                     subscriptionCount = subscriptionCounts[subscriber.id]?.toLong() ?: 0,
                     linkParseTriggerMode = linkParseConfig?.triggerMode,
                     linkParsePlatformModes = linkParseConfig?.platformTriggerModes.orEmpty(),
+                    drawPlatformLayouts = drawLayoutsByTarget[targetKey].orEmpty(),
                     fallbackTriggerMode = fallbackTriggerMode,
                 )
             }
+    }
+
+    public fun drawLayouts(): DrawLayoutsResponse {
+        return DrawLayoutsResponse(
+            currentLayout = configProvider().draw.layout,
+            layouts = DrawLayoutRegistry.options().map { DrawLayoutOptionDto(id = it.value, name = it.label) },
+        )
     }
 
     public fun linkParseResolvers(): List<LinkParseResolverDto> {
@@ -1518,6 +1531,7 @@ public class AdminService(
             ?: SubscriberState.ACTIVE
         val triggerMode = parseLinkParseTriggerModeOrNull(request.linkParseTriggerMode)
         val platformModes = request.linkParsePlatformModes?.let(::parseLinkParsePlatformModes)
+        val drawPlatformLayouts = request.drawPlatformLayouts?.let(::parseDrawPlatformLayouts)
         val upsert = SubscriberRepository.upsert(
             address = address,
             name = name,
@@ -1538,13 +1552,22 @@ public class AdminService(
                 updatedBy = "web-admin",
             )
         }
+        if (drawPlatformLayouts != null && drawPlatformLayouts.isNotEmpty()) {
+            TargetDrawLayoutRepository.replacePlatformLayouts(
+                address = address,
+                platformLayouts = drawPlatformLayouts,
+                updatedBy = "web-admin",
+            )
+        }
         val linkParseConfig = LinkParseTargetConfigRepository.findByAddress(address)
+        val savedDrawLayouts = TargetDrawLayoutRepository.findByAddress(address)
         logger.info {
             "后台消息目标已${upsert.operationLabel()}：subscriberId=${upsert.value.id}，target=${address.displayValue()}，state=${upsert.value.state}"
         }
         return upsert.value.toDto(
             linkParseTriggerMode = linkParseConfig?.triggerMode,
             linkParsePlatformModes = linkParseConfig?.platformTriggerModes.orEmpty(),
+            drawPlatformLayouts = savedDrawLayouts,
             fallbackTriggerMode = configProvider().linkParsing.fallbackTriggerMode,
         )
     }
@@ -1562,6 +1585,12 @@ public class AdminService(
             emptyMap()
         } else {
             request.linkParsePlatformModes?.let(::parseLinkParsePlatformModes)
+        }
+        val shouldUpdateDrawLayouts = request.clearDrawPlatformLayouts || request.drawPlatformLayouts != null
+        val nextDrawLayouts = if (request.clearDrawPlatformLayouts) {
+            emptyMap()
+        } else {
+            request.drawPlatformLayouts?.let(::parseDrawPlatformLayouts)
         }
         val updated = subscriber.copy(
             name = request.name?.trim()?.takeIf { it.isNotBlank() } ?: subscriber.name,
@@ -1586,13 +1615,22 @@ public class AdminService(
                 updatedBy = "web-admin",
             )
         }
+        if (shouldUpdateDrawLayouts) {
+            TargetDrawLayoutRepository.replacePlatformLayouts(
+                address = updated.address,
+                platformLayouts = nextDrawLayouts.orEmpty(),
+                updatedBy = "web-admin",
+            )
+        }
         val linkParseConfig = LinkParseTargetConfigRepository.findByAddress(updated.address)
+        val savedDrawLayouts = TargetDrawLayoutRepository.findByAddress(updated.address)
         logger.info {
             "后台消息目标已更新：subscriberId=$id，target=${updated.address.displayValue()}，state=${updated.state}"
         }
         return (SubscriberRepository.findById(id) ?: updated).toDto(
             linkParseTriggerMode = linkParseConfig?.triggerMode,
             linkParsePlatformModes = linkParseConfig?.platformTriggerModes.orEmpty(),
+            drawPlatformLayouts = savedDrawLayouts,
             fallbackTriggerMode = configProvider().linkParsing.fallbackTriggerMode,
         )
     }
@@ -1607,12 +1645,14 @@ public class AdminService(
         )
         SubscriberRepository.replace(updated)
         val linkParseConfig = LinkParseTargetConfigRepository.findByAddress(updated.address)
+        val savedDrawLayouts = TargetDrawLayoutRepository.findByAddress(updated.address)
         logger.info {
             "后台消息目标资料已刷新：subscriberId=$id，target=${updated.address.displayValue()}"
         }
         return updated.toDto(
             linkParseTriggerMode = linkParseConfig?.triggerMode,
             linkParsePlatformModes = linkParseConfig?.platformTriggerModes.orEmpty(),
+            drawPlatformLayouts = savedDrawLayouts,
             fallbackTriggerMode = configProvider().linkParsing.fallbackTriggerMode,
         )
     }
@@ -1632,6 +1672,7 @@ public class AdminService(
                 mutation.changed
         }
         LinkParseTargetConfigRepository.deleteByAddress(subscriber.address)
+        TargetDrawLayoutRepository.deleteByAddress(subscriber.address)
         val removed = SubscriberRepository.deleteById(subscriber.id)
         if (removed) {
             logger.info {
@@ -1674,6 +1715,7 @@ public class AdminService(
         val subscribers = SubscriberRepository.findAll().associateBy { it.id }
         val rules = DynamicFilterRuleRepository.findBySubscriptionIds(selectedSubscriptions.map { it.id })
         val drawThemes = PublisherDrawThemeRepository.findAll().associateBy { it.publisherId }
+        val drawLayoutsByTarget = TargetDrawLayoutRepository.findAllByTargetKey()
         return SubscriptionExportDocument(
             exportedAtEpochSeconds = System.currentTimeMillis() / 1_000,
             subscriptions = selectedSubscriptions.map { subscription ->
@@ -1682,6 +1724,7 @@ public class AdminService(
                 val subscriber = subscribers[subscription.subscriberId]
                     ?: throw NoSuchElementException("订阅缺少消息目标：subscriptionId=${subscription.id}")
                 val linkParseConfig = LinkParseTargetConfigRepository.findByAddress(subscriber.address)
+                val targetDrawLayouts = drawLayoutsByTarget[subscriber.address.stableValue()].orEmpty()
                 SubscriptionExportItem(
                     publisher = SubscriptionExportPublisher(
                         platformId = publisher.platformId.value,
@@ -1704,6 +1747,7 @@ public class AdminService(
                         .map { SubscriptionExportFilterRule(action = it.action, condition = it.condition) },
                     linkParseTriggerMode = linkParseConfig?.triggerMode?.name,
                     linkParsePlatformModes = linkParseConfig?.platformTriggerModes?.mapValues { it.value.name }.orEmpty(),
+                    drawPlatformLayouts = targetDrawLayouts,
                 )
             },
         )
@@ -1836,6 +1880,7 @@ public class AdminService(
         filterRules.forEach { DynamicFilterRuleRepository.validateCondition(it.condition) }
         parseLinkParseTriggerModeOrNull(item.linkParseTriggerMode)
         parseLinkParsePlatformModes(item.linkParsePlatformModes)
+        parseDrawPlatformLayouts(item.drawPlatformLayouts)
         item.publisher.themeColors
             ?.trim()
             ?.takeIf { it.isNotBlank() }
@@ -1885,6 +1930,7 @@ public class AdminService(
     ): CreateSubscriptionResponse {
         val triggerMode = parseLinkParseTriggerModeOrNull(request.subscriberLinkParseTriggerMode)
         val platformModes = request.subscriberLinkParsePlatformModes?.let(::parseLinkParsePlatformModes)
+        val drawPlatformLayouts = request.subscriberDrawPlatformLayouts?.let(::parseDrawPlatformLayouts)
         val warnings = mutableListOf<String>()
         val publisherUpsert = if (request.publisherId != null) {
             val publisher = PublisherRepository.findById(request.publisherId)
@@ -2011,6 +2057,14 @@ public class AdminService(
                 address = subscriberUpsert.value.address,
                 resolverPlatformId = platformId,
                 triggerMode = mode,
+                updatedBy = "web-admin",
+            )
+        }
+        drawPlatformLayouts?.forEach { (platformId, layout) ->
+            TargetDrawLayoutRepository.upsertPlatformLayout(
+                address = subscriberUpsert.value.address,
+                sourcePlatformId = platformId,
+                drawLayout = layout,
                 updatedBy = "web-admin",
             )
         }
@@ -3180,6 +3234,7 @@ private fun Subscriber.toDto(
     subscriptionCount: Long = 0,
     linkParseTriggerMode: LinkParseTriggerMode? = null,
     linkParsePlatformModes: Map<String, LinkParseTriggerMode> = emptyMap(),
+    drawPlatformLayouts: Map<String, String> = emptyMap(),
     fallbackTriggerMode: LinkParseTriggerMode = LinkParseTriggerMode.MENTION_ONLY,
 ): SubscriberDto = SubscriberDto(
     id = id,
@@ -3201,6 +3256,9 @@ private fun Subscriber.toDto(
     linkParsePlatformModes = linkParsePlatformModes.entries
         .sortedBy { it.key }
         .associate { it.key to it.value.name },
+    drawPlatformLayouts = drawPlatformLayouts.entries
+        .sortedBy { it.key }
+        .associate { it.key to it.value },
 )
 
 private fun Collection<MessageTargetWithPlugin>.toSubscriberTargetDto(): SubscriberTargetDto {
@@ -3579,6 +3637,27 @@ private fun parseLinkParsePlatformModes(raw: Map<String, String>): Map<String, L
         .associateTo(linkedMapOf()) { it.key to it.value }
 }
 
+private fun parseDrawPlatformLayouts(raw: Map<String, String>): Map<String, String> {
+    val parsed = linkedMapOf<String, String>()
+    val seenKeys = linkedSetOf<String>()
+    raw.forEach { (rawKey, rawValue) ->
+        val platformId = normalizeDrawLayoutPlatformId(rawKey)
+        require(platformId.isNotBlank()) { "drawPlatformLayouts 平台 ID 不能为空" }
+        require(seenKeys.add(platformId)) { "drawPlatformLayouts 平台 ID 重复：$platformId" }
+        val normalizedLayout = rawValue.trim()
+        if (normalizedLayout.isBlank() || normalizedLayout.equals("INHERIT", ignoreCase = true)) {
+            return@forEach
+        }
+        require(DrawLayoutRegistry.hasSuite(normalizedLayout)) {
+            "绘图主题无效：$normalizedLayout，可选：${DrawLayoutRegistry.options().joinToString("|") { it.value }}"
+        }
+        parsed[platformId] = normalizedLayout
+    }
+    return parsed.entries
+        .sortedBy { it.key }
+        .associateTo(linkedMapOf()) { it.key to it.value }
+}
+
 private data class LegacyDynamicSubscriptionParseResult(
     val document: SubscriptionExportDocument,
     val warnings: List<String> = emptyList(),
@@ -3874,6 +3953,7 @@ private fun SubscriptionExportItem.toCreateSubscriptionRequest(): CreateSubscrip
         subscriberAccountId = targetAddress.accountId,
         subscriberLinkParseTriggerMode = linkParseTriggerMode,
         subscriberLinkParsePlatformModes = linkParsePlatformModes.takeIf { it.isNotEmpty() },
+        subscriberDrawPlatformLayouts = drawPlatformLayouts.takeIf { it.isNotEmpty() },
         publisherPlatform = publisherKey.platformId.value,
         publisherKind = publisherKey.kind.name,
         publisherExternalId = publisherKey.externalId,

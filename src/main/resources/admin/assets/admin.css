@@ -11045,6 +11045,34 @@
       width: 100%;
       min-width: 0;
     }
+    :root:not([data-ui-style="atelier"]) .at-lp-platform-row.has-draw-layout {
+      grid-template-columns: 1fr;
+      align-items: stretch;
+      gap: 8px;
+      padding: 10px 12px;
+    }
+    :root:not([data-ui-style="atelier"]) .at-lp-platform-controls {
+      display: grid;
+      gap: 7px;
+      min-width: 0;
+    }
+    :root:not([data-ui-style="atelier"]) .at-lp-platform-control {
+      display: grid;
+      grid-template-columns: 64px minmax(0, 1fr);
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    :root:not([data-ui-style="atelier"]) .at-lp-control-label {
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    :root:not([data-ui-style="atelier"]) .at-lp-draw-layout-select {
+      width: 100%;
+      min-width: 0;
+    }
     :root:not([data-ui-style="atelier"]) .at-lp-platform-empty {
       padding: 10px 12px;
       border: 1px dashed var(--line-strong);

@@ -563,6 +563,10 @@ public fun Application.adminModule(context: AdminServerContext) {
                 if (!call.ensureAuthorized(context)) return@get
                 call.respondApi { context.service.linkParseResolvers() }
             }
+            get("/draw-layouts") {
+                if (!call.ensureAuthorized(context)) return@get
+                call.respondApi { context.service.drawLayouts() }
+            }
             get("/subscriber-targets") {
                 if (!call.ensureAuthorized(context)) return@get
                 call.respondApi {
