@@ -64,6 +64,9 @@ function pageState() {
       includeAdditionalCard: null,
       includeRepost: null,
       themeColors: "",
+      drawLayout: "",
+      currentDrawLayout: "",
+      drawLayouts: [],
       useCustomJson: false,
       customJson: "",
       result: null,
@@ -85,13 +88,18 @@ export async function mount(nextCtx) {
   const state = pageState();
   const [catalog, presets] = await Promise.all([
     api("/template-catalog"),
-    state.presetsLoaded ? null : api("/test/presets"),
+    api("/test/presets"),
   ]);
   if (!isTestingPageMounted() || root !== host) return;
   templateCatalog = catalog;
   messageTemplateEditor = createMessageTemplateEditor({ esc, attr, document, catalog: templateCatalog });
+  state.presets = presets?.presets || state.presets || [];
+  state.drawLayouts = presets?.drawLayouts || [];
+  state.currentDrawLayout = presets?.currentDrawLayout || state.drawLayouts[0]?.id || "default";
+  if (state.drawLayout && !state.drawLayouts.some(item => item.id === state.drawLayout)) {
+    state.drawLayout = "";
+  }
   if (!state.presetsLoaded) {
-    state.presets = presets?.presets || [];
     state.presetId = state.presetId || presets?.defaultPresetId || state.presets[0]?.id || "";
     state.presetsLoaded = true;
   }
@@ -206,6 +214,21 @@ function renderLayout() {
                 ${option("", "原始消息计划", state.sinkPluginId || "")}
                 ${(templateCatalog?.sinks || []).map(sink => option(sink.id, sink.name, state.sinkPluginId || "")).join("")}
               </select></label>
+            </div>
+
+            <div class="testing-control-group testing-layout-group${state.drawLayout ? " is-overridden" : ""}">
+              <div class="testing-section-head">
+                <div>
+                  <strong>绘图主题</strong>
+                  <span>仅测试台临时生效，不影响全局设置。</span>
+                </div>
+              </div>
+              <label class="field">
+                <span>布局套装</span>
+                <select id="testingDrawLayout">
+                  ${drawLayoutOptionsHtml(state.drawLayouts, state.currentDrawLayout, state.drawLayout)}
+                </select>
+              </label>
             </div>
 
             <div class="testing-control-group" data-testing-mock-field>
@@ -432,6 +455,13 @@ function bindControls() {
     const node = root.querySelector(selector);
     if (node) node.onchange = readControls;
   });
+  const drawLayoutSelect = root.querySelector("#testingDrawLayout");
+  if (drawLayoutSelect) {
+    drawLayoutSelect.onchange = () => {
+      readControls();
+      syncDrawLayoutControls();
+    };
+  }
   const customToggle = root.querySelector("#testingUseCustomJson");
   if (customToggle) {
     customToggle.onchange = () => {
@@ -446,6 +476,7 @@ function readControls() {
   state.mode = root.querySelector("input[name='testingMode']:checked")?.value || state.mode || "MOCK";
   state.purpose = root.querySelector("#testingPurpose")?.value || "";
   state.sinkPluginId = root.querySelector("#testingSink")?.value || "";
+  state.drawLayout = root.querySelector("#testingDrawLayout")?.value || "";
   state.presetId = root.querySelector("#testingPreset")?.value || state.presetId;
   state.link = root.querySelector("#testingLink")?.value.trim() || "";
   state.template = root.querySelector("#testingTemplate")?.value || "";
@@ -473,6 +504,13 @@ function syncPresetControls() {
   setControlChecked("#testingIncludeArticleCard", state.includeArticleCard, root);
   setControlChecked("#testingIncludeAdditionalCard", state.includeAdditionalCard, root);
   setControlChecked("#testingIncludeRepost", state.includeRepost, root);
+}
+
+function syncDrawLayoutControls() {
+  const state = pageState();
+  setControlValue("#testingDrawLayout", state.drawLayout, root);
+  const group = root.querySelector(".testing-layout-group");
+  if (group) group.classList.toggle("is-overridden", Boolean(state.drawLayout));
 }
 
 function syncTemplateControls() {
@@ -566,6 +604,7 @@ function buildPreviewRequest() {
     template: state.template,
     purpose: state.purpose || null,
     sinkPluginId: state.sinkPluginId || null,
+    drawLayout: state.drawLayout || null,
   };
   if (state.mode === "MOCK" && state.useCustomJson) {
     request.customUpdate = parseCustomJson();
@@ -608,12 +647,14 @@ async function fillJsonFromCurrentPreset() {
       presetId: state.presetId,
       presetOptions: presetOptionsRequest(),
       template: state.template,
+      drawLayout: state.drawLayout || null,
     }),
   });
   if (!result.update) throw new Error("当前预设没有生成 SourceUpdate");
   state.result = result;
   state.activeView = "data";
   state.lastRunAt = new Date().toLocaleString("zh-CN", { hour12: false });
+  state.mediaVersion = String(Date.now());
   state.customJson = JSON.stringify(result.update, null, 2);
   state.useCustomJson = true;
   renderLayout();
@@ -810,6 +851,7 @@ function renderRunSummary() {
     ["模式", modeLabel(result.mode)],
     ["类型", result.resolutionType || "-"],
     ["模板", templateSourceLabel(result.templateSource)],
+    ...(result.drawLayout ? [["绘图主题", resultDrawLayoutSummary(result)]] : []),
     ["耗时", `${Number(result.elapsedMillis || 0)} ms`, true],
     ["消息", `${batches.length} 批 / ${contentCount(batches)} 块`, true],
     ["媒体", `${mediaItems.length} 项`],
@@ -910,6 +952,7 @@ function renderPreviewView(result) {
             <strong>绘图预览</strong>
             <span>${result.drawImage ? "模板中的 {draw} 产物" : "当前结果没有绘图图片"}</span>
           </div>
+          ${result.drawImage && result.drawLayout ? `<span class="pill ${result.drawLayoutOverridden ? "warn" : "info"}">${esc(resultDrawLayoutSummary(result))}</span>` : ""}
         </div>
         ${renderDrawPreview(result)}
       </div>
@@ -1052,6 +1095,7 @@ function renderDataView(result) {
     ["结果类型", result.resolutionType || "-"],
     ["预设", result.mode === "MOCK" ? (preset?.name || "-") : "-"],
     ["模板来源", templateSourceLabel(result.templateSource)],
+    ...(result.drawLayout ? [["绘图主题", resultDrawLayoutSummary(result)]] : []),
     ["耗时", `${Number(result.elapsedMillis || 0)} ms`],
   ];
   return `
@@ -1067,6 +1111,22 @@ function renderDataView(result) {
       ${jsonBlock("SourceUpdate", result.update)}
       ${jsonBlock("LinkPreview", result.preview)}
     </div>`;
+}
+
+function drawLayoutLabel(id, layouts = pageState().drawLayouts) {
+  const match = (layouts || []).find(item => item.id === id);
+  return match?.name || id || "默认布局";
+}
+
+function drawLayoutOptionsHtml(layouts, currentLayout, selectedLayout) {
+  const globalLabel = `跟随全局设置（${drawLayoutLabel(currentLayout, layouts)}）`;
+  const items = (layouts || []).map(item => option(item.id, item.name, selectedLayout || ""));
+  return [option("", globalLabel, selectedLayout || ""), ...items].join("");
+}
+
+function resultDrawLayoutSummary(result) {
+  if (!result?.drawLayout) return "";
+  return `${drawLayoutLabel(result.drawLayout)}${result.drawLayoutOverridden ? "（临时）" : "（全局）"}`;
 }
 
 function presetOptionsHtml(presets, selectedId) {

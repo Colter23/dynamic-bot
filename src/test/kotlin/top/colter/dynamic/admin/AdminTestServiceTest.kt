@@ -13,9 +13,12 @@ import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import top.colter.dynamic.DrawSettings
 import top.colter.dynamic.PushTemplates
 import top.colter.dynamic.TemplateOverrides
 import top.colter.dynamic.LinkParsingConfig
@@ -40,6 +43,7 @@ import top.colter.dynamic.core.link.LinkResolution
 import top.colter.dynamic.core.link.LinkResolver
 import top.colter.dynamic.core.link.ParsedLink
 import top.colter.dynamic.core.plugin.PublisherLookupPlugin
+import top.colter.dynamic.draw.DrawLayoutRegistry
 import top.colter.dynamic.draw.DynamicDrawService
 import top.colter.dynamic.testDynamicUpdate
 import top.colter.dynamic.testPublisher
@@ -470,6 +474,136 @@ class AdminTestServiceTest {
     }
 
     @Test
+    fun presetsShouldIncludeAvailableDrawLayoutsAndCurrentGlobalLayout() {
+        val service = AdminTestService(
+            configProvider = {
+                MainDynamicConfig(
+                    draw = DrawSettings(layout = "folio"),
+                )
+            },
+        )
+
+        val response = service.presets()
+
+        assertEquals("folio", response.currentDrawLayout)
+        val expected = DrawLayoutRegistry.options().map { AdminTestDrawLayoutDto(it.value, it.label) }
+        assertEquals(expected, response.drawLayouts)
+        val ids = response.drawLayouts.map { it.id }
+        assertTrue(listOf("default", "minimal", "starletter", "folio", "soundfield", "relay").all { it in ids })
+    }
+
+    @Test
+    fun mockPreviewShouldOverrideDrawLayoutWithoutMutatingGlobalConfig() = runBlocking {
+        val globalConfig = MainDynamicConfig(
+            templates = PushTemplates(dynamic = "{draw}"),
+            draw = DrawSettings(layout = "default", autoTheme = true, themeColors = "#112233"),
+        )
+        val baseDrawService = RecordingDrawService()
+        val service = AdminTestService(
+            configProvider = { globalConfig },
+            drawService = baseDrawService,
+            storedPublisherResolver = { null },
+        )
+
+        val overridden = service.preview(
+            AdminTestPreviewRequest(
+                mode = "MOCK",
+                presetId = "combo-daily-rich",
+                presetOptions = AdminTestPresetOptions(themeColors = ""),
+                drawLayout = "starletter",
+            )
+        )
+
+        assertEquals("OK", overridden.status)
+        assertEquals("starletter", overridden.drawLayout)
+        assertTrue(overridden.drawLayoutOverridden)
+        val overriddenConfig = baseDrawService.renderedConfigs.last()
+        assertEquals("starletter", overriddenConfig.draw.layout)
+        assertTrue(overriddenConfig.draw.autoTheme)
+        assertEquals("#112233", overriddenConfig.draw.themeColors)
+        assertEquals("default", globalConfig.draw.layout)
+
+        val fallback = service.preview(
+            AdminTestPreviewRequest(
+                mode = "MOCK",
+                presetId = "combo-daily-rich",
+                presetOptions = AdminTestPresetOptions(themeColors = ""),
+            )
+        )
+
+        assertEquals("OK", fallback.status)
+        assertEquals("default", fallback.drawLayout)
+        assertFalse(fallback.drawLayoutOverridden)
+        assertEquals("default", baseDrawService.renderedConfigs.last().draw.layout)
+    }
+
+    @Test
+    fun realLinkPreviewShouldApplyTemporaryDrawLayoutOverride() = runBlocking {
+        val globalConfig = MainDynamicConfig(
+            templates = PushTemplates(
+                linkParsing = TemplateOverrides(
+                    dynamic = "{draw}",
+                    video = "{draw}",
+                    live = "{draw}",
+                    user = "{draw}",
+                    link = "{draw}",
+                ),
+            ),
+            draw = DrawSettings(layout = "default", autoTheme = true, themeColors = "#223344"),
+        )
+        val baseDrawService = RecordingDrawService("D:/tmp/base.png")
+        val factoryCapturedConfigs = mutableListOf<MainDynamicConfig>()
+        val factoryDrawService = FakeDrawService("D:/tmp/relay.png")
+        val service = AdminTestService(
+            resolversProvider = { listOf(FakePreviewLinkResolver()) },
+            configProvider = { globalConfig },
+            drawService = baseDrawService,
+            drawServiceFactory = { effectiveConfigProvider ->
+                factoryCapturedConfigs += effectiveConfigProvider()
+                factoryDrawService
+            },
+            storedPublisherResolver = { null },
+        )
+
+        val response = service.preview(
+            AdminTestPreviewRequest(
+                mode = "REAL_LINK",
+                link = "https://example.com/video/1",
+                drawLayout = "relay",
+            )
+        )
+
+        assertEquals("OK", response.status)
+        assertEquals("relay", response.drawLayout)
+        assertTrue(response.drawLayoutOverridden)
+        assertEquals("D:/tmp/relay.png", response.drawImage?.uri)
+        assertEquals(0, baseDrawService.renderedConfigs.size)
+        assertEquals(1, factoryDrawService.renderCalls)
+        assertEquals("relay", factoryCapturedConfigs.single().draw.layout)
+        assertTrue(factoryCapturedConfigs.single().draw.autoTheme)
+        assertEquals("#223344", factoryCapturedConfigs.single().draw.themeColors)
+        assertEquals("default", globalConfig.draw.layout)
+    }
+
+    @Test
+    fun previewShouldRejectUnknownDrawLayout() = runBlocking {
+        val service = AdminTestService(
+            drawService = FakeDrawService(),
+            storedPublisherResolver = { null },
+        )
+
+        val error = assertFailsWith<IllegalArgumentException> {
+            service.preview(
+                AdminTestPreviewRequest(
+                    mode = "MOCK",
+                    drawLayout = "unknown-layout",
+                )
+            )
+        }
+        assertTrue("unknown-layout" in error.message.orEmpty())
+    }
+
+    @Test
     fun apiShouldServeAdminTestPreviewBehindAuthorization() = testApplication {
         application {
             adminModule(testContext())
@@ -482,7 +616,7 @@ class AdminTestServiceTest {
         val authorized = client.post("/api/test/preview") {
             header(HttpHeaders.Authorization, "Bearer test-token")
             contentType(ContentType.Application.Json)
-            setBody("""{"mode":"MOCK","template":"{name}"}""")
+            setBody("""{"mode":"MOCK","template":"{name}","drawLayout":"folio"}""")
         }
 
         assertEquals(HttpStatusCode.Unauthorized, unauthorized.status)
@@ -490,6 +624,8 @@ class AdminTestServiceTest {
         val body = authorized.bodyAsText()
         assertTrue(body.contains("\"resolutionType\":\"MOCK_SOURCE_UPDATE\""))
         assertTrue(body.contains("日常测试 UP"))
+        assertTrue(body.contains("\"drawLayout\":\"folio\""))
+        assertTrue(body.contains("\"drawLayoutOverridden\":true"))
     }
 
     @Test
@@ -508,6 +644,9 @@ class AdminTestServiceTest {
         val body = authorized.bodyAsText()
         assertTrue(body.contains("\"defaultPresetId\":\"combo-daily-rich\""))
         assertTrue(body.contains("\"id\":\"combo-repost-rich\""))
+        assertTrue(body.contains("\"currentDrawLayout\":\"default\""))
+        assertTrue(body.contains("\"drawLayouts\":["))
+        assertTrue(body.contains("\"id\":\"folio\""))
     }
 
     private fun testContext(): AdminServerContext {
@@ -549,6 +688,25 @@ class AdminTestServiceTest {
         override suspend fun render(update: SourceUpdate, storedPublisher: Publisher?): MediaRef {
             renderCalls += 1
             renderedUpdates += update
+            return MediaRef(uri, MediaKind.IMAGE)
+        }
+    }
+
+    private class RecordingDrawService(
+        private val uri: String = "D:/tmp/admin-test-draw.png",
+        private val boundConfig: MainDynamicConfig? = null,
+        val renderedConfigs: MutableList<MainDynamicConfig> = mutableListOf(),
+    ) : DynamicDrawService {
+        override fun withConfig(config: MainDynamicConfig): DynamicDrawService {
+            return RecordingDrawService(
+                uri = uri,
+                boundConfig = config,
+                renderedConfigs = renderedConfigs,
+            )
+        }
+
+        override suspend fun render(update: SourceUpdate, storedPublisher: Publisher?): MediaRef {
+            renderedConfigs += boundConfig ?: MainDynamicConfig()
             return MediaRef(uri, MediaKind.IMAGE)
         }
     }

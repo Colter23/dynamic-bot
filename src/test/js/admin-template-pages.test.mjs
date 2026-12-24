@@ -237,3 +237,95 @@ test("Link previews and real dynamic results retain their own template kinds", a
   }`, page);
   assert.equal(vm.runInContext("currentTemplateKind()", page), "LIVE_ENDED");
 });
+
+test("Testing page renders draw layout options, forwards temporary override, and syncs global state", async () => {
+  const page = await loadPage("testing", `
+    globalThis.selectNode = { value: "" };
+    globalThis.groupNode = { classList: { overridden: false, toggle(name, on) { if (name === "is-overridden") this.overridden = on; } } };
+    globalThis.document = {};
+    globalThis.createMessageTemplateEditor = () => ({});
+    esc = value => String(value ?? "");
+    attr = value => String(value ?? "");
+    option = (value, label, selected) => "<option value=\\"" + value + "\\"" + (value === selected ? " selected" : "") + ">" + label + "</option>";
+    setControlValue = (selector, value) => { if (selector === "#testingDrawLayout") selectNode.value = value; };
+    root = {
+      querySelector(selector) {
+        if (selector === "#testingDrawLayout") return selectNode;
+        if (selector === ".testing-layout-group") return groupNode;
+        return null;
+      },
+    };
+    ctx = {
+      root,
+      state: {
+        adminTesting: {
+          mode: "MOCK",
+          presetId: "combo-daily-rich",
+          presets: [],
+          link: "https://example.com/video/1",
+          template: "",
+          textVariant: "",
+          imageCount: "",
+          imageRatio: "",
+          includeVideoCard: false,
+          includeArticleCard: false,
+          includeAdditionalCard: false,
+          includeRepost: false,
+          themeColors: "",
+          drawLayout: "",
+          currentDrawLayout: "folio",
+          drawLayouts: [
+            { id: "default", name: "默认布局" },
+            { id: "folio", name: "映刊布局" },
+            { id: "starletter", name: "星笺布局" },
+          ],
+          useCustomJson: false,
+          customJson: "",
+          purpose: "",
+          sinkPluginId: "",
+        },
+      },
+      ui: {
+        esc, attr, option, setControlValue, notify,
+        mediaImage() { return ""; },
+        detailItem() { return ""; },
+        dataBlock() { return ""; },
+        jsonBlock() { return ""; },
+        setControlChecked() {},
+        openModal() {},
+        closeModal() {},
+      },
+      hydrateMediaImages() {},
+      releaseMediaObjectUrls() {},
+      handleError() {},
+    };
+  `);
+
+  const defaultOptions = vm.runInContext('drawLayoutOptionsHtml(pageState().drawLayouts, "folio", "")', page);
+  assert.match(defaultOptions, /<option value="" selected>跟随全局设置（映刊布局）<\/option>/);
+  assert.match(defaultOptions, /<option value="starletter">星笺布局<\/option>/);
+
+  const selectedOptions = vm.runInContext('drawLayoutOptionsHtml(pageState().drawLayouts, "folio", "starletter")', page);
+  assert.match(selectedOptions, /<option value="">跟随全局设置（映刊布局）<\/option>/);
+  assert.match(selectedOptions, /<option value="starletter" selected>星笺布局<\/option>/);
+
+  assert.equal(vm.runInContext("buildPreviewRequest().drawLayout", page), null);
+  vm.runInContext('pageState().drawLayout = "starletter";', page);
+  assert.equal(vm.runInContext("buildPreviewRequest().drawLayout", page), "starletter");
+
+  vm.runInContext('pageState().mode = "REAL_LINK";', page);
+  assert.equal(vm.runInContext("buildPreviewRequest().drawLayout", page), "starletter");
+
+  assert.equal(vm.runInContext('resultDrawLayoutSummary({ drawLayout: "starletter", drawLayoutOverridden: true })', page), "星笺布局（临时）");
+  assert.equal(vm.runInContext('resultDrawLayoutSummary({ drawLayout: "folio", drawLayoutOverridden: false })', page), "映刊布局（全局）");
+  assert.equal(vm.runInContext("resultDrawLayoutSummary({})", page), "");
+
+  page.selectNode.value = "starletter";
+  vm.runInContext("syncDrawLayoutControls()", page);
+  assert.equal(page.groupNode.classList.overridden, true);
+
+  vm.runInContext('pageState().drawLayout = ""; syncDrawLayoutControls();', page);
+  assert.equal(page.selectNode.value, "");
+  assert.equal(page.groupNode.classList.overridden, false);
+  assert.equal(vm.runInContext("buildPreviewRequest().drawLayout", page), null);
+});

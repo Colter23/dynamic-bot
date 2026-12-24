@@ -250,6 +250,10 @@
   padding-top: 8px;
 }
 
+[data-ui-style="atelier"] .testing-layout-group.is-overridden select {
+  border-color: var(--at-accent-border);
+}
+
 [data-ui-style="atelier"] .testing-form .field > span {
   font-size: 12px;
   color: var(--muted);
