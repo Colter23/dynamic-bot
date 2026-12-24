@@ -11054,6 +11054,80 @@
       text-align: center;
       background: var(--panel-soft);
     }
+    .draw-platform-layout-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .draw-platform-layout-hint {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .draw-platform-layout-list {
+      display: grid;
+      gap: 8px;
+    }
+    .draw-platform-layout-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(220px, 280px);
+      align-items: center;
+      gap: 10px;
+      padding: 8px 10px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--panel-soft);
+    }
+    .draw-platform-layout-row.is-overridden {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+    .draw-platform-layout-meta {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .draw-platform-layout-name {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .draw-platform-layout-state {
+      flex: 0 0 auto;
+      padding: 1px 6px;
+      border-radius: 999px;
+      border: 1px solid var(--line-strong);
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .draw-platform-layout-select {
+      width: 100%;
+      min-width: 0;
+    }
+    .draw-platform-layout-empty {
+      padding: 10px 12px;
+      border: 1px dashed var(--line-strong);
+      border-radius: 10px;
+      color: var(--muted);
+      font-size: 12px;
+      text-align: center;
+      background: var(--panel-soft);
+    }
+    [data-theme="dark"] .draw-platform-layout-row.is-overridden {
+      border-color: var(--accent);
+      background: rgba(20, 184, 166, 0.12);
+    }
+    @media (max-width: 640px) {
+      .draw-platform-layout-row {
+        grid-template-columns: 1fr;
+      }
+    }
     .link-parse-override-tags {
       display: flex;
       flex-wrap: wrap;

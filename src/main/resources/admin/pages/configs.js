@@ -40,6 +40,7 @@ let isCurrentPageRequest;
 let invalidatePageRequests;
 let messageTemplateEditor;
 let templateCatalog;
+let drawLayoutPlugins = [];
 
 function bindContext(nextCtx) {
   ctx = nextCtx;
@@ -88,9 +89,14 @@ function pageRoot() {
 export async function mount(nextCtx) {
   bindContext(nextCtx);
   const request = beginPageRequest("configs");
-  const catalog = await api("/template-catalog");
+  const [catalog, publisherPlatforms, linkParseResolvers] = await Promise.all([
+    api("/template-catalog"),
+    api("/publisher-platforms").catch(() => []),
+    api("/link-parse-resolvers").catch(() => []),
+  ]);
   if (!isCurrentPageRequest(request)) return;
   templateCatalog = catalog;
+  drawLayoutPlugins = mergeDrawLayoutPluginRows([...(publisherPlatforms || []), ...(linkParseResolvers || [])], {});
   messageTemplateEditor = createMessageTemplateEditor({ esc, attr, document, catalog: templateCatalog });
   window.addEventListener("beforeunload", configBeforeUnload);
   await loadConfigs(nextCtx.force, nextCtx.configTarget);
@@ -258,6 +264,14 @@ export async function handleAction(nextCtx, { action, button, id }) {
   if (action === "delete-dynamic-reply-platform") {
     button.closest("[data-dynamic-reply-platform]")?.remove();
     syncDynamicRepliesEditor();
+    return true;
+  }
+  if (action === "reset-draw-platform-layouts") {
+    root.querySelectorAll("[data-draw-platform-layout]").forEach(select => {
+      select.value = "";
+      select.closest(".draw-platform-layout-row")?.classList.remove("is-overridden");
+    });
+    syncDrawPlatformLayoutsEditor();
     return true;
   }
   if (action === "delete-short-url-host") {
@@ -571,6 +585,7 @@ async function renderConfigDetail(id, request = beginPageRequest("configs"), con
   wireMediaDeliveryField(detail);
   bindTemplateSet();
   bindDynamicRepliesEditor();
+  bindDrawPlatformLayoutsEditor(detail);
   updateConfigDirtyState(detail);
   if (configFieldPath && !locateConfigField(fieldTarget)) locatePluginConfig();
 }
@@ -759,6 +774,7 @@ function configComparableValue(detail, field) {
   if (field.component === "TEXT_LIST") return Array.isArray(raw) ? raw : [];
   if (field.component === "SHORT_URL_HOST_LIST") return serializeShortUrlHostList(parseShortUrlHostList(raw));
   if (field.component === "MESSAGE_ROUTING_POLICY_TABLE") return normalizeMessageRoutingPlatformPolicies(normalizeConfigJsonValue(raw));
+  if (field.component === "DRAW_PLATFORM_LAYOUTS") return normalizeDrawPlatformLayouts(normalizeConfigJsonValue(raw));
   if (field.component === "ONEBOT_CONNECTION_TABLE") return normalizeOneBotConnections(normalizeConfigJsonValue(raw));
   if (field.component === "COMMAND_PERMISSION_TABLE") return normalizeCommandPermissionRules(normalizeConfigJsonValue(raw));
   if (field.component === "NOTIFICATION_TARGET_TABLE") return normalizeNotificationTargets(normalizeConfigJsonValue(raw));
@@ -783,6 +799,7 @@ function currentConfigComparableValue(field) {
   if (field.component === "TEXT_LIST") return configTextListValue(node.value);
   if (field.component === "SHORT_URL_HOST_LIST") return serializeShortUrlHostList(shortUrlHosts());
   if (field.component === "MESSAGE_ROUTING_POLICY_TABLE") return normalizeMessageRoutingPlatformPolicies(normalizeConfigJsonValue(node.value));
+  if (field.component === "DRAW_PLATFORM_LAYOUTS") return normalizeDrawPlatformLayouts(normalizeConfigJsonValue(node.value));
   if (field.component === "ONEBOT_CONNECTION_TABLE") return normalizeOneBotConnections(normalizeConfigJsonValue(node.value));
   if (field.component === "COMMAND_PERMISSION_TABLE") return normalizeCommandPermissionRules(normalizeConfigJsonValue(node.value));
   if (field.component === "NOTIFICATION_TARGET_TABLE") return normalizeNotificationTargets(normalizeConfigJsonValue(node.value));
@@ -1039,7 +1056,7 @@ async function saveCurrentConfig(options = {}) {
   detail.schema.fields.forEach(field => values[field.path] = collectConfigField(field));
   const result = await api(`/configs/${encodeURIComponent(detail.id)}`, { method: "PUT", body: JSON.stringify({ values }) });
   if (result.restartRequired && result.pluginId) state.pendingConfigRestarts[result.pluginId] = true;
-  invalidate("configs", "dashboard", "system");
+  invalidate("configs", "dashboard", "system", "drawLayouts");
   state.selectedConfigId = detail.id;
   if (!options.skipReload) await loadConfigs(true);
   if (!options.silent) notify(result.message || "配置已保存", false);
@@ -1185,6 +1202,7 @@ function configFieldHtml(detail, field) {
   if (field.component === "SHORT_URL_HOST_LIST") return shortUrlHostListHtml(detail, field);
   if (field.component === "MESSAGE_TEMPLATE_EDITOR") return messageTemplateFieldHtml(detail, field);
   if (field.component === "MESSAGE_ROUTING_POLICY_TABLE") return messageRoutingPlatformPoliciesFieldHtml(detail, field);
+  if (field.component === "DRAW_PLATFORM_LAYOUTS") return drawPlatformLayoutsFieldHtml(detail, field);
   if (field.component === "ONEBOT_CONNECTION_TABLE") return oneBotConnectionsFieldHtml(detail, field);
   if (field.component === "COMMAND_PERMISSION_TABLE") return commandPermissionsFieldHtml(detail, field);
   if (field.component === "NOTIFICATION_TARGET_TABLE") return notificationTargetsFieldHtml(detail, field);
@@ -1227,6 +1245,138 @@ function configFieldHtml(detail, field) {
 }
 
 const templateKeys = { DYNAMIC: "dynamic", LIVE_STARTED: "liveStarted", LIVE_ENDED: "liveEnded", VIDEO: "video", LIVE: "live", USER: "user", LINK: "link" };
+
+function normalizeDrawPlatformLayouts(raw) {
+  const result = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return result;
+  Object.entries(raw)
+    .map(([rawKey, rawVal]) => [String(rawKey || "").trim().toLowerCase(), String(rawVal || "").trim()])
+    .filter(([key, val]) => key && val && val.toUpperCase() !== "INHERIT")
+    .sort(([a], [b]) => a.localeCompare(b))
+    .forEach(([key, val]) => { result[key] = val; });
+  return result;
+}
+
+function mergeDrawLayoutPluginRows(plugins, configuredLayouts) {
+  const byPlatform = new Map();
+  (plugins || []).forEach(plugin => {
+    const platformId = String(plugin?.platformId || "").trim().toLowerCase();
+    if (!platformId) return;
+    if (!byPlatform.has(platformId)) {
+      byPlatform.set(platformId, {
+        platformId,
+        pluginId: plugin.pluginId || platformId,
+        pluginName: plugin.pluginName || platformId,
+        pluginState: plugin.pluginState || "ACTIVE",
+      });
+    }
+  });
+  Object.keys(configuredLayouts || {}).forEach(rawPlatformId => {
+    const platformId = String(rawPlatformId || "").trim().toLowerCase();
+    if (!platformId || byPlatform.has(platformId)) return;
+    byPlatform.set(platformId, {
+      platformId,
+      pluginId: platformId,
+      pluginName: "未加载插件",
+      pluginState: "MISSING",
+    });
+  });
+  return Array.from(byPlatform.values()).sort((a, b) => a.platformId.localeCompare(b.platformId));
+}
+
+function drawLayoutOptionName(layoutId, options) {
+  const id = String(layoutId || "").trim();
+  if (!id) return "";
+  const match = (options || []).find(opt => opt.value === id);
+  return match?.label || id;
+}
+
+function drawPlatformLayoutOptionsHtml(selectedLayout, options, globalLayoutId) {
+  const globalName = drawLayoutOptionName(globalLayoutId, options) || globalLayoutId || "默认布局";
+  const selected = String(selectedLayout || "").trim();
+  const list = [`<option value=""${!selected ? " selected" : ""}>跟随全局设置（${esc(globalName)}）</option>`];
+  const seen = new Set();
+  (options || []).forEach(opt => {
+    seen.add(opt.value);
+    list.push(`<option value="${attr(opt.value)}"${opt.value === selected ? " selected" : ""}>${esc(opt.label || opt.value)}</option>`);
+  });
+  if (selected && !seen.has(selected)) {
+    list.push(`<option value="${attr(selected)}" selected>${esc(`${selected}（不可用）`)}</option>`);
+  }
+  return list.join("");
+}
+
+function drawPlatformLayoutsFieldHtml(detail, field) {
+  const value = normalizeDrawPlatformLayouts(detail.values[field.path]);
+  const options = field.options || [];
+  const globalLayout = detail.values["draw.layout"] || "default";
+  const rows = mergeDrawLayoutPluginRows(drawLayoutPlugins, value);
+  const id = `cfg-${field.path}`;
+  const hasOverrides = Object.keys(value).length > 0;
+  const toolbar = `<div class="draw-platform-layout-toolbar">
+    <span class="draw-platform-layout-hint">优先级：发布者 &gt; 插件 &gt; 全局</span>
+    <button type="button" class="secondary compact" id="resetDrawPlatformLayoutsButton" data-action="reset-draw-platform-layouts"${hasOverrides ? "" : " disabled"}>全部恢复默认</button>
+  </div>`;
+  const body = rows.length
+    ? `<div class="draw-platform-layout-list">${rows.map(row => {
+        const selected = value[row.platformId] || "";
+        const stateText = row.pluginState === "MISSING" ? "未加载" : (row.pluginState && row.pluginState !== "ACTIVE" ? row.pluginState : "");
+        return `<div class="draw-platform-layout-row${selected ? " is-overridden" : ""}" data-draw-platform-row="${attr(row.platformId)}">
+          <div class="draw-platform-layout-meta">
+            ${platformTag(row.platformId, row.platformId)}
+            <span class="draw-platform-layout-name" title="${attr(`${row.pluginName} (${row.pluginId})`)}">${esc(row.pluginName)}</span>
+            ${stateText ? `<span class="draw-platform-layout-state">${esc(stateText)}</span>` : ""}
+          </div>
+          <select class="draw-platform-layout-select" data-draw-platform-layout="${attr(row.platformId)}" aria-label="${attr(`${row.pluginName} 绘图布局`)}"${readOnlyDisabledAttrs(field)}>
+            ${drawPlatformLayoutOptionsHtml(selected, options, globalLayout)}
+          </select>
+        </div>`;
+      }).join("")}</div>`
+    : `<div class="draw-platform-layout-empty">当前未加载可用的来源或链接解析插件</div>`;
+  return configCompositeFieldHtml(field, id, toolbar, `
+    <input id="${attr(id)}" type="hidden" data-config-path="${attr(field.path)}" data-config-type="JSON" value="${attr(JSON.stringify(value))}">
+    ${body}`, "draw-platform-layouts-field");
+}
+
+function syncDrawPlatformLayoutsEditor() {
+  const input = root.querySelector('[data-config-path="draw.platformLayouts"]');
+  if (!input) return;
+  const next = {};
+  root.querySelectorAll("[data-draw-platform-layout]").forEach(select => {
+    const platformId = String(select.dataset.drawPlatformLayout || "").trim().toLowerCase();
+    const layout = String(select.value || "").trim();
+    if (platformId && layout) next[platformId] = layout;
+    select.closest(".draw-platform-layout-row")?.classList.toggle("is-overridden", Boolean(layout));
+  });
+  const normalized = normalizeDrawPlatformLayouts(next);
+  input.value = JSON.stringify(normalized);
+  const resetBtn = root.querySelector("#resetDrawPlatformLayoutsButton");
+  if (resetBtn) resetBtn.disabled = Object.keys(normalized).length === 0;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+function bindDrawPlatformLayoutsEditor(detail) {
+  const selects = root.querySelectorAll("[data-draw-platform-layout]");
+  if (!selects.length) return;
+  const field = detail?.schema?.fields?.find(item => item.path === "draw.platformLayouts");
+  const options = field?.options || [];
+  selects.forEach(select => {
+    select.addEventListener("change", syncDrawPlatformLayoutsEditor);
+  });
+  const globalSelect = root.querySelector('[data-config-path="draw.layout"]');
+  if (globalSelect) {
+    const syncGlobalInheritLabels = () => {
+      const globalName = drawLayoutOptionName(globalSelect.value, options) || globalSelect.value || "默认布局";
+      const inheritLabel = `跟随全局设置（${globalName}）`;
+      root.querySelectorAll("[data-draw-platform-layout]").forEach(select => {
+        const inheritOpt = select.querySelector('option[value=""]');
+        if (inheritOpt) inheritOpt.textContent = inheritLabel;
+      });
+    };
+    globalSelect.addEventListener("input", syncGlobalInheritLabels);
+    globalSelect.addEventListener("change", syncGlobalInheritLabels);
+  }
+}
 
 function dynamicRepliesHtml(detail, field) {
   const value = detail.values[field.path] || {};

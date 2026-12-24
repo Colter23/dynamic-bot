@@ -7,6 +7,8 @@ import top.colter.dynamic.core.plugin.MessageFormatDescriptor
 import top.colter.dynamic.core.plugin.MessageButtonLimits
 import top.colter.dynamic.core.plugin.MessageFormatProvider
 import top.colter.dynamic.util.displayValue
+import top.colter.dynamic.draw.DrawLayoutRegistry
+import top.colter.dynamic.repository.PublisherDrawLayoutRepository
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
@@ -996,6 +998,7 @@ public class AdminService(
         val liveStatuses = PublisherLiveStatusRepository.findAll().groupBy { it.publisherId }
         val cursors = SourceCursorRepository.findAll().groupBy { it.publisherId }
         val drawThemes = PublisherDrawThemeRepository.findAll().associateBy { it.publisherId }
+        val drawLayouts = PublisherDrawLayoutRepository.findAll().associateBy { it.publisherId }
         val publishers = PublisherRepository.findAll()
             .sortedWith(compareBy<Publisher> { it.platformId.value }.thenBy { it.externalId })
         val liveRecords = PublisherLiveRecordRepository.findRecentByPublisherIds(publishers.map { it.id }, limitPerPublisher = 10)
@@ -1007,8 +1010,23 @@ public class AdminService(
                 liveRecords = liveRecords[publisher.id].orEmpty(),
                 cursors = cursors[publisher.id].orEmpty(),
                 drawTheme = drawThemes[publisher.id],
+                drawLayout = drawLayouts[publisher.id]?.layout,
             )
         }
+    }
+
+    public fun drawLayouts(): DrawLayoutsResponse {
+        val draw = configProvider().draw
+        val sortedPlatformLayouts = draw.platformLayouts.entries
+            .map { (k, v) -> k.trim().lowercase() to v.trim() }
+            .filter { (k, v) -> k.isNotBlank() && v.isNotBlank() }
+            .sortedBy { it.first }
+            .associateTo(linkedMapOf()) { it }
+        return DrawLayoutsResponse(
+            currentLayout = draw.layout,
+            platformLayouts = sortedPlatformLayouts,
+            layouts = DrawLayoutRegistry.options().map { DrawLayoutOptionDto(id = it.value, name = it.label) },
+        )
     }
 
     public fun publisherPlatforms(): List<PublisherPlatformDto> {
@@ -1162,6 +1180,7 @@ public class AdminService(
         return CreatePublisherResponse(
             publisher = PublisherRepository.findById(publisher.id)?.toDto(
                 drawTheme = PublisherDrawThemeRepository.findByPublisherId(publisher.id),
+                drawLayout = PublisherDrawLayoutRepository.findByPublisherId(publisher.id)?.layout,
             ) ?: publisher.toDto(),
             autoFollowed = autoFollowOutcome.followed,
             warnings = listOfNotNull(autoFollowOutcome.warning),
@@ -1170,6 +1189,12 @@ public class AdminService(
 
     public fun updatePublisher(id: Int, request: UpdatePublisherRequest): PublisherDto {
         val publisher = PublisherRepository.findById(id) ?: throw NoSuchElementException("未找到发布者：$id")
+        val nextDrawLayout = if (request.clearDrawLayout) {
+            null
+        } else {
+            parseDrawLayoutOrNull(request.drawLayout)
+        }
+        val shouldClearDrawLayout = request.clearDrawLayout || (request.drawLayout != null && nextDrawLayout == null)
         val updated = publisher.copy(
             name = request.name?.trim()?.takeIf { it.isNotBlank() } ?: publisher.name,
             banner = request.headerUri?.trim()?.takeIf { it.isNotBlank() }?.let { MediaRef(uri = it, kind = MediaKind.COVER) }
@@ -1184,9 +1209,16 @@ public class AdminService(
                 publisherDrawThemeService.setTheme(id, colors)
             }
         }
+        if (shouldClearDrawLayout) {
+            PublisherDrawLayoutRepository.deleteByPublisherId(id)
+        } else if (nextDrawLayout != null) {
+            PublisherDrawLayoutRepository.upsert(id, nextDrawLayout)
+        }
         val drawTheme = PublisherDrawThemeRepository.findByPublisherId(id)
+        val drawLayout = PublisherDrawLayoutRepository.findByPublisherId(id)?.layout
         logger.info { "后台发布者已更新：publisherId=$id，platform=${updated.platformId.value}，state=${updated.state}" }
-        return PublisherRepository.findById(id)?.toDto(drawTheme = drawTheme) ?: updated.toDto(drawTheme = drawTheme)
+        return PublisherRepository.findById(id)?.toDto(drawTheme = drawTheme, drawLayout = drawLayout)
+            ?: updated.toDto(drawTheme = drawTheme, drawLayout = drawLayout)
     }
 
     public suspend fun refreshPublisherProfile(id: Int): PublisherDto {
@@ -1231,7 +1263,8 @@ public class AdminService(
         logger.info {
             "后台发布者资料已刷新：publisherId=$id，platform=${updated.platformId.value}，externalId=${updated.externalId}"
         }
-        return (PublisherRepository.findById(id) ?: updated).toDto(drawTheme = drawTheme)
+        val drawLayout = PublisherDrawLayoutRepository.findByPublisherId(id)?.layout
+        return (PublisherRepository.findById(id) ?: updated).toDto(drawTheme = drawTheme, drawLayout = drawLayout)
     }
 
     public fun deletePublisher(id: Int): ActionResultResponse = deletePublisher(id, null)
@@ -1252,6 +1285,7 @@ public class AdminService(
         PublisherLiveStatusRepository.deleteByPublisherId(publisher.id)
         PublisherLiveRecordRepository.deleteByPublisherId(publisher.id)
         PublisherDrawThemeRepository.deleteByPublisherId(publisher.id)
+        PublisherDrawLayoutRepository.deleteByPublisherId(publisher.id)
         val removed = PublisherRepository.deleteById(publisher.id)
         if (removed) {
             logger.info {
@@ -1674,6 +1708,7 @@ public class AdminService(
         val subscribers = SubscriberRepository.findAll().associateBy { it.id }
         val rules = DynamicFilterRuleRepository.findBySubscriptionIds(selectedSubscriptions.map { it.id })
         val drawThemes = PublisherDrawThemeRepository.findAll().associateBy { it.publisherId }
+        val drawLayouts = PublisherDrawLayoutRepository.findAll().associateBy { it.publisherId }
         return SubscriptionExportDocument(
             exportedAtEpochSeconds = System.currentTimeMillis() / 1_000,
             subscriptions = selectedSubscriptions.map { subscription ->
@@ -1689,6 +1724,7 @@ public class AdminService(
                         externalId = publisher.externalId,
                         name = publisher.name,
                         themeColors = drawThemes[publisher.id]?.palette?.backgroundColors?.joinToString(";"),
+                        drawLayout = drawLayouts[publisher.id]?.layout,
                     ),
                     target = SubscriptionExportTarget(
                         platformId = subscriber.platformId.value,
@@ -1840,6 +1876,7 @@ public class AdminService(
             ?.trim()
             ?.takeIf { it.isNotBlank() }
             ?.let { DrawThemeFactory.parseThemeColors(it) }
+        parseDrawLayoutOrNull(item.publisher.drawLayout)
 
         val publisherKey = item.importPublisherKey()
         val targetAddress = item.importTargetAddress()
@@ -1957,6 +1994,9 @@ public class AdminService(
             ?.let { themeColors ->
                 publisherDrawThemeService.setTheme(publisherUpsert.value.id, themeColors)
             }
+        parseDrawLayoutOrNull(request.publisherDrawLayout)?.let { layout ->
+            PublisherDrawLayoutRepository.upsert(publisherUpsert.value.id, layout)
+        }
         val subscriberUpsert = if (request.subscriberId != null) {
             val subscriber = SubscriberRepository.findById(request.subscriberId)
                 ?: throw NoSuchElementException("消息目标不存在：subscriberId=${request.subscriberId}")
@@ -3129,6 +3169,7 @@ private fun Publisher.toDto(
     liveRecords: List<PublisherLiveRecord> = emptyList(),
     cursors: List<SourceCursor> = emptyList(),
     drawTheme: PublisherDrawTheme? = null,
+    drawLayout: String? = null,
 ): PublisherDto = PublisherDto(
     id = id,
     platformId = platformId.value,
@@ -3145,6 +3186,7 @@ private fun Publisher.toDto(
     subscriptionCount = subscriptionCount,
     liveSubscriptionCount = liveSubscriptionCount,
     drawTheme = drawTheme?.palette?.toDto(),
+    drawLayout = drawLayout,
     liveStatuses = liveStatuses.sortedBy { it.roomId }.map { it.toDto() },
     liveRecords = liveRecords.sortedByDescending { it.startedAtEpochSeconds }.map { it.toDto() },
     cursors = cursors.sortedWith(compareBy<SourceCursor> { it.sourceKey }.thenBy { it.eventType.value }).map { it.toDto() },
@@ -3561,6 +3603,15 @@ private fun parseLinkParseTriggerModeOrNull(value: String?): LinkParseTriggerMod
     return parseEnum<LinkParseTriggerMode>(normalized, "linkParseTriggerMode")
 }
 
+private fun parseDrawLayoutOrNull(value: String?): String? {
+    val normalized = value?.trim()?.takeIf { it.isNotBlank() } ?: return null
+    if (normalized.equals("INHERIT", ignoreCase = true)) return null
+    require(DrawLayoutRegistry.hasSuite(normalized)) {
+        "绘图主题无效：$normalized，可选：${DrawLayoutRegistry.options().joinToString("|") { it.value }}"
+    }
+    return normalized
+}
+
 private fun parseLinkParsePlatformModes(raw: Map<String, String>): Map<String, LinkParseTriggerMode> {
     val parsed = linkedMapOf<String, LinkParseTriggerMode>()
     val seenKeys = linkedSetOf<String>()
@@ -3879,6 +3930,7 @@ private fun SubscriptionExportItem.toCreateSubscriptionRequest(): CreateSubscrip
         publisherExternalId = publisherKey.externalId,
         publisherName = publisher.name,
         publisherThemeColors = publisher.themeColors,
+        publisherDrawLayout = publisher.drawLayout,
         policy = policy,
         publisherLookupMode = publisherLookupMode,
     )

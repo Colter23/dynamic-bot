@@ -81,6 +81,54 @@ class MainConfigStoreTest {
     }
 
     @Test
+    fun drawPlatformLayoutsRoundTripAndValidateEntries() {
+        val configService = YamlConfigService(createTempDirectory("dynamic-bot-draw-platform-layouts"))
+        val store = MainConfigStore(configService)
+        val initial = store.loadOrCreate { "token" }
+
+        val updated = initial.copy(
+            draw = initial.draw.copy(
+                layout = "default",
+                platformLayouts = mapOf("Bilibili" to "folio", "heibox" to "starletter"),
+            ),
+        )
+        store.save(updated)
+        val reloaded = configService.reload<MainDynamicConfig>(MainDynamicConfig.CONFIG_ID)
+        assertEquals("folio", reloaded.draw.layoutForPlatform("bilibili"))
+        assertEquals("folio", reloaded.draw.layoutForPlatform("BILIBILI"))
+        assertEquals("starletter", reloaded.draw.layoutForPlatform("heibox"))
+        assertEquals("default", reloaded.draw.layoutForPlatform("unknown"))
+
+        assertFailsWith<IllegalArgumentException> {
+            store.save(
+                updated.copy(
+                    draw = updated.draw.copy(
+                        platformLayouts = mapOf("bilibili" to "folio", "BILIBILI" to "relay"),
+                    ),
+                ),
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            store.save(
+                updated.copy(
+                    draw = updated.draw.copy(
+                        platformLayouts = mapOf("bilibili" to "unknown-layout"),
+                    ),
+                ),
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            store.save(
+                updated.copy(
+                    draw = updated.draw.copy(
+                        platformLayouts = mapOf("   " to "folio"),
+                    ),
+                ),
+            )
+        }
+    }
+
+    @Test
     fun shouldPersistGeneratedAdminToken() {
         val configService = YamlConfigService(createTempDirectory("dynamic-bot-main-config"))
         val store = MainConfigStore(configService)

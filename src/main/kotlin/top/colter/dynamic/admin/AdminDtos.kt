@@ -401,6 +401,7 @@ public data class PublisherDto(
     val subscriptionCount: Long = 0,
     val liveSubscriptionCount: Long = 0,
     val drawTheme: PublisherDrawThemeDto? = null,
+    val drawLayout: String? = null,
     val liveStatuses: List<PublisherLiveStatusDto> = emptyList(),
     val liveRecords: List<PublisherLiveRecordDto> = emptyList(),
     val cursors: List<SourceCursorDto> = emptyList(),
@@ -442,6 +443,19 @@ public data class PublisherDrawThemeDto(
     val textColor: String,
     val secondaryTextColor: String = textColor,
     val mutedTextColor: String = secondaryTextColor,
+)
+
+@Serializable
+public data class DrawLayoutOptionDto(
+    val id: String,
+    val name: String,
+)
+
+@Serializable
+public data class DrawLayoutsResponse(
+    val currentLayout: String = "default",
+    val platformLayouts: Map<String, String> = emptyMap(),
+    val layouts: List<DrawLayoutOptionDto> = emptyList(),
 )
 
 @Serializable
@@ -571,6 +585,7 @@ public data class SubscriptionExportPublisher(
     val externalId: String,
     val name: String? = null,
     val themeColors: String? = null,
+    val drawLayout: String? = null,
 )
 
 @Serializable
@@ -859,6 +874,8 @@ public data class UpdatePublisherRequest(
     val state: String? = null,
     val themeColors: String? = null,
     val clearTheme: Boolean = false,
+    val drawLayout: String? = null,
+    val clearDrawLayout: Boolean = false,
 )
 
 @Serializable
@@ -915,6 +932,7 @@ public data class CreateSubscriptionRequest(
     val publisherExternalId: String? = null,
     val publisherName: String? = null,
     val publisherThemeColors: String? = null,
+    val publisherDrawLayout: String? = null,
     val publisherId: Int? = null,
     val policy: SubscriptionPolicy = SubscriptionPolicy.default(),
     val publisherLookupMode: String? = null,

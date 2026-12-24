@@ -4,10 +4,14 @@ import test from "node:test";
 import vm from "node:vm";
 
 async function loadPage(name, setup) {
-  const source = await readFile(new URL(`../../main/resources/admin/pages/${name}.js`, import.meta.url), "utf8");
-  const context = vm.createContext({});
+  let source = await readFile(new URL(`../../main/resources/admin/pages/${name}.js`, import.meta.url), "utf8");
+  if (name === "entities") {
+    const bulkSource = await readFile(new URL("../../main/resources/admin/assets/bulk-selection.js", import.meta.url), "utf8");
+    source = bulkSource.replace(/^export /gm, "") + source;
+  }
+  const context = vm.createContext({ WeakMap, Map, Set });
   // Exercise the page's own functions without mounting unrelated DOM controls.
-  vm.runInContext(source.replace(/^import .+;\r?$/gm, "").replace(/^export /gm, "") + "\n" + setup, context);
+  vm.runInContext(source.replace(/^import\s[\s\S]*?from\s+["'][^"']+["'];?\r?$/gm, "").replace(/^export /gm, "") + "\n" + setup, context);
   return context;
 }
 
@@ -236,4 +240,84 @@ test("Link previews and real dynamic results retain their own template kinds", a
     resolutionType: "DYNAMIC", update: { key: { eventType: "live.ended" } },
   }`, page);
   assert.equal(vm.runInContext("currentTemplateKind()", page), "LIVE_ENDED");
+});
+
+test("Main config draw platform layouts editor normalizes, merges missing plugins, and renders inherit options", async () => {
+  const page = await loadPage("configs", `
+    esc = value => String(value ?? "");
+    attr = value => String(value ?? "");
+    platformTag = (id, text) => "<span class=\\"plat\\">" + text + "</span>";
+    configCompositeFieldHtml = (_field, _id, toolbar, body) => toolbar + body;
+    readOnlyDisabledAttrs = () => "";
+    drawLayoutPlugins = [
+      { platformId: "bilibili", pluginId: "bilibili-publisher", pluginName: "Bilibili 动态源插件", pluginState: "ACTIVE" },
+      { platformId: "heibox", pluginId: "heibox-publisher", pluginName: "小黑盒社区", pluginState: "ACTIVE" },
+    ];
+  `);
+
+  const normalized = JSON.parse(JSON.stringify(
+    vm.runInContext('normalizeDrawPlatformLayouts({ Bilibili: "folio", heibox: "INHERIT", empty: " ", weibo: "starletter" })', page),
+  ));
+  assert.deepEqual(normalized, { bilibili: "folio", weibo: "starletter" });
+
+  const merged = JSON.parse(JSON.stringify(
+    vm.runInContext('mergeDrawLayoutPluginRows(drawLayoutPlugins, { bilibili: "folio", legacy: "relay" })', page),
+  ));
+  assert.deepEqual(merged.map(row => row.platformId), ["bilibili", "heibox", "legacy"]);
+  assert.equal(merged.find(row => row.platformId === "legacy").pluginState, "MISSING");
+
+  const html = vm.runInContext(`drawPlatformLayoutsFieldHtml(
+    { values: { "draw.layout": "default", "draw.platformLayouts": { bilibili: "folio", legacy: "relay" } } },
+    {
+      path: "draw.platformLayouts",
+      options: [
+        { value: "default", label: "默认布局" },
+        { value: "folio", label: "映刊布局" },
+        { value: "starletter", label: "星笺布局" },
+      ],
+    },
+  )`, page);
+  assert.match(html, /优先级：发布者 &gt; 插件 &gt; 全局/);
+  assert.match(html, /data-draw-platform-layout="bilibili"/);
+  assert.match(html, /<option value="folio" selected>映刊布局<\/option>/);
+  assert.match(html, /<option value="" selected>跟随全局设置（默认布局）<\/option>/);
+  assert.match(html, /<option value="relay" selected>relay（不可用）<\/option>/);
+  assert.match(html, /未加载/);
+});
+
+test("Publisher draw layout helpers follow publisher then plugin then global order", async () => {
+  const page = await loadPage("entities", `
+    esc = value => String(value ?? "");
+    attr = value => String(value ?? "");
+    state = { cache: {} };
+    globalThis.drawOpts = {
+      currentLayout: "default",
+      platformLayouts: { bilibili: "folio" },
+      layouts: [
+        { id: "default", name: "默认布局" },
+        { id: "folio", name: "映刊布局" },
+        { id: "starletter", name: "星笺布局" },
+      ],
+    };
+  `);
+
+  assert.equal(
+    vm.runInContext('publisherEffectiveDrawLayoutText({ platformId: "bilibili", drawLayout: "starletter" }, drawOpts)', page),
+    "星笺布局（发布者）",
+  );
+  assert.equal(
+    vm.runInContext('publisherEffectiveDrawLayoutText({ platformId: "bilibili", drawLayout: null }, drawOpts)', page),
+    "跟随插件（映刊布局 · bilibili）",
+  );
+  assert.equal(
+    vm.runInContext('publisherEffectiveDrawLayoutText({ platformId: "heibox", drawLayout: null }, drawOpts)', page),
+    "跟随全局（默认布局）",
+  );
+
+  const biliOptions = vm.runInContext('publisherDrawLayoutOptionsHtml("bilibili", "", drawOpts)', page);
+  assert.match(biliOptions, /<option value="" selected>跟随插件设置（映刊布局）<\/option>/);
+  assert.match(biliOptions, /<option value="starletter">星笺布局<\/option>/);
+
+  const heiboxOptions = vm.runInContext('publisherDrawLayoutOptionsHtml("heibox", "", drawOpts)', page);
+  assert.match(heiboxOptions, /<option value="" selected>跟随全局设置（默认布局）<\/option>/);
 });

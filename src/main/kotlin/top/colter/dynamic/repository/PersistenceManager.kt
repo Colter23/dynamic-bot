@@ -26,6 +26,7 @@ import top.colter.dynamic.table.KeywordResponseTable
 import top.colter.dynamic.table.KeywordResponseOverrideTable
 import top.colter.dynamic.table.KeywordResponseMediaTable
 import top.colter.dynamic.table.KeywordResponseEventTable
+import top.colter.dynamic.table.PublisherDrawLayoutTable
 import top.colter.dynamic.table.PublisherDrawThemeTable
 import top.colter.dynamic.table.PublisherLiveRecordTable
 import top.colter.dynamic.table.PublisherLiveStatusTable
@@ -158,6 +159,7 @@ private class DatabaseMigrationContext(
 
 private val SCHEMA_TABLES: Array<Table> = arrayOf(
     PublisherTable,
+    PublisherDrawLayoutTable,
     PublisherDrawThemeTable,
     PublisherLiveStatusTable,
     PublisherLiveRecordTable,

@@ -669,6 +669,15 @@ public object MainConfigForms {
                     required = true,
                 ),
                 ConfigFieldSpec(
+                    path = "draw.platformLayouts",
+                    label = "按插件覆盖布局套装",
+                    type = ConfigFieldType.JSON,
+                    section = "绘图",
+                    description = "给不同来源插件单独设置绘图布局套装。\n优先级：发布者 > 插件 > 全局。未单独设置的插件沿用上方全局布局套装。",
+                    options = DrawLayoutRegistry.options(),
+                    component = "DRAW_PLATFORM_LAYOUTS",
+                ),
+                ConfigFieldSpec(
                     path = "draw.outputFormat",
                     label = "渲染图片格式",
                     type = ConfigFieldType.SELECT,
@@ -950,6 +959,7 @@ public object MainConfigForms {
             "notifications.routeUnavailableNotifyDelaySeconds",
             "templates",
             "draw.layout",
+            "draw.platformLayouts",
             "draw.outputFormat",
             "draw.themeColors",
             "draw.autoTheme",
@@ -1146,6 +1156,17 @@ public object MainConfigForms {
         require(config.draw.layout.isNotBlank()) { "绘图布局不能为空" }
         require(DrawLayoutRegistry.hasSuite(config.draw.layout)) {
             "绘图布局必须是 ${DrawLayoutRegistry.options().joinToString("|") { it.value }} 之一"
+        }
+        val drawPlatformIds = mutableSetOf<String>()
+        config.draw.platformLayouts.forEach { (rawPlatformId, rawLayout) ->
+            val platformId = rawPlatformId.trim().lowercase()
+            require(platformId.isNotBlank()) { "按插件覆盖绘图布局的平台 ID 不能为空" }
+            require(drawPlatformIds.add(platformId)) { "按插件覆盖绘图布局的平台 ID 不能重复：$platformId" }
+            val layoutId = rawLayout.trim()
+            require(layoutId.isNotBlank()) { "插件 $platformId 的绘图布局不能为空" }
+            require(DrawLayoutRegistry.hasSuite(layoutId)) {
+                "插件 $platformId 的绘图布局必须是 ${DrawLayoutRegistry.options().joinToString("|") { it.value }} 之一"
+            }
         }
         DrawThemeFactory.parseThemeColors(config.draw.themeColors)
         require(config.draw.scale.isFiniteNumber()) { "绘图倍率必须是有效数字" }

@@ -55,6 +55,7 @@ let linkParsePluginModeOptions;
 let loadSubscriberTargets;
 let loadSubscriberTargetPlatforms;
 let loadLinkParseResolvers;
+let loadDrawLayouts;
 let messageTargetChoiceHtml;
 let messageTargetSearchHtml;
 let messageTargetToolbarHtml;
@@ -243,6 +244,7 @@ function bindContext(nextCtx) {
     loadSubscriberTargets,
     loadSubscriberTargetPlatforms,
     loadLinkParseResolvers,
+    loadDrawLayouts,
     messageTargetChoiceHtml,
     messageTargetSearchHtml,
     messageTargetToolbarHtml,
@@ -1309,6 +1311,7 @@ async function loadEntities(force) {
   const [publishers, subscribers] = await Promise.all([
     force || !state.cache.publishers ? api("/publishers") : state.cache.publishers,
     force || !state.cache.subscribers ? api("/subscribers") : state.cache.subscribers,
+    loadDrawLayouts(force),
   ]);
   if (!isCurrentPageRequest(request)) return;
   entitySelections.publisher.reconcileAvailable(publishers.map(row => row.id));
@@ -1573,7 +1576,11 @@ function modalEntityBannerHtml(item, kind = "publisher") {
 }
 
 async function openPublisherDetail(id) {
-  state.cache.publishers = await api("/publishers");
+  const [publishers, drawLayoutOptions] = await Promise.all([
+    api("/publishers"),
+    loadDrawLayouts(false),
+  ]);
+  state.cache.publishers = publishers;
   const item = state.cache.publishers.find(row => Number(row.id) === Number(id));
   if (!item) throw new Error("发布者不存在");
   const cursors = item.cursors || [];
@@ -1587,6 +1594,7 @@ async function openPublisherDetail(id) {
         ${detailItem("发布者 ID", item.externalId, true)}
         ${detailItem("状态", entityStateText(item.state))}
         ${detailItem("订阅数量", item.subscriptionCount || 0)}
+        ${detailItem("绘图主题", publisherEffectiveDrawLayoutText(item, drawLayoutOptions))}
         ${detailItem("创建用户", item.createUser)}
         ${detailItem("创建时间", fmtTime(item.createTime))}
         ${detailItem("头像角标", item.avatarBadgeKey || "-", true)}
@@ -2763,13 +2771,64 @@ function renderThemeColorDots(rawColors) {
   return colors.slice(0, 4).map(c => `<span class="at-color-chip"><i style="background:${attr(c)}"></i><code class="mono">${esc(c)}</code></span>`).join("");
 }
 
+function drawLayoutLabel(layoutId, drawLayoutOptions) {
+  const id = String(layoutId || "").trim();
+  if (!id) return "";
+  const layouts = drawLayoutOptions?.layouts || state?.cache?.drawLayouts?.layouts || [];
+  const match = layouts.find(item => item.id === id);
+  return match?.name || id;
+}
+
+function publisherPluginLayoutId(platformId, drawLayoutOptions) {
+  const normalized = String(platformId || "").trim().toLowerCase();
+  if (!normalized) return "";
+  const map = drawLayoutOptions?.platformLayouts || {};
+  const found = Object.entries(map).find(([key]) => String(key || "").trim().toLowerCase() === normalized);
+  return found ? String(found[1] || "").trim() : "";
+}
+
+function publisherEffectiveDrawLayoutText(item, drawLayoutOptions) {
+  const explicit = String(item?.drawLayout || "").trim();
+  if (explicit) return `${drawLayoutLabel(explicit, drawLayoutOptions)}（发布者）`;
+  const pluginLayout = publisherPluginLayoutId(item?.platformId, drawLayoutOptions);
+  if (pluginLayout) {
+    return `跟随插件（${drawLayoutLabel(pluginLayout, drawLayoutOptions)} · ${item.platformId}）`;
+  }
+  const globalLayout = drawLayoutOptions?.currentLayout || "default";
+  return `跟随全局（${drawLayoutLabel(globalLayout, drawLayoutOptions)}）`;
+}
+
+function publisherDrawLayoutOptionsHtml(platformId, selectedLayout, drawLayoutOptions) {
+  const selected = String(selectedLayout || "").trim();
+  const pluginLayout = publisherPluginLayoutId(platformId, drawLayoutOptions);
+  const globalLayout = drawLayoutOptions?.currentLayout || "default";
+  const inheritText = pluginLayout
+    ? `跟随插件设置（${drawLayoutLabel(pluginLayout, drawLayoutOptions)}）`
+    : `跟随全局设置（${drawLayoutLabel(globalLayout, drawLayoutOptions)}）`;
+  const options = [`<option value=""${!selected ? " selected" : ""}>${esc(inheritText)}</option>`];
+  const seen = new Set();
+  (drawLayoutOptions?.layouts || []).forEach(opt => {
+    seen.add(opt.id);
+    options.push(`<option value="${attr(opt.id)}"${opt.id === selected ? " selected" : ""}>${esc(opt.name || opt.id)}</option>`);
+  });
+  if (selected && !seen.has(selected)) {
+    options.push(`<option value="${attr(selected)}" selected>${esc(`${selected}（不可用）`)}</option>`);
+  }
+  return options.join("");
+}
+
 async function openEditPublisher(id) {
-  if (!state.cache.publishers) state.cache.publishers = await api("/publishers");
+  const [publishers, drawLayoutOptions] = await Promise.all([
+    state.cache.publishers ? Promise.resolve(state.cache.publishers) : api("/publishers"),
+    loadDrawLayouts(true),
+  ]);
+  state.cache.publishers = publishers;
   const item = state.cache.publishers.find(row => Number(row.id) === Number(id));
   if (!item) throw new Error("发布者不存在");
   const initialThemeColors = Array.isArray(item.drawTheme?.backgroundColors)
     ? item.drawTheme.backgroundColors.filter(Boolean).join(";")
     : "";
+  const initialDrawLayout = String(item.drawLayout || "").trim();
 
   openModal("编辑发布者", `
     <div class="at-sheet-flow">
@@ -2787,6 +2846,16 @@ async function openEditPublisher(id) {
       <div class="at-sheet-section">
         <div class="at-dlg-label-row"><label for="entityHeader">头图 URI</label></div>
         <input id="entityHeader" value="${attr(item.bannerUri || "")}" placeholder="图片链接或本地资源 URI">
+      </div>
+
+      <div class="at-sheet-section">
+        <div class="at-dlg-label-row">
+          <label for="entityDrawLayout">绘图主题</label>
+        </div>
+        <select id="entityDrawLayout">
+          ${publisherDrawLayoutOptionsHtml(item.platformId, initialDrawLayout, drawLayoutOptions)}
+        </select>
+        <span class="inline-note">优先级：发布者 &gt; 插件（主配置） &gt; 全局设置。留空即跟随插件或全局设置。</span>
       </div>
 
       <div class="at-sheet-section">
@@ -2815,6 +2884,9 @@ async function openEditPublisher(id) {
     const body = { headerUri: $("entityHeader").value, state: $("entityState").value };
     const themeColors = $("entityThemeColors").value.trim();
     if (themeColors && themeColors !== initialThemeColors) body.themeColors = themeColors;
+    const nextDrawLayout = $("entityDrawLayout")?.value.trim() || "";
+    if (nextDrawLayout) body.drawLayout = nextDrawLayout;
+    else if (initialDrawLayout) body.clearDrawLayout = true;
     await api(`/publishers/${id}`, { method: "PATCH", body: JSON.stringify(body) });
     lastHighlightedEntity = { scope: "publisher", id: Number(id) };
     closeModal();

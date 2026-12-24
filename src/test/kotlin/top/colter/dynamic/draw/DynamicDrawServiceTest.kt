@@ -55,6 +55,152 @@ class DynamicDrawServiceTest {
         assertImageDimensions(media, bytes)
     }
 
+    @Test
+    fun `different layouts render to distinct files without overwriting each other`() = runTest {
+        val renderedRoot = createTempDirectory("dynamic-draw-layouts")
+        val sourceRoot = createTempDirectory("dynamic-draw-layouts-source")
+        val update = testDynamicUpdate(externalId = "same-dynamic")
+        val paths = listOf("default", "starletter", "folio").map { layout ->
+            val service = DefaultDynamicDrawService(
+                configProvider = {
+                    MainDynamicConfig(
+                        imageCache = ImageCacheConfig(
+                            sourceRoot = sourceRoot.toString(),
+                            renderedRoot = renderedRoot.toString(),
+                        ),
+                        draw = DrawSettings(
+                            layout = layout,
+                            autoTheme = false,
+                            outputFormat = DrawOutputFormat.PNG,
+                        ),
+                    )
+                },
+                imageLoader = DynamicImageLoader { },
+            )
+            Paths.get(service.render(update, storedPublisher = null).uri)
+        }
+
+        assertEquals(3, paths.distinct().size)
+        assertEquals("same-dynamic.png", paths[0].fileName.toString())
+        assertEquals("same-dynamic__starletter.png", paths[1].fileName.toString())
+        assertEquals("same-dynamic__folio.png", paths[2].fileName.toString())
+        assertTrue(paths.all { Files.isRegularFile(it) })
+    }
+
+    @Test
+    fun `effective layout resolves in publisher then plugin then global order`() = runTest {
+        val renderedRoot = createTempDirectory("dynamic-draw-priority")
+        val sourceRoot = createTempDirectory("dynamic-draw-priority-source")
+        val publisher = top.colter.dynamic.testPublisher(id = 42)
+        val biliUpdate = testDynamicUpdate(
+            publisher = publisher.toInfo(),
+            externalId = "prio-bili",
+        )
+        val otherUpdate = testDynamicUpdate(
+            publisher = top.colter.dynamic.testPublisherInfo(
+                key = top.colter.dynamic.testPublisherKey(platformId = "heibox", externalId = "7"),
+            ),
+            externalId = "prio-heibox",
+        )
+        var publisherLayout: String? = null
+        val service = DefaultDynamicDrawService(
+            configProvider = {
+                MainDynamicConfig(
+                    imageCache = ImageCacheConfig(
+                        sourceRoot = sourceRoot.toString(),
+                        renderedRoot = renderedRoot.toString(),
+                    ),
+                    draw = DrawSettings(
+                        layout = "default",
+                        platformLayouts = mapOf("Bilibili" to "folio"),
+                        autoTheme = false,
+                        outputFormat = DrawOutputFormat.PNG,
+                    ),
+                )
+            },
+            imageLoader = DynamicImageLoader { },
+            publisherLayoutResolver = { id -> if (id == publisher.id) publisherLayout else null },
+        )
+
+        // 仅命中全局
+        val otherPath = Paths.get(service.render(otherUpdate, storedPublisher = null).uri)
+        assertEquals("prio-heibox.png", otherPath.fileName.toString())
+
+        // 无发布者覆盖时命中插件层
+        val pluginPath = Paths.get(service.render(biliUpdate, storedPublisher = publisher).uri)
+        assertEquals("prio-bili__folio.png", pluginPath.fileName.toString())
+
+        // storedPublisher == null 时跳过发布者层，仍命中插件层
+        publisherLayout = "starletter"
+        val nullPubPath = Paths.get(service.render(biliUpdate, storedPublisher = null).uri)
+        assertEquals("prio-bili__folio.png", nullPubPath.fileName.toString())
+
+        // 发布者覆盖优先级最高，压过插件层与全局层
+        val pubPath = Paths.get(service.render(biliUpdate, storedPublisher = publisher).uri)
+        assertEquals("prio-bili__starletter.png", pubPath.fileName.toString())
+    }
+
+    @Test
+    fun `link preview renderer follows publisher then plugin then global layout order`() = runTest {
+        val renderedRoot = createTempDirectory("dynamic-draw-preview-priority")
+        val sourceRoot = createTempDirectory("dynamic-draw-preview-priority-source")
+        top.colter.dynamic.initTestDatabase("draw-preview-layout-priority")
+        val publisher = top.colter.dynamic.repository.PublisherRepository.upsertInfo(
+            top.colter.dynamic.testPublisherInfo(
+                key = top.colter.dynamic.testPublisherKey(platformId = "bilibili", externalId = "99"),
+            ),
+        ).value
+        val drawService = DefaultDynamicDrawService(
+            configProvider = {
+                MainDynamicConfig(
+                    imageCache = ImageCacheConfig(
+                        sourceRoot = sourceRoot.toString(),
+                        renderedRoot = renderedRoot.toString(),
+                    ),
+                    draw = DrawSettings(
+                        layout = "default",
+                        platformLayouts = mapOf("bilibili" to "folio"),
+                        autoTheme = false,
+                        outputFormat = DrawOutputFormat.PNG,
+                    ),
+                )
+            },
+            imageLoader = DynamicImageLoader { },
+        )
+        val renderer = DefaultLinkPreviewRenderer(
+            configProvider = {
+                MainDynamicConfig(
+                    imageCache = ImageCacheConfig(
+                        sourceRoot = sourceRoot.toString(),
+                        renderedRoot = renderedRoot.toString(),
+                    ),
+                    draw = DrawSettings(
+                        layout = "default",
+                        platformLayouts = mapOf("bilibili" to "folio"),
+                        autoTheme = false,
+                        outputFormat = DrawOutputFormat.PNG,
+                    ),
+                )
+            },
+            drawService = drawService,
+        )
+        val preview = top.colter.dynamic.core.link.LinkPreview(
+            platformId = top.colter.dynamic.core.data.PlatformId.of("bilibili"),
+            kind = top.colter.dynamic.core.link.LinkKinds.VIDEO,
+            id = "BV1prio",
+            url = "https://www.bilibili.com/video/BV1prio",
+            title = "优先级测试",
+            publisher = publisher.toInfo(),
+        )
+
+        val pluginRendered = Paths.get(renderer.render(preview).uri)
+        assertTrue(pluginRendered.fileName.toString().endsWith("__folio.png"))
+
+        top.colter.dynamic.repository.PublisherDrawLayoutRepository.upsert(publisher.id, "starletter")
+        val publisherRendered = Paths.get(renderer.render(preview).uri)
+        assertTrue(publisherRendered.fileName.toString().endsWith("__starletter.png"))
+    }
+
     private fun assertImageDimensions(media: MediaRef, bytes: ByteArray) {
         Image.makeFromEncoded(bytes).use { image ->
             assertEquals(image.width, media.width)

@@ -2389,6 +2389,107 @@ class AdminServerTest {
     }
 
     @Test
+    fun drawLayoutsEndpointShouldReturnGlobalPluginAndAvailableLayouts() = testApplication {
+        initDb("admin-draw-layouts-endpoint")
+        val service = AdminService(
+            pluginProvider = { emptyList() },
+            publisherLookupResolver = { null },
+            publisherFollowResolver = { null },
+            configProvider = {
+                MainDynamicConfig(
+                    draw = top.colter.dynamic.DrawSettings(
+                        layout = "default",
+                        platformLayouts = mapOf("Bilibili" to "folio", "heibox" to "relay"),
+                    ),
+                )
+            },
+        )
+        application {
+            adminModule(
+                AdminServerContext(
+                    token = "test-token",
+                    service = service,
+                    loginService = AdminLoginService(loginProviderResolver = { null }),
+                ),
+            )
+        }
+
+        val response = client.get("/api/draw-layouts") {
+            header(HttpHeaders.Authorization, "Bearer test-token")
+        }
+
+        assertEquals(HttpStatusCode.OK, response.status)
+        val body = response.bodyAsText()
+        assertTrue(body.contains("\"currentLayout\":\"default\""))
+        assertTrue(body.contains("\"bilibili\":\"folio\""))
+        assertTrue(body.contains("\"heibox\":\"relay\""))
+        assertTrue(body.contains("\"id\":\"starletter\""))
+    }
+
+    @Test
+    fun publisherDrawLayoutShouldPersistSurviveThemeClearAndProfileRefreshAndExportImport() = runBlocking {
+        initDb("admin-publisher-draw-layout")
+        val publisher = PublisherRepository.upsertInfo(
+            testPublisherInfo(
+                name = "old-name",
+                avatar = MediaRef("https://example.com/old-face.png", MediaKind.AVATAR),
+                banner = MediaRef("https://example.com/old-header.png", MediaKind.COVER),
+            ),
+        ).value
+        val service = service(FakePublisherFollowPlugin())
+
+        val updated = service.updatePublisher(
+            publisher.id,
+            UpdatePublisherRequest(drawLayout = "starletter", themeColors = "#FE65A6;#BFFAFF"),
+        )
+        assertEquals("starletter", updated.drawLayout)
+        assertEquals("starletter", service.publishers().single().drawLayout)
+
+        assertFailsWith<IllegalArgumentException> {
+            service.updatePublisher(
+                publisher.id,
+                UpdatePublisherRequest(name = "不应写入", drawLayout = "unknown-layout"),
+            )
+        }
+        assertEquals("old-name", PublisherRepository.findById(publisher.id)?.name)
+        assertEquals("starletter", top.colter.dynamic.repository.PublisherDrawLayoutRepository.findByPublisherId(publisher.id)?.layout)
+
+        // 清除主题色不能误删发布者布局
+        val themeCleared = service.updatePublisher(publisher.id, UpdatePublisherRequest(clearTheme = true))
+        assertNull(themeCleared.drawTheme)
+        assertEquals("starletter", themeCleared.drawLayout)
+
+        // 刷新发布者资料必须保留发布者布局
+        val refreshed = service.refreshPublisherProfile(publisher.id)
+        assertEquals("starletter", refreshed.drawLayout)
+
+        // 订阅导出/导入往返保留发布者布局
+        val subscriber = service.createSubscriber(
+            CreateSubscriberRequest(platformId = "qq", targetKind = "GROUP", externalId = "501"),
+        )
+        val createdSub = service.createSubscription(
+            CreateSubscriptionRequest(subscriberId = subscriber.id, publisherId = publisher.id),
+        )
+        val exported = service.exportSubscriptions(SubscriptionExportRequest(listOf(createdSub.subscription.id)))
+        assertEquals("starletter", exported.subscriptions.single().publisher.drawLayout)
+
+        initDb("admin-publisher-draw-layout-import-target")
+        val imported = service.importSubscriptions(exported)
+        assertEquals(1, imported.created)
+        assertEquals("starletter", service.publishers().single().drawLayout)
+
+        // 清除发布者布局与删除级联清理
+        val importedPub = service.publishers().single()
+        val clearedLayout = service.updatePublisher(importedPub.id, UpdatePublisherRequest(clearDrawLayout = true))
+        assertNull(clearedLayout.drawLayout)
+        assertNull(top.colter.dynamic.repository.PublisherDrawLayoutRepository.findByPublisherId(importedPub.id))
+
+        service.updatePublisher(importedPub.id, UpdatePublisherRequest(drawLayout = "folio"))
+        service.deletePublisher(importedPub.id)
+        assertNull(top.colter.dynamic.repository.PublisherDrawLayoutRepository.findByPublisherId(importedPub.id))
+    }
+
+    @Test
     fun refreshPublisherProfileShouldOverwriteProfileAndRegenerateTheme() = runBlocking {
         initDb("admin-refresh-publisher-profile")
         val publisher = PublisherRepository.upsertInfo(

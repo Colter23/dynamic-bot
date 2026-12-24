@@ -295,13 +295,27 @@ public const val DRAW_SCALE_MAX: Double = 4.0
 
 public data class DrawSettings(
     val layout: String = "default",
+    val platformLayouts: Map<String, String> = emptyMap(),
     val outputFormat: DrawOutputFormat = DrawOutputFormat.PNG,
     val themeColors: String = "#FE65A6",
     val autoTheme: Boolean = true,
     val ornament: DrawOrnament = DrawOrnament.LOGO,
     val scale: Double = 1.0,
     val font: DrawFontSettings = DrawFontSettings(),
-)
+) {
+    public fun layoutForPlatform(platformId: String?): String {
+        val normalized = platformId?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+        if (normalized != null) {
+            platformLayouts.entries
+                .firstOrNull { it.key.trim().lowercase() == normalized }
+                ?.value
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+                ?.let { return it }
+        }
+        return layout
+    }
+}
 
 public data class DrawFontSettings(
     val text: String = "",

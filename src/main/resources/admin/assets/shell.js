@@ -464,6 +464,18 @@ const $ = id => document.getElementById(id);
       }
       return state.cache.linkParseResolvers || [];
     }
+    async function loadPublisherPlatforms(force = false) {
+      if (force || !state.cache.publisherPlatforms) {
+        state.cache.publisherPlatforms = await api("/publisher-platforms").catch(() => []);
+      }
+      return state.cache.publisherPlatforms || [];
+    }
+    async function loadDrawLayouts(force = false) {
+      if (force || !state.cache.drawLayouts) {
+        state.cache.drawLayouts = await api("/draw-layouts").catch(() => ({ currentLayout: "default", platformLayouts: {}, layouts: [] }));
+      }
+      return state.cache.drawLayouts || { currentLayout: "default", platformLayouts: {}, layouts: [] };
+    }
     function targetSources(target) {
       return Array.isArray(target && target.sources) ? target.sources : [];
     }
@@ -1375,6 +1387,8 @@ const $ = id => document.getElementById(id);
       loadSubscriberTargets,
       loadSubscriberTargetPlatforms,
       loadLinkParseResolvers,
+      loadPublisherPlatforms,
+      loadDrawLayouts,
       cachedSubscriberTargetCandidates,
       loadSubscriberTargetCandidates,
       clearSubscriberTargetCandidateCache,
