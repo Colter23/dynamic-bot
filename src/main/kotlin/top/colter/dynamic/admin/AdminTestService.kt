@@ -353,27 +353,24 @@ public class AdminTestService(
     ): AdminTestRenderContext {
         val snapshot = configProvider()
         val themeColors = options.themeColors?.trim()?.takeIf { it.isNotBlank() }
-        if (themeColors == null && drawLayoutOverride == null) {
-            return AdminTestRenderContext({ snapshot }, drawService.withConfig(snapshot))
-        }
-        val effectiveDraw = snapshot.draw.let { draw ->
-            val withTheme = if (themeColors != null) {
-                draw.copy(autoTheme = false, themeColors = themeColors)
-            } else {
-                draw
-            }
-            if (drawLayoutOverride != null) {
-                withTheme.copy(layout = drawLayoutOverride)
-            } else {
-                withTheme
-            }
-        }
-        val effectiveConfig = snapshot.copy(draw = effectiveDraw)
-        val effectiveConfigProvider = { effectiveConfig }
-        return AdminTestRenderContext(
-            configProvider = effectiveConfigProvider,
-            drawService = drawServiceFactory?.invoke(effectiveConfigProvider) ?: drawService.withConfig(effectiveConfig),
+        val draw = snapshot.draw.copy(
+            layout = drawLayoutOverride ?: snapshot.draw.layout,
+            autoTheme = themeColors == null && snapshot.draw.autoTheme,
+            themeColors = themeColors ?: snapshot.draw.themeColors,
         )
+        // 正式投递会稍后按路径读取图片，跟随全局布局的预览也必须单独落盘。
+        val previewRoot = Paths.get(snapshot.imageCache.renderedRoot).resolve("testing").resolve(draw.layout)
+        val effectiveConfig = snapshot.copy(
+            draw = draw,
+            imageCache = snapshot.imageCache.copy(renderedRoot = previewRoot.toString()),
+        )
+        val effectiveConfigProvider = { effectiveConfig }
+        val renderer = if (drawServiceFactory != null && (themeColors != null || drawLayoutOverride != null)) {
+            drawServiceFactory.invoke(effectiveConfigProvider)
+        } else {
+            drawService.withConfig(effectiveConfig)
+        }
+        return AdminTestRenderContext(effectiveConfigProvider, renderer)
     }
 
     private suspend fun parseLink(input: String, resolvers: List<LinkResolver>): ParsedLinkCandidate? {

@@ -10,15 +10,20 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.server.testing.testApplication
-import kotlinx.coroutines.runBlocking
+import java.nio.file.Path
+import kotlin.io.path.readBytes
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.io.TempDir
 import top.colter.dynamic.DrawSettings
+import top.colter.dynamic.ImageCacheConfig
 import top.colter.dynamic.PushTemplates
 import top.colter.dynamic.TemplateOverrides
 import top.colter.dynamic.LinkParsingConfig
@@ -43,8 +48,10 @@ import top.colter.dynamic.core.link.LinkResolution
 import top.colter.dynamic.core.link.LinkResolver
 import top.colter.dynamic.core.link.ParsedLink
 import top.colter.dynamic.core.plugin.PublisherLookupPlugin
+import top.colter.dynamic.draw.DefaultDynamicDrawService
 import top.colter.dynamic.draw.DrawLayoutRegistry
 import top.colter.dynamic.draw.DynamicDrawService
+import top.colter.dynamic.draw.image.DynamicImageLoader
 import top.colter.dynamic.testDynamicUpdate
 import top.colter.dynamic.testPublisher
 import top.colter.dynamic.testPublisherInfo
@@ -535,6 +542,47 @@ class AdminTestServiceTest {
         assertEquals("default", fallback.drawLayout)
         assertFalse(fallback.drawLayoutOverridden)
         assertEquals("default", baseDrawService.renderedConfigs.last().draw.layout)
+    }
+
+    @Test
+    fun previewFilesShouldNotOverwritePushesOrOtherLayouts(@TempDir root: Path) = runBlocking {
+        val config = MainDynamicConfig(
+            imageCache = ImageCacheConfig(renderedRoot = root.toString()),
+            draw = DrawSettings(autoTheme = false),
+        )
+        val draw = DefaultDynamicDrawService(configProvider = { config }, imageLoader = DynamicImageLoader { })
+        val service = AdminTestService(
+            resolversProvider = { listOf(FakeLinkResolver()) },
+            configProvider = { config },
+            drawService = draw,
+            drawServiceFactory = { provider -> draw.withConfig(provider()) },
+            storedPublisherResolver = { null },
+        )
+        val update = testDynamicUpdate(externalId = "1")
+        val production = Path.of(draw.render(update, null).uri)
+        val original = production.readBytes()
+
+        val preview = service.preview(
+            AdminTestPreviewRequest(
+                mode = "REAL_LINK",
+                link = "https://example.com/dynamic/1",
+                template = "{draw}",
+                drawLayout = "minimal",
+            ),
+        )
+        assertEquals(update.key, preview.update?.key)
+        val temporary = Path.of(assertNotNull(preview.drawImage).uri)
+        assertTrue(temporary.startsWith(root.resolve("testing/minimal")))
+        val temporaryBytes = temporary.readBytes()
+
+        val followGlobal = service.preview(
+            AdminTestPreviewRequest(mode = "MOCK", customUpdate = update, template = "{draw}"),
+        )
+        val global = Path.of(assertNotNull(followGlobal.drawImage).uri)
+        assertTrue(global.startsWith(root.resolve("testing/default")))
+        assertTrue(global.readBytes().isNotEmpty())
+        assertContentEquals(original, production.readBytes())
+        assertContentEquals(temporaryBytes, temporary.readBytes())
     }
 
     @Test
