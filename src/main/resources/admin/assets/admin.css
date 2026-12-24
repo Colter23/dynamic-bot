@@ -7776,6 +7776,9 @@
     .testing-control-group:first-of-type {
       padding-top: 10px;
     }
+    .testing-layout-group.is-overridden select {
+      border-color: rgba(15, 118, 110, 0.48);
+    }
     .testing-section-head {
       align-items: flex-start;
       margin-bottom: 2px;

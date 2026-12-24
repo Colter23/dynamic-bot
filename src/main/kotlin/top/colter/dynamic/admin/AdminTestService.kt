@@ -51,6 +51,7 @@ import top.colter.dynamic.core.link.ParsedLink
 import top.colter.dynamic.core.plugin.PublisherLookupPlugin
 import top.colter.dynamic.draw.DefaultDynamicDrawService
 import top.colter.dynamic.draw.DefaultLinkPreviewRenderer
+import top.colter.dynamic.draw.DrawLayoutRegistry
 import top.colter.dynamic.draw.DynamicDrawService
 import top.colter.dynamic.link.LinkPublisherEnricher
 import top.colter.dynamic.link.LinkPreviewTemplateDiagnostics
@@ -90,16 +91,19 @@ public class AdminTestService(
             generatedAtEpochMillis = System.currentTimeMillis(),
             defaultPresetId = DEFAULT_PRESET_ID,
             presets = presetSpecs.map { it.toDto() },
+            currentDrawLayout = configProvider().draw.layout,
+            drawLayouts = DrawLayoutRegistry.options().map { AdminTestDrawLayoutDto(id = it.value, name = it.label) },
         )
     }
 
     public suspend fun preview(request: AdminTestPreviewRequest): AdminTestPreviewResponse {
         val mode = request.mode.normalizedMode()
+        val drawLayoutOverride = normalizeDrawLayout(request.drawLayout)
         lateinit var response: AdminTestPreviewResponse
         val elapsed = measureTimeMillis {
             response = when (mode) {
-                TEST_MODE_MOCK -> previewMock(request)
-                TEST_MODE_REAL_LINK -> previewRealLink(request)
+                TEST_MODE_MOCK -> previewMock(request, drawLayoutOverride)
+                TEST_MODE_REAL_LINK -> previewRealLink(request, drawLayoutOverride)
                 else -> throw IllegalArgumentException("测试模式无效：${request.mode}")
             }
         }
@@ -112,7 +116,10 @@ public class AdminTestService(
             warnings = response.warnings + if (degrade) listOf("所选渠道不支持合并转发，已按顺序展开；实际发送可能继续拆分并受平台回复配额限制") else emptyList())
     }
 
-    private suspend fun previewMock(request: AdminTestPreviewRequest): AdminTestPreviewResponse {
+    private suspend fun previewMock(
+        request: AdminTestPreviewRequest,
+        drawLayoutOverride: String? = null,
+    ): AdminTestPreviewResponse {
         val update = request.customUpdate
             ?: mockUpdate(
                 presetId = request.presetId,
@@ -127,10 +134,14 @@ public class AdminTestService(
             templateOverride = request.template,
             presetOptions = request.presetOptions,
             purpose = request.purpose ?: "SUBSCRIPTION",
+            drawLayoutOverride = drawLayoutOverride,
         )
     }
 
-    private suspend fun previewRealLink(request: AdminTestPreviewRequest): AdminTestPreviewResponse {
+    private suspend fun previewRealLink(
+        request: AdminTestPreviewRequest,
+        drawLayoutOverride: String? = null,
+    ): AdminTestPreviewResponse {
         val input = request.link?.trim().orEmpty()
         require(input.isNotBlank()) { "真实请求模式需要填写链接" }
 
@@ -150,6 +161,7 @@ public class AdminTestService(
                 templateOverride = request.template,
                 presetOptions = request.presetOptions,
                 purpose = request.purpose ?: "LINK_PREVIEW",
+                drawLayoutOverride = drawLayoutOverride,
             )
             is LinkResolution.Preview -> renderLinkPreview(
                 mode = TEST_MODE_REAL_LINK,
@@ -158,6 +170,7 @@ public class AdminTestService(
                 templateOverride = request.template,
                 presetOptions = request.presetOptions,
                 purpose = request.purpose ?: "LINK_PREVIEW",
+                drawLayoutOverride = drawLayoutOverride,
             )
             is LinkResolution.Message -> response(
                 mode = TEST_MODE_REAL_LINK,
@@ -191,8 +204,9 @@ public class AdminTestService(
         templateOverride: String?,
         presetOptions: AdminTestPresetOptions = AdminTestPresetOptions(),
         purpose: String = "SUBSCRIPTION",
+        drawLayoutOverride: String? = null,
     ): AdminTestPreviewResponse {
-        val renderContext = renderContextFor(presetOptions)
+        val renderContext = renderContextFor(presetOptions, drawLayoutOverride)
         val selected = TemplateSelector.select(renderContext.configProvider().templates, update.publisher.platformId.value,
             TemplateContentKind.of(update), SourceUpdateDeliveryMode.valueOf(purpose))
         val template = templateOverride.normalizedTemplate()
@@ -234,6 +248,8 @@ public class AdminTestService(
             drawImage = drawImage,
             update = update,
             warnings = warnings,
+            drawLayout = renderContext.configProvider().draw.layout,
+            drawLayoutOverridden = drawLayoutOverride != null,
         )
     }
 
@@ -244,8 +260,9 @@ public class AdminTestService(
         templateOverride: String?,
         presetOptions: AdminTestPresetOptions = AdminTestPresetOptions(),
         purpose: String = "LINK_PREVIEW",
+        drawLayoutOverride: String? = null,
     ): AdminTestPreviewResponse {
-        val renderContext = renderContextFor(presetOptions)
+        val renderContext = renderContextFor(presetOptions, drawLayoutOverride)
         val selected = TemplateSelector.select(renderContext.configProvider().templates, preview.platformId.value,
             TemplateContentKind.ofLink(preview.kind), SourceUpdateDeliveryMode.valueOf(purpose))
         val template = templateOverride.normalizedTemplate()
@@ -289,6 +306,8 @@ public class AdminTestService(
             drawImage = renderResult.drawImage,
             preview = preview,
             warnings = warnings,
+            drawLayout = renderContext.configProvider().draw.layout,
+            drawLayoutOverridden = drawLayoutOverride != null,
         )
     }
 
@@ -320,28 +339,38 @@ public class AdminTestService(
         }
     }
 
+    private fun normalizeDrawLayout(raw: String?): String? {
+        val normalized = raw?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        require(DrawLayoutRegistry.hasSuite(normalized)) {
+            "绘图主题无效：$normalized，可选：${DrawLayoutRegistry.options().joinToString("|") { it.value }}"
+        }
+        return normalized
+    }
+
     private fun renderContextFor(
         options: AdminTestPresetOptions,
+        drawLayoutOverride: String? = null,
     ): AdminTestRenderContext {
-        val themeColors = options.themeColors?.trim()?.takeIf { it.isNotBlank() }
-            ?: run {
-                val snapshot = configProvider()
-                return AdminTestRenderContext({ snapshot }, drawService.withConfig(snapshot))
-            }
         val snapshot = configProvider()
-        val effectiveConfigProvider = {
-            val config = snapshot
-            config.copy(
-                draw = config.draw.copy(
-                    autoTheme = false,
-                    themeColors = themeColors,
-                ),
-            )
-        }
-        return AdminTestRenderContext(
-            configProvider = effectiveConfigProvider,
-            drawService = drawServiceFactory?.invoke(effectiveConfigProvider) ?: drawService.withConfig(effectiveConfigProvider()),
+        val themeColors = options.themeColors?.trim()?.takeIf { it.isNotBlank() }
+        val draw = snapshot.draw.copy(
+            layout = drawLayoutOverride ?: snapshot.draw.layout,
+            autoTheme = themeColors == null && snapshot.draw.autoTheme,
+            themeColors = themeColors ?: snapshot.draw.themeColors,
         )
+        // 正式投递会稍后按路径读取图片，跟随全局布局的预览也必须单独落盘。
+        val previewRoot = Paths.get(snapshot.imageCache.renderedRoot).resolve("testing").resolve(draw.layout)
+        val effectiveConfig = snapshot.copy(
+            draw = draw,
+            imageCache = snapshot.imageCache.copy(renderedRoot = previewRoot.toString()),
+        )
+        val effectiveConfigProvider = { effectiveConfig }
+        val renderer = if (drawServiceFactory != null && (themeColors != null || drawLayoutOverride != null)) {
+            drawServiceFactory.invoke(effectiveConfigProvider)
+        } else {
+            drawService.withConfig(effectiveConfig)
+        }
+        return AdminTestRenderContext(effectiveConfigProvider, renderer)
     }
 
     private suspend fun parseLink(input: String, resolvers: List<LinkResolver>): ParsedLinkCandidate? {
@@ -370,6 +399,8 @@ public class AdminTestService(
         update: SourceUpdate? = null,
         preview: LinkPreview? = null,
         warnings: List<String> = emptyList(),
+        drawLayout: String? = null,
+        drawLayoutOverridden: Boolean = false,
     ): AdminTestPreviewResponse {
         return AdminTestPreviewResponse(
             mode = mode,
@@ -386,6 +417,8 @@ public class AdminTestService(
             update = update,
             preview = preview,
             warnings = warnings,
+            drawLayout = drawLayout,
+            drawLayoutOverridden = drawLayoutOverridden,
         )
     }
 

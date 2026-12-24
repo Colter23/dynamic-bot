@@ -48,6 +48,13 @@ public data class AdminTestPreviewRequest(
     val template: String? = null,
     val purpose: String? = null,
     val sinkPluginId: String? = null,
+    val drawLayout: String? = null,
+)
+
+@Serializable
+public data class AdminTestDrawLayoutDto(
+    val id: String,
+    val name: String,
 )
 
 @Serializable
@@ -55,6 +62,8 @@ public data class AdminTestPresetsResponse(
     val generatedAtEpochMillis: Long,
     val defaultPresetId: String,
     val presets: List<AdminTestPresetDto>,
+    val currentDrawLayout: String = "default",
+    val drawLayouts: List<AdminTestDrawLayoutDto> = emptyList(),
 )
 
 @Serializable
@@ -97,6 +106,8 @@ public data class AdminTestPreviewResponse(
     val update: SourceUpdate? = null,
     val preview: LinkPreview? = null,
     val warnings: List<String> = emptyList(),
+    val drawLayout: String? = null,
+    val drawLayoutOverridden: Boolean = false,
 )
 
 @Serializable
