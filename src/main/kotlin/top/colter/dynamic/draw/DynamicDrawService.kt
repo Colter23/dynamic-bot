@@ -63,8 +63,13 @@ public class DefaultDynamicDrawService(
         Files.createDirectories(outputDir)
 
         val output = config.draw.outputFormat.toRenderedImageOutput()
+        val layoutSuffix = config.draw.layout
+            .trim()
+            .takeIf { it.isNotBlank() && it != "default" }
+            ?.let { "__${safeFileName(it)}" }
+            .orEmpty()
         val outputPath = outputDir
-            .resolve(safeFileName(update.key.externalId) + ".${output.extension}")
+            .resolve(safeFileName(update.key.externalId) + layoutSuffix + ".${output.extension}")
             .toAbsolutePath()
             .normalize()
         return renderImage(

@@ -2230,6 +2230,131 @@ class AdminServerTest {
     }
 
     @Test
+    fun drawLayoutsEndpointShouldListRegisteredLayoutsAndCurrentGlobalLayout() = testApplication {
+        initDb("admin-draw-layouts")
+        val service = AdminService(
+            pluginProvider = { emptyList() },
+            publisherLookupResolver = { null },
+            publisherFollowResolver = { null },
+            configProvider = { MainDynamicConfig(draw = top.colter.dynamic.DrawSettings(layout = "folio")) },
+        )
+        application {
+            adminModule(
+                AdminServerContext(
+                    token = "test-token",
+                    service = service,
+                    loginService = AdminLoginService(loginProviderResolver = { null }),
+                ),
+            )
+        }
+
+        val response = client.get("/api/draw-layouts") {
+            header(HttpHeaders.Authorization, "Bearer test-token")
+        }
+
+        assertEquals(HttpStatusCode.OK, response.status)
+        val body = response.bodyAsText()
+        assertTrue(body.contains("\"currentLayout\":\"folio\""))
+        assertTrue(body.contains("\"id\":\"default\""))
+        assertTrue(body.contains("\"id\":\"starletter\""))
+        assertTrue(body.contains("\"id\":\"folio\""))
+        assertTrue(body.contains("\"id\":\"relay\""))
+    }
+
+    @Test
+    fun subscriberDrawPlatformLayoutsShouldValidatePersistAndCascadeDelete() = runBlocking {
+        initDb("admin-draw-platform-layouts")
+        val service = service(FakePublisherFollowPlugin())
+        val created = service.createSubscriber(
+            CreateSubscriberRequest(
+                platformId = "qq",
+                targetKind = "GROUP",
+                externalId = "400",
+                drawPlatformLayouts = mapOf(
+                    "Bilibili" to "starletter",
+                    "heibox" to "INHERIT",
+                ),
+            ),
+        )
+
+        assertEquals(mapOf("bilibili" to "starletter"), created.drawPlatformLayouts)
+        val subscriber = assertNotNull(SubscriberRepository.findById(created.id))
+
+        val updated = service.updateSubscriber(
+            subscriber.id,
+            UpdateSubscriberRequest(
+                drawPlatformLayouts = mapOf(
+                    "bilibili" to "folio",
+                    "heibox" to "relay",
+                ),
+            ),
+        )
+        assertEquals(mapOf("bilibili" to "folio", "heibox" to "relay"), updated.drawPlatformLayouts)
+
+        assertFailsWith<IllegalArgumentException> {
+            service.updateSubscriber(
+                subscriber.id,
+                UpdateSubscriberRequest(
+                    name = "不应写入",
+                    drawPlatformLayouts = mapOf("bilibili" to "unknown-layout"),
+                ),
+            )
+        }
+        assertEquals(
+            mapOf("bilibili" to "folio", "heibox" to "relay"),
+            top.colter.dynamic.repository.TargetDrawLayoutRepository.findByAddress(subscriber.address),
+        )
+
+        val cleared = service.updateSubscriber(
+            subscriber.id,
+            UpdateSubscriberRequest(clearDrawPlatformLayouts = true),
+        )
+        assertTrue(cleared.drawPlatformLayouts.isEmpty())
+        assertTrue(top.colter.dynamic.repository.TargetDrawLayoutRepository.findByAddress(subscriber.address).isEmpty())
+
+        service.updateSubscriber(
+            subscriber.id,
+            UpdateSubscriberRequest(drawPlatformLayouts = mapOf("bilibili" to "starletter")),
+        )
+        service.deleteSubscriber(subscriber.id)
+        assertTrue(top.colter.dynamic.repository.TargetDrawLayoutRepository.findByAddress(subscriber.address).isEmpty())
+    }
+
+    @Test
+    fun subscriptionExportImportShouldPreserveDrawPlatformLayouts() = runBlocking {
+        initDb("admin-draw-layout-export-source")
+        val service = service(FakePublisherFollowPlugin())
+        val subscriber = service.createSubscriber(
+            CreateSubscriberRequest(
+                platformId = "qq",
+                targetKind = "GROUP",
+                externalId = "401",
+                drawPlatformLayouts = mapOf("bilibili" to "starletter", "heibox" to "folio"),
+            ),
+        )
+        val createdSub = service.createSubscription(
+            CreateSubscriptionRequest(
+                subscriberId = subscriber.id,
+                publisherPlatform = "bilibili",
+                publisherExternalId = "123",
+            ),
+        )
+        val exported = service.exportSubscriptions(SubscriptionExportRequest(listOf(createdSub.subscription.id)))
+        assertEquals(
+            mapOf("bilibili" to "starletter", "heibox" to "folio"),
+            exported.subscriptions.single().drawPlatformLayouts,
+        )
+
+        initDb("admin-draw-layout-export-target")
+        val imported = service.importSubscriptions(exported)
+        assertEquals(1, imported.created)
+        assertEquals(
+            mapOf("bilibili" to "starletter", "heibox" to "folio"),
+            service.subscribers().single().drawPlatformLayouts,
+        )
+    }
+
+    @Test
     fun updateSubscriberShouldManagePlatformLinkParseModesWithoutClearingOnFallback() = runBlocking {
         initDb("admin-update-subscriber-platform-link-parse")
         val subscriber = SubscriberRepository.ensure(TargetAddress.of("qq", TargetKind.GROUP, "100"), "group")

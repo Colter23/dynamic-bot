@@ -5398,6 +5398,32 @@
   font-size: 11px;
   font-weight: 600;
 }
+[data-ui-style="atelier"] .at-lp-platform-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+[data-ui-style="atelier"] .at-lp-platform-control {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+[data-ui-style="atelier"] .at-lp-control-label {
+  color: var(--at-muted);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+[data-ui-style="atelier"] .at-lp-draw-layout-select {
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  min-height: 32px;
+  padding: 4px 30px 4px 10px;
+}
 [data-ui-style="atelier"] .at-lp-platform-empty {
   padding: 12px;
   border-radius: 12px;

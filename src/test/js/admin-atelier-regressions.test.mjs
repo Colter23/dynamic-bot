@@ -754,3 +754,125 @@ test("Runtime observability pages render redesigned filters, KPIs, log stream, a
   assert.match(atelierOpsCss, /\[data-ui-style="atelier"\] \.task-quick-status b\s*\{[\s\S]*font-family:\s*var\(--at-font-mono\)/);
   assert.match(atelierOpsCss, /\[data-ui-style="atelier"\] \.log-scroll-hint\s*\{\s*display:\s*none;/);
 });
+
+test("Entity editor scheme A merges publisher/resolver plugins with draw layout controls and resets both", async () => {
+  const page = await loadAdminScript("pages/entities.js", {
+    document: { getElementById: () => null },
+    WeakMap,
+    Map,
+    Set,
+  });
+  vm.runInContext(`
+    esc = value => String(value ?? "");
+    attr = value => String(value ?? "");
+    label = value => value;
+    platformTag = (id, text) => "<span class=\\"plat\\">" + text + "</span>";
+    linkParseModeLabel = value => ({ INHERIT: "使用全局回退", DISABLED: "不解析", MENTION_ONLY: "必须 @bot", ALWAYS: "匹配链接即解析" }[value] || value);
+    linkParsePluginModeOptions = (selected, inheritLabel) => ["INHERIT", "DISABLED", "MENTION_ONLY", "ALWAYS"]
+      .map(mode => "<option value=\\"" + mode + "\\"" + (mode === selected ? " selected" : "") + ">" + (mode === "INHERIT" ? inheritLabel : linkParseModeLabel(mode)) + "</option>")
+      .join("");
+    ctx = { ui: { syncGlidePill() {} } };
+  `, page);
+
+  const merged = JSON.parse(JSON.stringify(page.mergeLinkParseResolverRows(
+    [{ platformId: "bilibili", pluginId: "bilibili-publisher", pluginName: "Bilibili 动态源插件", pluginState: "ACTIVE" }],
+    { bilibili: "ALWAYS" },
+    [
+      { platformId: "bilibili", pluginId: "bilibili-publisher", pluginName: "Bilibili 动态源插件", pluginState: "ACTIVE" },
+      { platformId: "weibo", pluginId: "weibo-publisher", pluginName: "微博动态源", pluginState: "ACTIVE" },
+    ],
+    { weibo: "folio", oldplat: "starletter" },
+  )));
+  assert.deepEqual(merged.map(row => row.platformId), ["bilibili", "oldplat", "weibo"]);
+  assert.equal(merged.find(r => r.platformId === "bilibili").supportsLinkParse, true);
+  assert.equal(merged.find(r => r.platformId === "weibo").supportsLinkParse, false);
+  assert.equal(merged.find(r => r.platformId === "oldplat").pluginState, "MISSING");
+  assert.equal(merged.find(r => r.platformId === "oldplat").supportsLinkParse, false);
+
+  const drawOptions = {
+    currentLayout: "default",
+    layouts: [
+      { id: "default", name: "默认布局" },
+      { id: "folio", name: "映刊布局" },
+      { id: "starletter", name: "星笺布局" },
+    ],
+  };
+  const html = page.linkParsePlatformSectionHtml(
+    merged,
+    { bilibili: "ALWAYS" },
+    "跟随目标默认（不解析）",
+    "editSubLinkParse",
+    drawOptions,
+    { weibo: "folio", oldplat: "starletter" },
+  );
+  assert.match(html, /at-lp-platform-row has-draw-layout/);
+  assert.match(html, /data-link-parse-platform="bilibili"/);
+  assert.match(html, /data-draw-layout-platform="bilibili"/);
+  assert.doesNotMatch(html, /data-link-parse-platform="weibo"/);
+  assert.match(html, /data-draw-layout-platform="weibo"/);
+  assert.match(html, /<option value="" selected>跟随全局设置（默认布局）<\/option>/);
+  assert.match(html, /<option value="folio" selected>映刊布局<\/option>/);
+
+  const makeAggRow = (platformId, supportsLinkParse, initialMode, initialDraw) => {
+    const modeSelect = supportsLinkParse ? {
+      value: initialMode,
+      dataset: { linkParsePlatform: platformId },
+      querySelector: () => null,
+    } : null;
+    const drawSelect = {
+      value: initialDraw,
+      dataset: { drawLayoutPlatform: platformId },
+    };
+    const buttons = supportsLinkParse ? ["INHERIT", "DISABLED", "MENTION_ONLY", "ALWAYS"].map(mode => ({
+      dataset: { lpPlatformMode: mode },
+      classList: { active: mode === initialMode, toggle(name, enabled) { this[name] = enabled; } },
+      setAttribute() {},
+    })) : [];
+    const bar = supportsLinkParse ? { querySelectorAll: () => buttons, querySelector: () => null } : null;
+    return {
+      classList: { toggle(name, enabled) { this[name] = enabled; } },
+      querySelector(selector) {
+        if (selector === "[data-link-parse-platform]") return modeSelect;
+        if (selector === "[data-lp-platform-pills]") return bar;
+        if (selector === "[data-draw-layout-platform]") return drawSelect;
+        return null;
+      },
+      modeSelect,
+      drawSelect,
+    };
+  };
+
+  const biliRow = makeAggRow("bilibili", true, "ALWAYS", "");
+  const weiboRow = makeAggRow("weibo", false, "INHERIT", "folio");
+  const resetBtn = { disabled: true };
+  const container = {
+    querySelector: selector => selector === "#testReset" ? resetBtn : null,
+    querySelectorAll: selector => {
+      if (selector === "[data-link-parse-platform-row]") return [biliRow, weiboRow];
+      if (selector === "[data-link-parse-platform]") return [biliRow.modeSelect];
+      if (selector === "[data-draw-layout-platform]") return [biliRow.drawSelect, weiboRow.drawSelect];
+      return [];
+    },
+  };
+
+  page.bindLinkParsePlatformSection(container, { resetId: "testReset" });
+  assert.equal(resetBtn.disabled, false);
+
+  biliRow.drawSelect.value = "starletter";
+  biliRow.drawSelect.onchange();
+  assert.equal(biliRow.classList["is-overridden"], true);
+  assert.deepEqual(JSON.parse(JSON.stringify(page.collectDrawPlatformLayouts(container))), {
+    bilibili: "starletter",
+    weibo: "folio",
+  });
+
+  resetBtn.onclick();
+  assert.equal(biliRow.modeSelect.value, "INHERIT");
+  assert.equal(biliRow.drawSelect.value, "");
+  assert.equal(weiboRow.drawSelect.value, "");
+  assert.equal(biliRow.classList["is-overridden"], false);
+  assert.equal(weiboRow.classList["is-overridden"], false);
+  assert.equal(resetBtn.disabled, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(page.collectLinkParsePlatformModes(container))), {});
+  assert.deepEqual(JSON.parse(JSON.stringify(page.collectDrawPlatformLayouts(container))), {});
+});

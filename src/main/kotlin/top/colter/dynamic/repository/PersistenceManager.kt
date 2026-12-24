@@ -19,6 +19,7 @@ import top.colter.dynamic.table.IncomingMessageAuditTable
 import top.colter.dynamic.table.IncomingProcessingAuditTable
 import top.colter.dynamic.table.LinkParseTargetConfigTable
 import top.colter.dynamic.table.LinkParseTargetPlatformConfigTable
+import top.colter.dynamic.table.TargetDrawLayoutConfigTable
 import top.colter.dynamic.table.MessageDeliveryTable
 import top.colter.dynamic.table.MessageOutboxTable
 import top.colter.dynamic.table.MessageSinkReceiptTable
@@ -167,6 +168,7 @@ private val SCHEMA_TABLES: Array<Table> = arrayOf(
     DynamicFilterRuleTable,
     LinkParseTargetConfigTable,
     LinkParseTargetPlatformConfigTable,
+    TargetDrawLayoutConfigTable,
     SourceUpdateSnapshotTable,
     IncomingMessageAuditTable,
     IncomingProcessingAuditTable,
