@@ -61,6 +61,7 @@ import top.colter.dynamic.media.KeywordResponseMediaService
 import top.colter.dynamic.message.OutboundMessageService
 import top.colter.dynamic.plugin.PluginManager
 import top.colter.dynamic.repository.KEYWORD_MEDIA_PREFIX
+import top.colter.dynamic.template.TemplateCatalogService
 
 private val logger = loggerFor<AdminServer>()
 
@@ -80,6 +81,14 @@ public class AdminServer(
     private val startedAtEpochMillis: Long = System.currentTimeMillis(),
     private val commandBootstrapService: CommandBootstrapService? = null,
     private val keywordResponseMediaService: KeywordResponseMediaService = KeywordResponseMediaService(configProvider),
+    private val templateCatalogService: TemplateCatalogService = TemplateCatalogService(
+        templateProviderHandles = { pluginManager.getMessageTemplateProviders() },
+        publisherLookupHandles = { pluginManager.getPublisherLookupPlugins() },
+        publisherSourceHandles = { pluginManager.getPublisherSourcePlugins() },
+        linkResolverHandles = { pluginManager.getLinkResolverPlugins(activeOnly = true) },
+        latestUpdateHandles = { pluginManager.getPublisherLatestUpdateProviders() },
+        configProvider = configProvider,
+    ),
 ) {
     private var engine: EmbeddedServer<NettyApplicationEngine, NettyApplicationEngine.Configuration>? = null
     private var loginService: AdminLoginService? = null
@@ -108,6 +117,7 @@ public class AdminServer(
                 startedAtEpochMillis = startedAtEpochMillis,
                 commandBootstrapService = commandBootstrapService,
                 keywordResponseMediaService = keywordResponseMediaService,
+                templateCatalogService = templateCatalogService,
             ),
             loginService = adminLoginService,
             mediaService = AdminMediaService(
@@ -126,6 +136,7 @@ public class AdminServer(
                         assetResolver = drawAssetRegistry,
                     )
                 },
+                slotResolver = templateCatalogService::findSlot,
             ),
             outboundMediaService = outboundMediaService,
             drawAssetRegistry = drawAssetRegistry,
@@ -241,13 +252,7 @@ public fun Application.adminModule(context: AdminServerContext) {
             }
             get("/template-catalog") {
                 if (!call.ensureAuthorized(context)) return@get
-                call.respondApi {
-                    top.colter.dynamic.template.TemplateCatalog.describe().copy(
-                        platforms = context.service.publisherPlatforms().map { it.platformId }.distinct(),
-                        sinks = context.service.templateSinks(),
-                        formats = context.service.templateFormats(),
-                    )
-                }
+                call.respondApi { context.service.templateCatalog() }
             }
             get("/dashboard") {
                 if (!call.ensureAuthorized(context)) return@get

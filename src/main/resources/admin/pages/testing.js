@@ -659,10 +659,12 @@ function adoptCurrentResultTemplate() {
 function openTestingTemplateModal() {
   readControls();
   const state = pageState();
+  const slot = currentTemplateSlot();
   const kind = currentTemplateKind();
   const value = testingTemplateEditorInitialValue();
   openModal("编辑测试模板", messageTemplateEditor.editorHtml({
     value,
+    slot,
     kind,
     extraClass: "testing-template-editor-modal",
   }), async () => {
@@ -671,7 +673,7 @@ function openTestingTemplateModal() {
     closeModal();
     notify("模板覆盖已更新，重新运行后生效", false);
   }, { size: "wide", confirmText: "应用到测试" });
-  messageTemplateEditor.bindEditor({ kind });
+  messageTemplateEditor.bindEditor({ slot, kind });
 }
 
 function testingTemplateCompactHtml() {
@@ -688,7 +690,7 @@ function testingTemplateStatsText() {
   const state = pageState();
   const value = testingTemplateDisplayValue();
   if (!value.trim()) return state.template ? "空模板" : "未覆盖";
-  return messageTemplateStats(value, currentTemplateKind());
+  return messageTemplateStats(value, currentTemplateTarget());
 }
 
 function testingTemplateInlineTextForCard() {
@@ -698,14 +700,32 @@ function testingTemplateInlineTextForCard() {
     return state.template ? "空模板" : "运行时使用当前配置模板";
   }
   const prefix = state.template ? "覆盖：" : "当前：";
-  return `${prefix}${messageTemplateInlineText(value, currentTemplateKind())}`;
+  return `${prefix}${messageTemplateInlineText(value, currentTemplateTarget())}`;
 }
 
 function testingTemplateSourceText() {
   const state = pageState();
-  if (state.template) return `页面覆盖 · ${templateKindLabel(currentTemplateKind())}`;
+  if (state.template) return `页面覆盖 · ${templateKindLabel(currentTemplateTarget())}`;
   if (resultTemplateAvailable()) return `当前结果 · ${templateSourceLabel(state.result.templateSource)}`;
-  return `自动选择 · ${templateKindLabel(currentTemplateKind())}`;
+  return `自动选择 · ${templateKindLabel(currentTemplateTarget())}`;
+}
+
+function currentTemplateSlot() {
+  const result = pageState().result;
+  const slots = templateCatalog?.slots || [];
+  if (!slots.length || !result?.templatePlatformId || !result?.templatePurpose || !result?.templateType) return null;
+  const pid = String(result.templatePlatformId).trim().toLowerCase();
+  const purp = String(result.templatePurpose).trim().toLowerCase();
+  const typ = String(result.templateType).trim().toLowerCase();
+  return slots.find(slot =>
+    String(slot.platformId || "").trim().toLowerCase() === pid &&
+    String(slot.purpose || "").trim().toLowerCase() === purp &&
+    String(slot.type || "").trim().toLowerCase() === typ
+  ) || null;
+}
+
+function currentTemplateTarget() {
+  return currentTemplateSlot() || currentTemplateKind();
 }
 
 function testingTemplateDisplayValue() {
@@ -1142,6 +1162,11 @@ function templateSourceLabel(value) {
     OVERRIDE: "页面覆盖模板",
     PLUGIN_MESSAGE: "插件消息",
     NONE: "未使用模板",
+    平台配置: "平台配置模板",
+    插件默认: "插件默认模板",
+    内置默认: "内置默认模板",
+    复用订阅推送: "复用订阅推送模板",
+    迁移默认: "历史迁移模板",
   };
   return map[value] || value || "-";
 }

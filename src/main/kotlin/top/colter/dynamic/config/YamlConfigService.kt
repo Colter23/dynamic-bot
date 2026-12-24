@@ -208,6 +208,11 @@ internal class YamlDocumentStore(
                 if (!Files.exists(backup)) Files.copy(path, backup)
                 logger.info { "消息模板配置已备份；动态链接改用完整模板，下播模板支持 \\r 拆分消息" }
             }
+            if ("main-plugin-scoped-message-templates" in appliedMigrations) {
+                val backup = path.resolveSibling("${path.fileName}.before-plugin-templates.bak")
+                if (!Files.exists(backup)) Files.copy(path, backup)
+                logger.info { "消息模板配置已备份；已迁移为按来源平台与用途独立管理的结构" }
+            }
             writeAtomically(path, value)
             val reasons = buildList {
                 if (appliedMigrations.isNotEmpty()) {

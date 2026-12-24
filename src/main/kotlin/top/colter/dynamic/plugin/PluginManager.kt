@@ -54,6 +54,7 @@ import top.colter.dynamic.core.plugin.IncomingMessagePublisher
 import top.colter.dynamic.core.plugin.MessageSinkPlugin
 import top.colter.dynamic.core.plugin.MessageFormatDescriptor
 import top.colter.dynamic.core.plugin.MessageFormatProvider
+import top.colter.dynamic.core.plugin.MessageTemplateProvider
 import top.colter.dynamic.core.plugin.PluginAdminApiProvider
 import top.colter.dynamic.core.plugin.QuotedMessageContent
 import top.colter.dynamic.core.plugin.QuotedMessageContentProvider
@@ -627,6 +628,15 @@ public class PluginManager(
     }
 
     public fun getMessageFormatProviders(activeOnly: Boolean = true): List<PluginHandle<MessageFormatProvider>> =
+        extensionHandles(activeOnly)
+
+    public fun getMessageTemplateProviders(activeOnly: Boolean = true): List<PluginHandle<MessageTemplateProvider>> =
+        extensionHandles(activeOnly)
+
+    public fun getPublisherSourcePlugins(activeOnly: Boolean = true): List<PluginHandle<PublisherSourcePlugin>> =
+        extensionHandles(activeOnly)
+
+    public fun getPublisherLatestUpdateProviders(activeOnly: Boolean = true): List<PluginHandle<PublisherLatestUpdateProvider>> =
         extensionHandles(activeOnly)
 
     public fun getConfigurablePlugins(): List<PluginHandle<ConfigurablePlugin<*>>> {

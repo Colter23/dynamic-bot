@@ -39,22 +39,39 @@ public class LinkPreviewTemplateRenderer(
     private val previewRenderer: LinkPreviewRenderer,
     private val nowEpochSeconds: () -> Long = { System.currentTimeMillis() / 1000 },
 ) {
-    public suspend fun renderPreview(template: String, preview: LinkPreview): List<MessageBatch> =
-        renderPreviewResult(template, preview).batches
+    public suspend fun renderPreview(
+        template: String,
+        preview: LinkPreview,
+        extraFields: Map<String, String> = emptyMap(),
+        knownFields: Set<String> = MessageTemplateEngine.knownFields + extraFields.keys,
+    ): List<MessageBatch> =
+        renderPreviewResult(template, preview, extraFields, knownFields).batches
 
-    public suspend fun renderPreviewResult(template: String, preview: LinkPreview): LinkPreviewTemplateRenderResult =
-        renderPlanPreviewResult(plan(template), preview)
+    public suspend fun renderPreviewResult(
+        template: String,
+        preview: LinkPreview,
+        extraFields: Map<String, String> = emptyMap(),
+        knownFields: Set<String> = MessageTemplateEngine.knownFields + extraFields.keys,
+    ): LinkPreviewTemplateRenderResult =
+        renderPlanPreviewResult(plan(template), preview, extraFields, knownFields)
 
     internal fun plan(template: String): LinkPreviewTemplatePlan = LinkPreviewTemplatePlan(MessageTemplateEngine.compile(template))
 
     internal fun session(
         preview: LinkPreview,
         update: SourceUpdate? = null,
+        extraFields: Map<String, String> = emptyMap(),
+        knownFields: Set<String> = MessageTemplateEngine.knownFields + extraFields.keys,
         drawUpdate: (suspend () -> MediaRef?)? = null,
-    ): Session = Session(preview, update, drawUpdate)
+    ): Session = Session(preview, update, extraFields, knownFields, drawUpdate)
 
-    internal suspend fun renderPlanPreviewResult(plan: LinkPreviewTemplatePlan, preview: LinkPreview): LinkPreviewTemplateRenderResult {
-        val session = session(preview)
+    internal suspend fun renderPlanPreviewResult(
+        plan: LinkPreviewTemplatePlan,
+        preview: LinkPreview,
+        extraFields: Map<String, String> = emptyMap(),
+        knownFields: Set<String> = MessageTemplateEngine.knownFields + extraFields.keys,
+    ): LinkPreviewTemplateRenderResult {
+        val session = session(preview, extraFields = extraFields, knownFields = knownFields)
         val batches = session.render(plan.compiled.steps)
         return LinkPreviewTemplateRenderResult(batches, session.drawImage,
             session.diagnostics().copy(previewSkippedVideoPlaceholders = plan.requiresVideo))
@@ -63,6 +80,8 @@ public class LinkPreviewTemplateRenderer(
     internal inner class Session(
         private val preview: LinkPreview,
         private val update: SourceUpdate?,
+        private val extraFields: Map<String, String>,
+        private val knownFields: Set<String>,
         private val drawUpdate: (suspend () -> MediaRef?)?,
     ) {
         private var drawAttempted = false
@@ -90,8 +109,12 @@ public class LinkPreviewTemplateRenderer(
                     null
                 }
             }
-            if (update != null) return PushTemplateRenderer().render("", update, drawImage, video = video, steps = steps,
-                missing = { missing += it }, unknown = { unknown += it })
+            if (update != null) return PushTemplateRenderer().render(
+                "", update, drawImage, video = video, steps = steps,
+                missing = { missing += it }, unknown = { unknown += it },
+                extraFields = extraFields.ifEmpty { update.templateFields },
+                knownFields = knownFields,
+            )
             return MessageTemplateEngine.render(steps, sender, resolve = { key, _ ->
                 when (key) {
                     "draw" -> drawImage?.let { listOf(MessageContent.Image("", it.copy(kind = MediaKind.IMAGE))) }
@@ -100,7 +123,7 @@ public class LinkPreviewTemplateRenderer(
                     "atAll" -> emptyList()
                     else -> textValue(key, video)?.takeIf { it.isNotBlank() }?.let { listOf(MessageContent.Text(it)) }
                 }
-            }, missing = { missing += it }, unknown = { unknown += it })
+            }, missing = { missing += it }, unknown = { unknown += it }, knownFields = knownFields)
         }
 
         fun diagnostics(): LinkPreviewTemplateDiagnostics = LinkPreviewTemplateDiagnostics(
@@ -126,7 +149,7 @@ public class LinkPreviewTemplateRenderer(
             "duration" -> preview.durationSeconds?.let { "${it / 60}m ${it % 60}s" }
             "stats" -> preview.metrics.formatMetricInfo()
             "size" -> video?.let { "%.1f MB".format(java.util.Locale.ROOT, it.fileSizeBytes / 1048576.0) }
-            else -> preview.metrics.firstOrNull { it.key == key }?.let { it.display ?: it.raw?.toString() }
+            else -> extraFields[key] ?: preview.metrics.firstOrNull { it.key == key }?.let { it.display ?: it.raw?.toString() }
         }
     }
 

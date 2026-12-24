@@ -299,7 +299,7 @@ export function createMessageTemplateEditor(deps) {
   }
 
   function editorHtml(options) {
-    const kind = normalizeKind(options.kind);
+    const kind = options.slot || normalizeKind(options.kind);
     const value = String(options.value || "");
     const fields = tokenPaletteHtml(kind);
     const blocks = parseTemplateBlocks(bodyOf(value));
@@ -359,7 +359,7 @@ export function createMessageTemplateEditor(deps) {
   }
 
   function bindEditor(options = {}) {
-    const kind = normalizeKind(options.kind);
+    const kind = options.slot || normalizeKind(options.kind);
     const root = doc.querySelector("[data-message-template-editor]");
     const hiddenInput = doc.getElementById("messageTemplateEditorInput");
     const blockList = doc.getElementById("messageTemplateBlockList");
@@ -1452,11 +1452,33 @@ export function createMessageTemplateEditor(deps) {
   const fieldGroups = [
     { id: "media", title: "媒体", keys: ["draw", "images", "cover", "video"] },
     { id: "identity", title: "对象", keys: ["name", "uid", "did", "rid", "id", "kind", "atAll"] },
-    { id: "content", title: "内容", keys: ["title", "content", "time", "area", "startTime", "endTime", "duration", "stats", "link", "url", "links", "size"] },
+    { id: "content", title: "内容", keys: ["title", "content", "time", "area", "startTime", "endTime", "duration", "size", "link", "url", "links"] },
+    { id: "stats", title: "统计", keys: ["stats", "play", "danmaku", "like", "coin", "favorite", "comment", "share", "repost", "online", "follow"] },
     { id: "other", title: "其他", keys: [] },
   ];
 
-  function fieldGroup(key) {
+  function isSlot(target) {
+    return !!target && typeof target === "object" && typeof target.type === "string";
+  }
+
+  function fieldDefinitionMap(target) {
+    const map = new Map();
+    (fieldCatalog?.fields || []).forEach(field => {
+      if (field?.key) map.set(field.key, field);
+    });
+    if (isSlot(target)) {
+      (target.extraFields || []).forEach(field => {
+        if (field?.key) map.set(field.key, field);
+      });
+    }
+    return map;
+  }
+
+  function fieldGroup(key, def) {
+    if (def?.group) {
+      const normalized = String(def.group).toLowerCase();
+      if (fieldGroups.some(group => group.id === normalized)) return normalized;
+    }
     return fieldGroups.find(group => group.keys.includes(key))?.id || "other";
   }
 
@@ -1483,48 +1505,91 @@ export function createMessageTemplateEditor(deps) {
     })).filter(group => group.items.length);
   }
 
+  function defaultFieldsForLegacyKind(kind) {
+    const key = normalizeKind(kind);
+    const common = ["name", "uid", "id", "link", "url"];
+    if (key === "LIVE_STARTED") return [...common, "atAll", "draw", "rid", "time", "title", "area", "cover"];
+    if (key === "LIVE_ENDED") return [...common, "atAll", "rid", "title", "area", "startTime", "endTime", "duration"];
+    if (key.startsWith("LINK_")) {
+      const base = [...common, "draw", "cover", "title", "content", "kind", "time", "stats", "duration"];
+      return key === "LINK_VIDEO" ? [...base, "video", "size"] : base;
+    }
+    return [...common, "atAll", "draw", "did", "title", "time", "content", "images", "links", "video", "size"];
+  }
+
+  const legacyKindLabels = {
+    DYNAMIC: "动态推送模板",
+    VIDEO: "视频模板",
+    LIVE: "直播间模板",
+    USER: "用户模板",
+    LINK: "其他链接模板",
+    LIVE_STARTED: "开播推送模板",
+    LIVE_ENDED: "下播推送模板",
+    LINK_MESSAGE: "链接解析模板",
+    LINK_VIDEO: "视频链接模板",
+    LINK_LIVE: "直播链接模板",
+    LINK_USER: "用户链接模板",
+    LINK_OTHER: "其他链接模板",
+  };
+
   function catalogFor(kind) {
+    if (isSlot(kind)) return kind;
     const key = normalizeKind(kind);
     const catalogKind = ({ LINK_VIDEO: "VIDEO", LINK_LIVE: "LIVE", LINK_USER: "USER", LINK_OTHER: "LINK" })[key] || key;
-    return fieldCatalog?.kinds?.find(item => item.key === catalogKind);
+    const legacy = fieldCatalog?.kinds?.find(item => item.key === catalogKind);
+    if (legacy) return legacy;
+    return {
+      key: catalogKind,
+      label: legacyKindLabels[key] || legacyKindLabels[catalogKind] || catalogKind,
+      fields: defaultFieldsForLegacyKind(key),
+    };
   }
 
   function fieldProblem(key, kind) {
-    const fields = catalogFor(kind)?.fields;
-    if (!fields || !fieldCatalog?.fields?.length || fields.includes(key)) return "";
-    // 链接解析还可按来源返回统计字段，不限于字段面板列出的常用项。
-    if (normalizeKind(kind).startsWith("LINK_") && /^(play|danmaku|like|coin|favorite|comment|share|repost|online|follow)$/.test(key)) return "";
-    return fieldCatalog.fields.some(field => field.key === key)
+    const defs = fieldDefinitionMap(kind);
+    const allowed = new Set(catalogFor(kind)?.fields || []);
+    if (isSlot(kind)) (kind.extraFields || []).forEach(field => field?.key && allowed.add(field.key));
+    if (!allowed.size || allowed.has(key)) return "";
+    if (!isSlot(kind) && normalizeKind(kind).startsWith("LINK_") && /^(play|danmaku|like|coin|favorite|comment|share|repost|online|follow)$/.test(key)) return "";
+    return defs.has(key)
       ? "当前模板可能不提供 {" + key + "}，缺值时会省略。"
       : "未识别的字段 {" + key + "}，可能按原文发送。";
   }
 
   function messageTemplatePlaceholders(kind) {
+    const defs = fieldDefinitionMap(kind);
     const catalog = catalogFor(kind);
-    return (catalog?.fields || []).map(key => {
-      const field = fieldCatalog.fields.find(item => item.key === key);
+    const keys = [...new Set([
+      ...(catalog?.fields || []),
+      ...(isSlot(kind) ? (kind.extraFields || []).map(item => item.key) : []),
+    ])];
+    return keys.filter(Boolean).map(key => {
+      if (isSlot(kind) && key === "atAll" && kind.allowMentionAll === false) return null;
+      const field = defs.get(key);
       const title = ({ atAll: "@全体", video: "视频", content: "正文", url: "链接别名" })[key] || field?.label || key;
-      const hint = key === "atAll" ? "，未指定位置时在消息末尾追加" : "";
-      return { group: fieldGroup(key), value: "{" + key + "}", label: "{" + key + "} · " + (field?.label || key) + hint, title };
-    });
+      const hint = key === "atAll" ? "，未指定位置时在消息末尾追加" : (field?.description ? " · " + field.description : "");
+      return { group: fieldGroup(key, field), value: "{" + key + "}", label: "{" + key + "} · " + (field?.label || key) + hint, title };
+    }).filter(Boolean);
   }
 
   function messageTemplateForwardToken(kind) {
-    if (kind && kind.startsWith("LINK_")) {
+    const isLink = isSlot(kind) ? kind.purpose === "link_parsing" : (kind && kind.startsWith("LINK_"));
+    const key = isSlot(kind) ? String(kind.type || "").toUpperCase() : kind;
+    if (isLink && key !== "DYNAMIC") {
       return {
         value: "{>>}{title}\\n{content}\\r{cover}\\r{link}{<<}",
         label: "{>>}...{<<}",
         title: "合并转发块",
       };
     }
-    if (kind === "LIVE_STARTED") {
+    if (key === "LIVE_STARTED") {
       return {
         value: "{>>}直播标题：{title}\\n分区：{area}\\r封面：\\n{cover}\\r直播间：{link}{<<}",
         label: "{>>}...{<<}",
         title: "合并转发块",
       };
     }
-    if (kind === "LIVE_ENDED") {
+    if (key === "LIVE_ENDED") {
       return {
         value: "{>>}直播标题：{title}\\n直播时长：{duration}\\r直播间：{link}{<<}",
         label: "{>>}...{<<}",
@@ -1687,75 +1752,97 @@ export function createMessageTemplateEditor(deps) {
     </div>`;
   }
 
-  function messageTemplateSampleValues(kind) {
-    kind = normalizeKind(kind);
-    if (kind && kind.startsWith("LINK_")) {
+  function messageTemplateSampleValues(target) {
+    const slot = isSlot(target) ? target : null;
+    const kind = slot ? (slot.purpose === "link_parsing" && slot.type !== "dynamic" ? "LINK_" + slot.type.toUpperCase() : slot.type.toUpperCase()) : normalizeKind(target);
+    const catalogDefaults = {};
+    (fieldCatalog?.fields || []).forEach(field => {
+      if (field?.key && field.sampleValue) catalogDefaults[field.key] = field.sampleValue;
+    });
+    const base = (() => {
+      if (kind && kind.startsWith("LINK_")) {
+        return {
+          ...catalogDefaults,
+          draw: "【链接预览图】",
+          cover: "【封面图】",
+          video: "【视频文件】",
+          name: "示例 UP",
+          uid: "000000000",
+          id: kind === "LINK_LIVE" ? "230001" : (kind === "LINK_USER" ? "000000000" : "BV1xx411c7mD"),
+          kind: kind === "LINK_LIVE" ? "直播" : (kind === "LINK_USER" ? "用户" : (kind === "LINK_OTHER" ? "链接" : (slot?.label || "视频"))),
+          title: kind === "LINK_LIVE" ? "今晚一起写代码" : (kind === "LINK_USER" ? "示例发布者的主页" : (kind === "LINK_OTHER" ? "示例链接标题" : "示例视频标题")),
+          content: "这里是链接解析拿到的简介内容。",
+          link: kind === "LINK_LIVE" ? "https://live.bilibili.com/230001" : (kind === "LINK_USER" ? "https://space.bilibili.com/000000000" : (kind === "LINK_OTHER" ? "https://example.com/post" : "https://www.bilibili.com/video/BV1xx411c7mD")),
+          url: "https://example.com/post",
+          time: "2026年06月16日 20:30:00",
+          stats: "12.3万播放 / 456弹幕 / 789点赞",
+          duration: "3m 21s",
+          size: "18.5 MB",
+        };
+      }
+      if (kind === "LIVE_STARTED") {
+        return {
+          ...catalogDefaults,
+          draw: "【直播绘图】",
+          name: "示例主播",
+          uid: "000000000",
+          id: "230001",
+          rid: "230001",
+          time: "2026年06月16日 20:30:00",
+          title: "今晚一起写代码",
+          area: "科技 / 编程",
+          cover: "【直播封面】",
+          link: "https://live.bilibili.com/230001",
+          url: "https://live.bilibili.com/230001",
+          atAll: "@全体",
+        };
+      }
+      if (kind === "LIVE_ENDED") {
+        return {
+          ...catalogDefaults,
+          name: "示例主播",
+          uid: "000000000",
+          id: "230001",
+          rid: "230001",
+          title: "今晚一起写代码",
+          area: "科技 / 编程",
+          startTime: "2026年06月16日 20:30:00",
+          endTime: "2026年06月16日 22:04:00",
+          duration: "1h 34m",
+          link: "https://live.bilibili.com/230001",
+          url: "https://live.bilibili.com/230001",
+          atAll: "@全体",
+        };
+      }
       return {
-        draw: "【链接预览图】",
-        cover: "【封面图】",
+        ...catalogDefaults,
+        draw: "【动态绘图】",
         video: "【视频文件】",
-        name: "示例 UP",
-        uid: "000000000",
-        id: kind === "LINK_LIVE" ? "230001" : (kind === "LINK_USER" ? "000000000" : "BV1xx411c7mD"),
-        kind: kind === "LINK_LIVE" ? "直播" : (kind === "LINK_USER" ? "用户" : (kind === "LINK_OTHER" ? "链接" : "视频")),
-        title: kind === "LINK_LIVE" ? "今晚一起写代码" : (kind === "LINK_USER" ? "示例发布者的主页" : (kind === "LINK_OTHER" ? "示例链接标题" : "示例视频标题")),
-        content: "这里是链接解析拿到的简介内容。",
-        link: kind === "LINK_LIVE" ? "https://live.bilibili.com/230001" : (kind === "LINK_USER" ? "https://space.bilibili.com/000000000" : (kind === "LINK_OTHER" ? "https://example.com/post" : "https://www.bilibili.com/video/BV1xx411c7mD")),
-        url: "https://example.com/post",
-        time: "2026年06月16日 20:30:00",
-        stats: "12.3万播放 / 456弹幕 / 789点赞",
-        duration: "3m 21s",
         size: "18.5 MB",
-      };
-    }
-    if (kind === "LIVE_STARTED") {
-      return {
-        draw: "【直播绘图】",
-        name: "示例主播",
+        name: "示例发布者",
         uid: "000000000",
-        id: "230001",
-        rid: "230001",
+        id: "987654321",
+        did: "987654321",
         time: "2026年06月16日 20:30:00",
-        title: "今晚一起写代码",
-        area: "科技 / 编程",
-        cover: "【直播封面】",
-        link: "https://live.bilibili.com/230001",
-        url: "https://live.bilibili.com/230001",
+        content: "今天更新了一组开发进度，顺便整理了几张截图。",
+        images: "【图片 1】\n【图片 2】",
+        link: "https://t.bilibili.com/987654321",
+        url: "https://t.bilibili.com/987654321",
+        links: "https://example.com/post\nhttps://example.com/detail",
         atAll: "@全体",
       };
+    })();
+    if (slot) {
+      (slot.extraFields || []).forEach(field => {
+        if (field?.key && field.sampleValue) base[field.key] = field.sampleValue;
+      });
+      if (slot.sampleValues && typeof slot.sampleValues === "object") {
+        Object.entries(slot.sampleValues).forEach(([k, v]) => {
+          if (k && typeof v === "string") base[k] = v;
+        });
+      }
     }
-    if (kind === "LIVE_ENDED") {
-      return {
-        name: "示例主播",
-        uid: "000000000",
-        id: "230001",
-        rid: "230001",
-        title: "今晚一起写代码",
-        area: "科技 / 编程",
-        startTime: "2026年06月16日 20:30:00",
-        endTime: "2026年06月16日 22:04:00",
-        duration: "1h 34m",
-        link: "https://live.bilibili.com/230001",
-        url: "https://live.bilibili.com/230001",
-        atAll: "@全体",
-      };
-    }
-    return {
-      draw: "【动态绘图】",
-      video: "【视频文件】",
-      size: "18.5 MB",
-      name: "示例发布者",
-      uid: "000000000",
-      id: "987654321",
-      did: "987654321",
-      time: "2026年06月16日 20:30:00",
-      content: "今天更新了一组开发进度，顺便整理了几张截图。",
-      images: "【图片 1】\n【图片 2】",
-      link: "https://t.bilibili.com/987654321",
-      url: "https://t.bilibili.com/987654321",
-      links: "https://example.com/post\nhttps://example.com/detail",
-      atAll: "@全体",
-    };
+    return base;
   }
 
   function messageTemplateInlineText(value, kind) {
@@ -1768,25 +1855,19 @@ export function createMessageTemplateEditor(deps) {
   }
 
   function templateKindLabel(kind) {
-    const catalogLabel = catalogFor(kind)?.label;
-    if (catalogLabel) return `${catalogLabel}模板`;
-    const map = {
-      DYNAMIC: "动态推送模板",
-      VIDEO: "视频模板",
-      LIVE: "直播间模板",
-      USER: "用户模板",
-      LINK: "其他链接模板",
-      LIVE_STARTED: "开播推送模板",
-      LIVE_ENDED: "下播推送模板",
-      LINK_MESSAGE: "链接解析模板",
-      LINK_VIDEO: "链接解析模板",
-      LINK_LIVE: "直播链接模板",
-      LINK_USER: "用户链接模板",
-    };
-    return map[kind] || "动态推送模板";
+    if (isSlot(kind)) {
+      const purposePart = kind.purposeLabel ? `${kind.purposeLabel} · ` : "";
+      return `${purposePart}${kind.label || kind.type}`;
+    }
+    const key = normalizeKind(kind);
+    const catalogKind = ({ LINK_VIDEO: "VIDEO", LINK_LIVE: "LIVE", LINK_USER: "USER", LINK_OTHER: "LINK" })[key] || key;
+    const legacyLabel = fieldCatalog?.kinds?.find(item => item.key === catalogKind)?.label;
+    if (legacyLabel) return `${legacyLabel}模板`;
+    return legacyKindLabels[key] || legacyKindLabels[catalogKind] || "动态推送模板";
   }
 
   function normalizeKind(kind) {
+    if (isSlot(kind)) return kind;
     const value = String(kind || "DYNAMIC").toUpperCase();
     return ({ LINK_MESSAGE: "LINK_VIDEO", VIDEO: "LINK_VIDEO", LIVE: "LINK_LIVE", USER: "LINK_USER", LINK: "LINK_OTHER" })[value] || value;
   }

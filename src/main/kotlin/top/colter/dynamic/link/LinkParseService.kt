@@ -36,8 +36,9 @@ import top.colter.dynamic.core.link.LinkVideoDownloadResult
 import top.colter.dynamic.core.link.LinkVideoDownloader
 import top.colter.dynamic.core.link.LinkVideoResource
 import top.colter.dynamic.core.event.SourceUpdateDeliveryMode
+import top.colter.dynamic.core.plugin.TemplatePurposes
 import top.colter.dynamic.template.TemplateSelector
-import top.colter.dynamic.template.TemplateContentKind
+import top.colter.dynamic.template.TemplateSlotDto
 import top.colter.dynamic.draw.DefaultDynamicDrawService
 import top.colter.dynamic.draw.DynamicDrawService
 import top.colter.dynamic.repository.SourceUpdateSnapshotRepository
@@ -91,6 +92,7 @@ public class LinkParseService(
     private val incomingProcessingRecorder: (IncomingProcessingWriteRequest) -> Boolean = {
         IncomingMessageAuditRepository.recordProcessing(it)
     },
+    private val slotResolver: (platformId: String, purpose: String, type: String) -> TemplateSlotDto? = { _, _, _ -> null },
 ) {
     private val videoDownloadSemaphores: MutableMap<Int, Semaphore> = ConcurrentHashMap()
     private val videoDownloadLocks: MutableMap<String, VideoDownloadLock> = ConcurrentHashMap()
@@ -318,7 +320,9 @@ public class LinkParseService(
         }
         val preview = when (resolution) {
             is LinkResolution.Dynamic -> LinkPreview(
-                platformId = parsedLink.platformId, kind = LinkKinds.DYNAMIC, id = update!!.key.externalId,
+                platformId = parsedLink.platformId,
+                kind = parsedLink.kind.trim().lowercase().ifBlank { LinkKinds.DYNAMIC },
+                id = update!!.key.externalId,
                 url = update.link ?: parsedLink.normalizedUrl, title = "${update.publisher.name} 的动态",
                 publisher = update.publisher, durationSeconds = resource?.durationSeconds,
                 publishedAtEpochSeconds = update.occurredAtEpochSeconds,
@@ -327,13 +331,23 @@ public class LinkParseService(
             else -> error("不支持的模板内容")
         }
         if (update != null && update.publisher.externalId.isBlank()) return LinkParseItemResult.Failed(parsedLink, "动态发布者 ID 缺失")
-        val selected = TemplateSelector.select(config.templates, parsedLink.platformId.value,
-            if (update != null) TemplateContentKind.of(update) else TemplateContentKind.ofLink(preview.kind),
-            SourceUpdateDeliveryMode.LINK_PREVIEW)
+        val templateType = TemplateSelector.typeOf(resolution)
+        val extraFields = when (resolution) {
+            is LinkResolution.Dynamic -> resolution.templateFields.ifEmpty { update?.templateFields.orEmpty() }
+            is LinkResolution.Preview -> resolution.templateFields
+            is LinkResolution.Message, is LinkResolution.Failed -> emptyMap()
+        }
+        val selected = TemplateSelector.select(
+            templates = config.templates,
+            platformId = parsedLink.platformId.value,
+            purpose = TemplatePurposes.LINK_PARSING,
+            type = templateType,
+            slotResolver = slotResolver,
+        )
         val templateRenderer = LinkPreviewTemplateRenderer(previewRenderer.withConfig(config))
         val drawService = dynamicDrawService.withConfig(config)
         val plan = templateRenderer.plan(selected.template)
-        val session = templateRenderer.session(preview, update) {
+        val session = templateRenderer.session(preview, update, extraFields = extraFields, knownFields = selected.knownFields) {
             try {
                 drawService.render(update!!, PublisherRepository.findByKey(update.publisher.key))
             } catch (error: CancellationException) { throw error }

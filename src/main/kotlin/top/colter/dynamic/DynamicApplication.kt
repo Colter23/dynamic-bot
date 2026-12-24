@@ -41,6 +41,7 @@ import top.colter.dynamic.core.event.SourceUpdatePublishResult
 import top.colter.dynamic.core.event.SourceUpdatePublisher
 import top.colter.dynamic.plugin.PluginManager
 import top.colter.dynamic.template.MessageTemplateEngine
+import top.colter.dynamic.template.TemplateCatalogService
 import top.colter.dynamic.publisher.PublisherLatestUpdateService
 import top.colter.dynamic.plugin.PluginState
 import top.colter.dynamic.core.plugin.AccountRoutedMessageSinkPlugin
@@ -171,6 +172,14 @@ public object DynamicApplication : CoroutineScope {
         // 之后 hookTimeoutSeconds 的变更通过 save() 的 restartTargets 提示重启生效。
         pluginHookTimeoutMs = configStore.current().plugin.hookTimeoutSeconds * 1000L,
     )
+    private val templateCatalogService: TemplateCatalogService = TemplateCatalogService(
+        templateProviderHandles = { pluginManager.getMessageTemplateProviders() },
+        publisherLookupHandles = { pluginManager.getPublisherLookupPlugins() },
+        publisherSourceHandles = { pluginManager.getPublisherSourcePlugins() },
+        linkResolverHandles = { pluginManager.getLinkResolverPlugins(activeOnly = true) },
+        latestUpdateHandles = { pluginManager.getPublisherLatestUpdateProviders() },
+        configProvider = configStore::current,
+    )
     private val listenerTokens: MutableList<ListenerToken> = mutableListOf()
     private val subscriptionSelectionComponent: SubscriptionSelectionComponent = SubscriptionSelectionComponent(
         SubscriptionService(
@@ -224,6 +233,7 @@ public object DynamicApplication : CoroutineScope {
             logger.warn { "部分插件加载失败：pluginIds=${loadResult.failedPlugins.keys.sorted()}" }
         }
         pluginManager.startAllPlugins()
+        configStore.applyLegacyTemplates(templateCatalogService.describe().slots)
 
         val failedPluginIds = pluginManager.getAllPlugins()
             .filter { it.state == PluginState.FAILED }
@@ -318,6 +328,7 @@ public object DynamicApplication : CoroutineScope {
             ),
             broadcastMessages = false,
             outboundMessageService = outboundMessageService,
+            slotResolver = templateCatalogService::findSlot,
         )
 
         val linkParseProgressMessenger = DeliveryLinkParseProgressMessenger(
@@ -343,6 +354,7 @@ public object DynamicApplication : CoroutineScope {
             outboundMessageService = outboundMessageService,
             progressMessenger = linkParseProgressMessenger,
             backgroundScope = this,
+            slotResolver = templateCatalogService::findSlot,
         )
         val latestPublisherUpdateService = PublisherLatestUpdateService(
             providerResolver = pluginManager::findPublisherLatestUpdateProvider,
@@ -382,6 +394,7 @@ public object DynamicApplication : CoroutineScope {
                 mainTaskSnapshotProvider = taskScheduler::snapshots,
                 pluginTaskInfoProvider = pluginManager::getPluginTasks,
                 startedAtEpochMillis = startedAtEpochMillis,
+                templateCatalogProvider = templateCatalogService::describe,
             ),
         )
         listenerTokens += eventBus.subscribe(
@@ -421,6 +434,7 @@ public object DynamicApplication : CoroutineScope {
             startedAtEpochMillis = startedAtEpochMillis,
             commandBootstrapService = commandBootstrapService,
             keywordResponseMediaService = keywordResponseMediaService,
+            templateCatalogService = templateCatalogService,
         )
         try {
             server.start()

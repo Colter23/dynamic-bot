@@ -1,6 +1,7 @@
 ﻿package top.colter.dynamic
 
 import com.fasterxml.jackson.annotation.JsonIgnore
+import com.fasterxml.jackson.annotation.JsonInclude
 import kotlin.math.roundToLong
 import top.colter.dynamic.core.command.CommandPermissionRule
 import top.colter.dynamic.core.data.TargetKind
@@ -34,40 +35,47 @@ public data class MainDynamicConfig(
 }
 
 public data class PushTemplates(
-    val dynamic: String = DEFAULT_DYNAMIC_TEMPLATE,
-    val liveStarted: String = DEFAULT_LIVE_STARTED_TEMPLATE,
-    val liveEnded: String = DEFAULT_LIVE_ENDED_TEMPLATE,
-    val video: String = "{draw}",
-    val live: String = "{draw}",
-    val user: String = "{draw}",
-    val link: String = "{draw}",
-    val linkParsing: TemplateOverrides = TemplateOverrides(),
-    val manualQuery: TemplateOverrides = TemplateOverrides(),
     val platforms: List<PlatformTemplates> = emptyList(),
+    @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+    val legacyDefaults: Map<String, Map<String, String>> = emptyMap(),
 ) {
+    public fun find(platformId: String, purpose: String, type: String): String? {
+        val normalizedPlatform = platformId.trim().lowercase()
+        val normalizedPurpose = purpose.trim().lowercase()
+        val normalizedType = type.trim().lowercase()
+        if (normalizedPlatform.isEmpty() || normalizedPurpose.isEmpty() || normalizedType.isEmpty()) return null
+        val platform = platforms.firstOrNull { it.platformId.trim().lowercase() == normalizedPlatform } ?: return null
+        val byPurpose = platform.templates.entries.firstOrNull { it.key.trim().lowercase() == normalizedPurpose }?.value ?: return null
+        return byPurpose.entries.firstOrNull { it.key.trim().lowercase() == normalizedType }?.value
+            ?.takeIf { it.isNotBlank() }
+    }
+
     public companion object {
         public const val DEFAULT_DYNAMIC_TEMPLATE: String = "{draw}\n{name}@动态\n{link}"
         public const val DEFAULT_LIVE_STARTED_TEMPLATE: String = "{draw}\n{name}@直播\n{title}\n{link}"
         public const val DEFAULT_LIVE_ENDED_TEMPLATE: String = "{name} 直播结束啦!\n直播时长：{duration}"
+        public const val DEFAULT_LINK_TEMPLATE: String = "{draw}"
+
+        public fun of(platformId: String, purpose: String, type: String, template: String): PushTemplates =
+            forPlatform(platformId, Triple(purpose, type, template))
+
+        public fun forPlatform(platformId: String, vararg entries: Triple<String, String, String>): PushTemplates {
+            val grouped = linkedMapOf<String, LinkedHashMap<String, String>>()
+            entries.forEach { (purpose, type, template) ->
+                if (template.isNotBlank()) {
+                    grouped.getOrPut(purpose.trim().lowercase()) { linkedMapOf() }[type.trim().lowercase()] = template
+                }
+            }
+            return if (grouped.isEmpty()) PushTemplates() else PushTemplates(
+                platforms = listOf(PlatformTemplates(platformId.trim().lowercase(), grouped)),
+            )
+        }
     }
 }
 
-/** 空值表示继承；用途覆盖优先于基础模板，平台用途覆盖优先于全局用途覆盖。 */
-public data class TemplateOverrides(
-    val dynamic: String = "",
-    val liveStarted: String = "",
-    val liveEnded: String = "",
-    val video: String = "",
-    val live: String = "",
-    val user: String = "",
-    val link: String = "",
-)
-
 public data class PlatformTemplates(
     val platformId: String = "",
-    val base: TemplateOverrides = TemplateOverrides(),
-    val linkParsing: TemplateOverrides = TemplateOverrides(),
-    val manualQuery: TemplateOverrides = TemplateOverrides(),
+    val templates: Map<String, Map<String, String>> = emptyMap(),
 )
 
 public data class WebAdminConfig(

@@ -11,52 +11,147 @@ async function loadPage(name, setup) {
   return context;
 }
 
-test("Template platform matching reuses normalized entries at every inheritance level", async () => {
+test("Template filters exclude global scope and update purposes dynamically per platform", async () => {
   const page = await loadPage("configs", `
-    globalThis.controls = {
-      "#templateSetPlatform": { value: "bilibili" },
-      "#templateSetPurpose": { value: "linkParsing" },
+    globalThis.Event = class Event { constructor(type, options) { this.type = type; this.bubbles = options?.bubbles; } };
+    globalThis.platformHandlers = {};
+    globalThis.purposeHandlers = {};
+    globalThis.platformSelect = {
+      value: "",
+      innerHTML: "",
+      addEventListener(name, handler) { platformHandlers[name] = handler; },
     };
-    root = { querySelector: selector => controls[selector] };
-    globalThis.templates = {
-      dynamic: "global-base",
-      linkParsing: { dynamic: "global-purpose" },
-      platforms: [{ platformId: " BILIBILI ", base: { dynamic: "platform-base" }, linkParsing: { dynamic: "platform-purpose" } }],
+    globalThis.purposeSelect = {
+      value: "",
+      innerHTML: "",
+      addEventListener(name, handler) { purposeHandlers[name] = handler; },
     };
-  `);
-  assert.equal(vm.runInContext('effectiveTemplate(templates, "dynamic")', page), "platform-purpose");
-  vm.runInContext('templateSetScope(templates, true).dynamic = "edited"', page);
-  assert.equal(page.templates.platforms.length, 1);
-  assert.equal(page.templates.platforms[0].linkParsing.dynamic, "edited");
-  assert.equal(page.templates.platforms[0].platformId, " BILIBILI ");
-  vm.runInContext('templateSetScope(templates, true).dynamic = " "', page);
-  assert.equal(vm.runInContext('effectiveTemplate(templates, "dynamic")', page), "global-purpose");
-  vm.runInContext('controls["#templateSetPurpose"].value = "base"', page);
-  assert.equal(vm.runInContext('effectiveTemplate(templates, "dynamic")', page), "platform-base");
-  vm.runInContext('controls["#templateSetPlatform"].value = " WEIBO "', page);
-  vm.runInContext('templateSetScope(templates, true).dynamic = "weibo-base"', page);
-  assert.equal(page.templates.platforms[1].platformId, "weibo");
-});
-
-test("Template platform options deduplicate catalog and configured IDs", async () => {
-  const page = await loadPage("configs", `
-    globalThis.select = { addEventListener() {} };
+    globalThis.rowsContainer = { innerHTML: "" };
+    globalThis.hiddenInput = {
+      value: JSON.stringify({
+        platforms: [{ platformId: "heibox", templates: { link_parsing: { game: "{title} {score}" } } }],
+      }),
+      dispatchEvent() {},
+    };
     root = { querySelector: selector => {
-      if (selector === "#templateSetPlatform") return select;
-      if (selector === "#templateSetPurpose") return { addEventListener() {} };
-      if (selector === "#cfg-template-set") return { value: JSON.stringify({ platforms: [
-        { platformId: " BILIBILI " }, { platformId: " WEIBO " }, { platformId: " " },
-      ] }) };
+      if (selector === "#templateSetPlatform") return platformSelect;
+      if (selector === "#templateSetPurpose") return purposeSelect;
+      if (selector === "#templateSetRows") return rowsContainer;
+      if (selector === "#cfg-template-set") return hiddenInput;
       return null;
     } };
-    templateCatalog = { platforms: ["bilibili", "weibo", "Custom", "CUSTOM"] };
-    esc = attr = String;
+    templateCatalog = {
+      platforms: [
+        { id: "bilibili", name: "Bilibili", loaded: true },
+        { id: "heibox", name: "小黑盒社区", loaded: true },
+      ],
+      slots: [
+        { platformId: "bilibili", purpose: "subscription", purposeLabel: "订阅推送", type: "dynamic", label: "动态", defaultTemplate: "{draw}" },
+        { platformId: "bilibili", purpose: "manual_query", purposeLabel: "最新动态查询", type: "dynamic", label: "动态", defaultTemplate: "{draw}" },
+        { platformId: "heibox", purpose: "subscription", purposeLabel: "订阅推送", type: "dynamic", label: "帖子", defaultTemplate: "{draw}" },
+        { platformId: "heibox", purpose: "link_parsing", purposeLabel: "链接解析", type: "game", label: "游戏", defaultTemplate: "{draw}", pluginDeclared: true },
+      ],
+    };
+    esc = attr = value => String(value ?? "");
+    messageTemplateInlineText = value => value;
   `);
   await vm.runInContext("bindTemplateSet()", page);
-  assert.equal((page.select.innerHTML.match(/<option /g) || []).length, 4);
-  assert.match(page.select.innerHTML, /value="bilibili"/);
-  assert.match(page.select.innerHTML, /value="weibo"/);
-  assert.match(page.select.innerHTML, /value="custom"/);
+  assert.doesNotMatch(page.platformSelect.innerHTML, /全局/);
+  assert.match(page.platformSelect.innerHTML, /value=""[^>]*>全部平台</);
+  assert.match(page.platformSelect.innerHTML, /小黑盒社区（1 项已改）/);
+  assert.match(page.rowsContainer.innerHTML, /template-set-col-head/);
+  assert.match(page.rowsContainer.innerHTML, /<span>用途<\/span>/);
+  assert.match(page.rowsContainer.innerHTML, /<span>类型<\/span>/);
+  assert.match(page.rowsContainer.innerHTML, /template-set-purpose-cell/);
+  assert.match(page.rowsContainer.innerHTML, /data-purpose="subscription"/);
+  assert.match(page.rowsContainer.innerHTML, /data-purpose="link_parsing"/);
+  assert.match(page.rowsContainer.innerHTML, /template-set-type-cell/);
+  assert.match(page.rowsContainer.innerHTML, /template-set-type-name/);
+  assert.doesNotMatch(page.rowsContainer.innerHTML, /template-set-type-badge/);
+  assert.doesNotMatch(page.rowsContainer.innerHTML, /data-action="restore-template-set"/);
+  assert.match(page.rowsContainer.innerHTML, /游戏/);
+
+  // 切换到 heibox：用途下拉框只能包含它申请的 subscription / link_parsing，不得出现 manual_query
+  page.platformSelect.value = "heibox";
+  page.platformHandlers.change();
+  assert.match(page.purposeSelect.innerHTML, /value="subscription"/);
+  assert.match(page.purposeSelect.innerHTML, /value="link_parsing"/);
+  assert.doesNotMatch(page.purposeSelect.innerHTML, /manual_query/);
+
+  // 筛选 link_parsing：仅显示游戏槽位并标记扩展和已自定义，且状态位于编辑按钮左侧
+  page.purposeSelect.value = "link_parsing";
+  page.purposeHandlers.change();
+  assert.match(page.rowsContainer.innerHTML, /template-set-col-head no-purpose/);
+  assert.doesNotMatch(page.rowsContainer.innerHTML, /<span>用途<\/span>/);
+  assert.match(page.rowsContainer.innerHTML, /<span>类型<\/span>/);
+  assert.match(page.rowsContainer.innerHTML, /游戏/);
+  assert.match(page.rowsContainer.innerHTML, /扩展/);
+  assert.match(page.rowsContainer.innerHTML, /已自定义/);
+  assert.doesNotMatch(page.rowsContainer.innerHTML, /data-action="restore-template-set"/);
+  assert.ok(
+    page.rowsContainer.innerHTML.indexOf("已自定义") < page.rowsContainer.innerHTML.indexOf("data-action=\"edit-template-set\""),
+    "已自定义徽章应位于编辑按钮左侧",
+  );
+  assert.doesNotMatch(page.rowsContainer.innerHTML, /帖子/);
+
+  // 编辑弹窗内提供「恢复默认」按钮，点击后清除自定义模板并关闭弹窗
+  vm.runInContext(`
+    globalThis.modalCapture = null;
+    globalThis.modalClosed = false;
+    messageTemplateEditor = { editorHtml: () => "<div/>", editorValue: () => "", bindEditor() {} };
+    openModal = (title, body, onSubmit, options) => { globalThis.modalCapture = { title, body, onSubmit, options }; };
+    closeModal = () => { globalThis.modalClosed = true; };
+    notify = () => {};
+    openTemplateSetEditor("heibox", "link_parsing", "game");
+  `, page);
+  assert.equal(page.modalCapture.options.extraAction.label, "恢复默认");
+  assert.equal(page.modalCapture.options.extraAction.disabled, false);
+  page.modalCapture.options.extraAction.onClick();
+  assert.equal(page.modalClosed, true);
+  assert.deepEqual(JSON.parse(page.hiddenInput.value), { platforms: [] });
+
+  // 头部筛选器应位于 config-composite-actions 内且只保留纯下拉框
+  vm.runInContext(`
+    globalThis.headerHtml = templateSetHtml(
+      { values: { templates: {} } },
+      { path: "templates", label: "消息模板", type: "JSON", description: "" },
+    );
+  `, page);
+  assert.match(page.headerHtml, /config-composite-actions[\s\S]*id="templateSetPlatform"[\s\S]*id="templateSetPurpose"/);
+  assert.doesNotMatch(page.headerHtml, /<label>来源平台/);
+  assert.doesNotMatch(page.headerHtml, /<label>用途/);
+});
+
+test("Message template editor exposes slot extraFields without unknown-field warnings", async () => {
+  const source = await readFile(new URL("../../main/resources/admin/assets/message-template-editor.js", import.meta.url), "utf8");
+  const context = vm.createContext({});
+  vm.runInContext(source.replace(/^export /gm, ""), context);
+  const editor = context.createMessageTemplateEditor({
+    esc: String,
+    attr: String,
+    document: {},
+    catalog: { fields: [{ key: "title", label: "标题", group: "content", sampleValue: "示例标题" }] },
+  });
+  const slot = {
+    platformId: "heibox",
+    purpose: "link_parsing",
+    purposeLabel: "链接解析",
+    type: "game",
+    label: "游戏",
+    fields: ["title", "score"],
+    extraFields: [{ key: "score", label: "评分", group: "stats", sampleValue: "9.6" }],
+    sampleValues: { title: "深岩银河" },
+    allowMentionAll: false,
+  };
+  const html = editor.editorHtml({ value: "{title} {score}", slot });
+  assert.match(html, /评分/);
+  assert.match(html, /深岩银河 9\.6/);
+  assert.doesNotMatch(html, /未识别的字段/);
+  assert.equal(editor.templateKindLabel(slot), "链接解析 · 游戏");
+  assert.equal(editor.templateKindLabel("DYNAMIC"), "动态推送模板");
+  assert.equal(editor.templateKindLabel("LIVE_STARTED"), "开播推送模板");
+  assert.equal(editor.templateKindLabel("LINK_VIDEO"), "视频链接模板");
+  assert.match(editor.editorHtml({ value: "{draw}", kind: "DYNAMIC" }), /动态推送模板/);
 });
 
 test("Short-link host list parses legacy multiline settings and serializes edited rows", async () => {

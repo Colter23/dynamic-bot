@@ -103,6 +103,7 @@ public object MessageTemplateEngine {
         resolve: (String, Boolean) -> List<MessageContent>?,
         missing: (String) -> Unit = {},
         unknown: (String) -> Unit = {},
+        knownFields: Set<String> = this.knownFields,
     ): List<MessageBatch> {
         fun fragment(template: String, forward: Boolean, rich: Boolean, format: String? = null): MessageBatch? {
             val content = mutableListOf<MessageContent>()

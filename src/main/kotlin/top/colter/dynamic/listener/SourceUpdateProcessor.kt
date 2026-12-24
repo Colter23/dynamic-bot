@@ -30,8 +30,9 @@ import top.colter.dynamic.core.event.PublisherPersistenceMode
 import top.colter.dynamic.core.event.SourceUpdateDeliveryMode
 import top.colter.dynamic.core.event.SourceUpdatePublishRequest
 import top.colter.dynamic.core.event.SourceUpdatePublishResult
+import top.colter.dynamic.template.SelectedTemplate
 import top.colter.dynamic.template.TemplateSelector
-import top.colter.dynamic.template.TemplateContentKind
+import top.colter.dynamic.template.TemplateSlotDto
 import top.colter.dynamic.core.plugin.OutboundMessagePublishRequest
 import top.colter.dynamic.draw.DefaultDynamicDrawService
 import top.colter.dynamic.draw.DynamicDrawService
@@ -61,6 +62,7 @@ public class SourceUpdateProcessor(
     private val outboundMessageService: OutboundMessageService = OutboundMessageService(
         onMessagesQueued = onDeliveriesQueued,
     ),
+    private val slotResolver: (platformId: String, purpose: String, type: String) -> TemplateSlotDto? = { _, _, _ -> null },
 ) {
     private val fixedConfig: MainDynamicConfig by lazy {
         config ?: configService.loadOrCreate(MainDynamicConfig.CONFIG_ID, MainConfigForms.migrations) {
@@ -256,24 +258,33 @@ public class SourceUpdateProcessor(
     }
 
     private suspend fun buildMessageBatches(
-        template: String,
+        selected: SelectedTemplate,
         update: SourceUpdate,
         storedPublisher: Publisher?,
         config: MainDynamicConfig,
     ): RenderedPushBatches {
+        val template = selected.template
         val drawImage = if (templateRenderer.requiresDraw(template, update)) {
             renderImage(update, storedPublisher, runtimeDrawService.withConfig(config))
         } else {
             null
         }
-        val renderedNormal = templateRenderer.render(template, update, drawImage)
+        val renderedNormal = templateRenderer.render(
+            template, update, drawImage,
+            extraFields = update.templateFields,
+            knownFields = selected.knownFields,
+        )
         val normalBatches = renderedNormal.ifEmpty {
             templateRenderer.render("{name}\\n{content}\\n{link}", update, null)
         }
         val mentionAllBatches = if (renderedNormal.isEmpty()) {
             normalBatches.withMentionAllAtTail()
         } else if (PushTemplateRenderer.hasMentionAllPlaceholder(template)) {
-            templateRenderer.render(template, update, drawImage, mentionAll = true)
+            templateRenderer.render(
+                template, update, drawImage, mentionAll = true,
+                extraFields = update.templateFields,
+                knownFields = selected.knownFields,
+            )
         } else {
             normalBatches.withMentionAllAtTail()
         }
@@ -291,9 +302,14 @@ public class SourceUpdateProcessor(
         }
     }
 
-    private fun resolveTemplate(request: SourceUpdatePublishRequest, update: SourceUpdate, config: MainDynamicConfig): String =
-        TemplateSelector.select(config.templates, update.publisher.platformId.value,
-            TemplateContentKind.of(update), request.deliveryMode).template
+    private fun resolveTemplate(request: SourceUpdatePublishRequest, update: SourceUpdate, config: MainDynamicConfig): SelectedTemplate =
+        TemplateSelector.select(
+            templates = config.templates,
+            platformId = update.publisher.platformId.value,
+            purpose = TemplateSelector.purposeOf(request.deliveryMode),
+            type = TemplateSelector.typeOf(update),
+            slotResolver = slotResolver,
+        )
 
     private suspend fun publishMessage(
         sourcePlugin: String,

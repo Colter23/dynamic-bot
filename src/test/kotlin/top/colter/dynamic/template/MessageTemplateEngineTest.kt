@@ -5,16 +5,15 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
-import top.colter.dynamic.PlatformTemplates
 import top.colter.dynamic.PushTemplates
-import top.colter.dynamic.TemplateOverrides
 import top.colter.dynamic.core.data.MessageButtonStyle
 import top.colter.dynamic.core.data.MessageContent
 import top.colter.dynamic.core.data.MessageTextAction
-import top.colter.dynamic.core.event.SourceUpdateDeliveryMode
 import top.colter.dynamic.core.plugin.MessageFormatDescriptor
 import top.colter.dynamic.core.plugin.MessageFormatPreviewMode
 import top.colter.dynamic.core.plugin.MessageTemplateSyntax
+import top.colter.dynamic.core.plugin.TemplatePurposes
+import top.colter.dynamic.core.plugin.TemplateTypes
 
 class MessageTemplateEngineTest {
     private fun renderText(source: String, fields: Map<String, String> = emptyMap()): MessageContent.Text =
@@ -164,18 +163,52 @@ class MessageTemplateEngineTest {
     }
 
     @Test
-    fun `模板按用途再按平台逐层继承`() {
-        val templates = PushTemplates(dynamic = "全局基础", linkParsing = TemplateOverrides(dynamic = "全局解析"),
-            platforms = listOf(PlatformTemplates("weibo", base = TemplateOverrides(dynamic = "平台基础"),
-                linkParsing = TemplateOverrides(dynamic = "平台解析"))))
-        fun select(value: PushTemplates, purpose: SourceUpdateDeliveryMode = SourceUpdateDeliveryMode.LINK_PREVIEW) =
-            TemplateSelector.select(value, "WEIBO", TemplateContentKind.DYNAMIC, purpose).template
-        assertEquals("平台解析", select(templates))
-        val withoutPlatformPurpose = templates.copy(platforms = templates.platforms.map { it.copy(linkParsing = TemplateOverrides()) })
-        assertEquals("全局解析", select(withoutPlatformPurpose))
-        assertEquals("平台基础", select(withoutPlatformPurpose.copy(linkParsing = TemplateOverrides())))
-        assertEquals("全局基础", select(templates.copy(platforms = emptyList(), linkParsing = TemplateOverrides())))
-        assertEquals("平台基础", select(templates, SourceUpdateDeliveryMode.SUBSCRIPTION))
+    fun `模板按平台用途类型独立解析并在未申请查询用途时复用订阅推送`() {
+        val templates = PushTemplates.forPlatform(
+            "weibo",
+            Triple(TemplatePurposes.SUBSCRIPTION, TemplateTypes.DYNAMIC, "微博订阅"),
+            Triple(TemplatePurposes.LINK_PARSING, TemplateTypes.DYNAMIC, "微博解析"),
+        )
+        assertEquals(
+            "微博解析",
+            TemplateSelector.select(templates, "WEIBO", TemplatePurposes.LINK_PARSING, TemplateTypes.DYNAMIC).template,
+        )
+        assertEquals(
+            "平台配置",
+            TemplateSelector.select(templates, "WEIBO", TemplatePurposes.LINK_PARSING, TemplateTypes.DYNAMIC).source,
+        )
+        assertEquals(
+            "微博订阅",
+            TemplateSelector.select(templates, "WEIBO", TemplatePurposes.SUBSCRIPTION, TemplateTypes.DYNAMIC).template,
+        )
+        // 未单独申请 manual_query 时，自动复用同平台的 subscription 模板
+        val manual = TemplateSelector.select(templates, "WEIBO", TemplatePurposes.MANUAL_QUERY, TemplateTypes.DYNAMIC)
+        assertEquals("微博订阅", manual.template)
+        assertEquals("复用订阅推送", manual.source)
+        // 不同平台互不影响，未配置时回退默认模板
+        assertEquals(
+            PushTemplates.DEFAULT_LINK_TEMPLATE,
+            TemplateSelector.select(templates, "bilibili", TemplatePurposes.LINK_PARSING, TemplateTypes.DYNAMIC).template,
+        )
+    }
+
+    @Test
+    fun `槽位专属字段可正常参与缺值清理`() {
+        val missing = linkedSetOf<String>()
+        val unknown = linkedSetOf<String>()
+        val known = MessageTemplateEngine.knownFields + setOf("score", "discount")
+        val batches = MessageTemplateEngine.render(
+            MessageTemplateEngine.compile("评分：{score}\\n折扣：{discount}\\n{unknown}").steps,
+            TemplateSender("1", "测试"),
+            resolve = { key, _ -> if (key == "score") listOf(MessageContent.Text("9.6")) else null },
+            missing = { missing += it },
+            unknown = { unknown += it },
+            knownFields = known,
+        )
+        val text = batches.single().content.single().fallbackText
+        assertEquals("评分：9.6\n{unknown}", text)
+        assertEquals(setOf("discount"), missing)
+        assertEquals(setOf("unknown"), unknown)
     }
 
     @Test

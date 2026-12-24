@@ -179,11 +179,11 @@ export async function handleAction(nextCtx, { action, button, id }) {
     return true;
   }
   if (action === "edit-template-set") {
-    openTemplateSetEditor(button.dataset.kind);
+    openTemplateSetEditor(button.dataset.platform, button.dataset.purpose, button.dataset.type);
     return true;
   }
   if (action === "restore-template-set") {
-    updateTemplateSet(button.dataset.kind, "", true);
+    updateTemplateSet(button.dataset.platform, button.dataset.purpose, button.dataset.type, "", true);
     return true;
   }
   if (action === "add-onebot-connection") {
@@ -1226,8 +1226,6 @@ function configFieldHtml(detail, field) {
   );
 }
 
-const templateKeys = { DYNAMIC: "dynamic", LIVE_STARTED: "liveStarted", LIVE_ENDED: "liveEnded", VIDEO: "video", LIVE: "live", USER: "user", LINK: "link" };
-
 function dynamicRepliesHtml(detail, field) {
   const value = detail.values[field.path] || {};
   const id = `cfg-${field.path}`;
@@ -1290,100 +1288,326 @@ function bindDynamicReplyPlatformRows() {
 }
 
 function templateSetHtml(detail, field) {
-  return configCompositeFieldHtml(field, "cfg-template-set", "", `
+  const filtersHtml = `<div class="template-set-toolbar">
+    <select id="templateSetPlatform" aria-label="来源平台"><option value="">全部平台</option></select>
+    <select id="templateSetPurpose" aria-label="用途"><option value="">全部用途</option></select>
+  </div>`;
+  return configCompositeFieldHtml(field, "cfg-template-set", filtersHtml, `
     <input id="cfg-template-set" type="hidden" data-config-path="templates" data-config-type="JSON" value="${attr(JSON.stringify(detail.values.templates || {}))}">
-    <div class="template-set-toolbar">
-      <label>来源平台 <select id="templateSetPlatform"><option value="">全局</option></select></label>
-      <label>用途 <select id="templateSetPurpose"><option value="base">基础模板</option><option value="linkParsing">链接解析</option><option value="manualQuery">最新动态查询</option></select></label>
-    </div>
     <div id="templateSetRows"></div>`, "message-template-field");
 }
 
 function readTemplateSet() {
-  return JSON.parse(root.querySelector("#cfg-template-set")?.value || "{}");
+  try {
+    const parsed = JSON.parse(root.querySelector("#cfg-template-set")?.value || "{}");
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
 }
 
-function normalizeTemplatePlatformId(value) {
+function normalizeTemplateId(value) {
   return String(value || "").trim().toLowerCase();
 }
 
-function templateSetScope(templates, create = false) {
-  const platform = normalizeTemplatePlatformId(root.querySelector("#templateSetPlatform")?.value);
-  const purpose = root.querySelector("#templateSetPurpose")?.value || "base";
-  let owner = templates;
-  if (platform) {
-    owner = (templates.platforms || []).find(item => normalizeTemplatePlatformId(item.platformId) === platform);
-    if (!owner && create) {
-      owner = { platformId: platform };
-      (templates.platforms ||= []).push(owner);
-    }
-    if (!owner) return {};
-  }
-  if (!platform && purpose === "base") return owner;
-  if (create) return owner[purpose] ||= {};
-  return owner[purpose] || {};
+function normalizeTemplatePlatformId(value) {
+  return normalizeTemplateId(value);
 }
 
-function effectiveTemplate(templates, key) {
-  const platform = normalizeTemplatePlatformId(root.querySelector("#templateSetPlatform")?.value);
-  const purpose = root.querySelector("#templateSetPurpose")?.value || "base";
-  const scoped = (templates.platforms || []).find(item => normalizeTemplatePlatformId(item.platformId) === platform);
-  return [purpose !== "base" && scoped?.[purpose]?.[key], purpose !== "base" && templates[purpose]?.[key], scoped?.base?.[key], templates[key]]
-    .find(value => typeof value === "string" && value.trim()) || "";
+function templateCatalogPlatforms() {
+  const byId = new Map();
+  (templateCatalog?.platforms || []).forEach(item => {
+    const id = normalizeTemplateId(item?.id ?? item);
+    if (!id || byId.has(id)) return;
+    byId.set(id, {
+      id,
+      name: typeof item === "object" && item?.name ? item.name : id,
+      loaded: typeof item === "object" ? item.loaded !== false : true,
+    });
+  });
+  (readTemplateSet().platforms || []).forEach(item => {
+    const id = normalizeTemplateId(item?.platformId);
+    if (!id || byId.has(id)) return;
+    byId.set(id, { id, name: id, loaded: false });
+  });
+  return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
+}
+
+function templateCatalogSlots() {
+  return Array.isArray(templateCatalog?.slots) ? templateCatalog.slots : [];
+}
+
+function findTemplateSlot(platformId, purpose, type) {
+  const pid = normalizeTemplateId(platformId);
+  const purp = normalizeTemplateId(purpose);
+  const typ = normalizeTemplateId(type);
+  return templateCatalogSlots().find(slot =>
+    normalizeTemplateId(slot.platformId) === pid &&
+    normalizeTemplateId(slot.purpose) === purp &&
+    normalizeTemplateId(slot.type) === typ
+  ) || null;
+}
+
+function readPlatformTemplateValue(templates, platformId, purpose, type) {
+  const pid = normalizeTemplateId(platformId);
+  const purp = normalizeTemplateId(purpose);
+  const typ = normalizeTemplateId(type);
+  const platform = (templates.platforms || []).find(item => normalizeTemplateId(item?.platformId) === pid);
+  if (!platform?.templates || typeof platform.templates !== "object") return "";
+  const purposeEntry = Object.entries(platform.templates).find(([key]) => normalizeTemplateId(key) === purp);
+  if (!purposeEntry || !purposeEntry[1] || typeof purposeEntry[1] !== "object") return "";
+  const typeEntry = Object.entries(purposeEntry[1]).find(([key]) => normalizeTemplateId(key) === typ);
+  const value = typeEntry ? String(typeEntry[1] || "") : "";
+  return value.trim() ? value : "";
+}
+
+function countPlatformCustomTemplates(templates, platformId) {
+  const pid = normalizeTemplateId(platformId);
+  const platform = (templates.platforms || []).find(item => normalizeTemplateId(item?.platformId) === pid);
+  if (!platform?.templates || typeof platform.templates !== "object") return 0;
+  let count = 0;
+  Object.values(platform.templates).forEach(types => {
+    if (!types || typeof types !== "object") return;
+    Object.values(types).forEach(val => {
+      if (typeof val === "string" && val.trim()) count += 1;
+    });
+  });
+  return count;
+}
+
+function writePlatformTemplateValue(templates, platformId, purpose, type, value, restore = false) {
+  const pid = normalizeTemplateId(platformId);
+  const purp = normalizeTemplateId(purpose);
+  const typ = normalizeTemplateId(type);
+  if (!pid || !purp || !typ) return templates;
+  templates.platforms = Array.isArray(templates.platforms) ? templates.platforms : [];
+  let platform = templates.platforms.find(item => normalizeTemplateId(item?.platformId) === pid);
+  const shouldClear = restore || !String(value || "").trim();
+  if (shouldClear) {
+    if (!platform?.templates) return templates;
+    for (const key of Object.keys(platform.templates)) {
+      if (normalizeTemplateId(key) !== purp) continue;
+      const types = platform.templates[key];
+      if (types && typeof types === "object") {
+        for (const typeKey of Object.keys(types)) {
+          if (normalizeTemplateId(typeKey) === typ) delete types[typeKey];
+        }
+        if (!Object.keys(types).length) delete platform.templates[key];
+      }
+    }
+    if (!Object.keys(platform.templates).length) {
+      templates.platforms = templates.platforms.filter(item => item !== platform);
+    }
+    return templates;
+  }
+  if (!platform) {
+    platform = { platformId: pid, templates: {} };
+    templates.platforms.push(platform);
+  }
+  platform.templates = platform.templates && typeof platform.templates === "object" ? platform.templates : {};
+  const purposeKey = Object.keys(platform.templates).find(key => normalizeTemplateId(key) === purp) || purp;
+  platform.templates[purposeKey] = platform.templates[purposeKey] && typeof platform.templates[purposeKey] === "object"
+    ? platform.templates[purposeKey]
+    : {};
+  const existingTypeKey = Object.keys(platform.templates[purposeKey]).find(key => normalizeTemplateId(key) === typ);
+  if (existingTypeKey && existingTypeKey !== typ) delete platform.templates[purposeKey][existingTypeKey];
+  platform.templates[purposeKey][typ] = value;
+  return templates;
+}
+
+function renderTemplateSetPlatformOptions() {
+  const select = root.querySelector("#templateSetPlatform");
+  if (!select) return;
+  const previous = normalizeTemplateId(select.value);
+  const templates = readTemplateSet();
+  const platforms = templateCatalogPlatforms();
+  select.innerHTML = `<option value="">全部平台</option>` + platforms.map(platform => {
+    const customCount = countPlatformCustomTemplates(templates, platform.id);
+    const suffix = [
+      platform.loaded === false ? "未加载" : "",
+      customCount > 0 ? `${customCount} 项已改` : "",
+    ].filter(Boolean).join(" · ");
+    const caption = suffix ? `${platform.name}（${suffix}）` : platform.name;
+    return `<option value="${attr(platform.id)}">${esc(caption)}</option>`;
+  }).join("");
+  if (previous && platforms.some(item => item.id === previous)) {
+    select.value = previous;
+  } else {
+    select.value = "";
+  }
+}
+
+function templatePurposeOrderRank(purpose) {
+  const order = { subscription: 0, link_parsing: 1, manual_query: 2 };
+  return Object.hasOwn(order, purpose) ? order[purpose] : 99;
+}
+
+function renderTemplateSetPurposeOptions() {
+  const purposeSelect = root.querySelector("#templateSetPurpose");
+  if (!purposeSelect) return;
+  const selectedPlatform = normalizeTemplateId(root.querySelector("#templateSetPlatform")?.value);
+  const previous = normalizeTemplateId(purposeSelect.value);
+  const map = new Map();
+  templateCatalogSlots().forEach(slot => {
+    if (selectedPlatform && normalizeTemplateId(slot.platformId) !== selectedPlatform) return;
+    const id = normalizeTemplateId(slot.purpose);
+    if (!id || map.has(id)) return;
+    map.set(id, { id, label: slot.purposeLabel || id });
+  });
+  const purposes = [...map.values()].sort((a, b) => {
+    const diff = templatePurposeOrderRank(a.id) - templatePurposeOrderRank(b.id);
+    return diff !== 0 ? diff : a.id.localeCompare(b.id);
+  });
+  purposeSelect.innerHTML = `<option value="">全部用途</option>` + purposes.map(item =>
+    `<option value="${attr(item.id)}">${esc(item.label)}</option>`
+  ).join("");
+  if (previous && purposes.some(item => item.id === previous)) {
+    purposeSelect.value = previous;
+  } else {
+    purposeSelect.value = "";
+  }
+}
+
+function templateSetHeaderHtml(showPurpose) {
+  return `<div class="template-set-col-head${showPurpose ? "" : " no-purpose"}">
+    ${showPurpose ? `<span>用途</span>` : ""}
+    <span>类型</span>
+    <span>模板预览</span>
+    <span class="template-set-col-status">状态</span>
+    <span class="template-set-col-actions">操作</span>
+  </div>`;
+}
+
+function templateSetSlotRowHtml(slot, templates, showPurpose) {
+  const customValue = readPlatformTemplateValue(templates, slot.platformId, slot.purpose, slot.type);
+  const effective = customValue || slot.defaultTemplate || "";
+  const preview = messageTemplateInlineText(effective, slot);
+  const purposeId = normalizeTemplateId(slot.purpose);
+  const purposeCell = showPurpose
+    ? `<div class="template-set-purpose-cell"><span class="template-set-purpose-badge" data-purpose="${attr(purposeId)}">${esc(slot.purposeLabel || slot.purpose)}</span></div>`
+    : "";
+  const typeCell = `<div class="template-set-type-cell">
+    <span class="template-set-type-name" title="${attr(slot.description || slot.type)}">${esc(slot.label || slot.type)}</span>
+    ${slot.pluginDeclared ? `<span class="template-set-ext-badge">扩展</span>` : ""}
+  </div>`;
+  const statusCell = `<div class="template-set-status-cell">
+    ${customValue
+      ? `<span class="template-set-status-badge is-custom">已自定义</span>`
+      : `<span class="template-set-status-badge is-default">默认</span>`}
+  </div>`;
+  const actionsCell = `<div class="template-set-actions">
+    <button type="button" class="compact" data-action="edit-template-set" data-platform="${attr(slot.platformId)}" data-purpose="${attr(slot.purpose)}" data-type="${attr(slot.type)}">编辑</button>
+  </div>`;
+  return `<div class="template-set-row${showPurpose ? "" : " no-purpose"}${customValue ? " is-custom" : ""}">
+    ${purposeCell}
+    ${typeCell}
+    <span class="template-set-preview" title="${attr(effective)}">${esc(preview)}</span>
+    ${statusCell}
+    ${actionsCell}
+  </div>`;
 }
 
 function renderTemplateSetRows() {
   const container = root.querySelector("#templateSetRows");
   if (!container || !templateCatalog) return;
   const templates = readTemplateSet();
-  const scope = templateSetScope(templates);
-  const globalBase = !root.querySelector("#templateSetPlatform").value && root.querySelector("#templateSetPurpose").value === "base";
-  container.innerHTML = templateCatalog.kinds.map(kind => {
-    const key = templateKeys[kind.key];
-    const value = scope[key] || "";
-    return `<div class="template-set-row">
-      <span>${esc(kind.label)}</span>
-      <span class="template-set-preview" title="${attr(value || effectiveTemplate(templates, key))}">${esc(value ? messageTemplateInlineText(value, kind.key) : "继承 · " + messageTemplateInlineText(effectiveTemplate(templates, key), kind.key))}</span>
-      <button type="button" class="compact" data-action="edit-template-set" data-kind="${attr(kind.key)}">编辑</button>
-      <button type="button" class="compact" data-action="restore-template-set" data-kind="${attr(kind.key)}">${globalBase ? "恢复默认" : "继承"}</button>
-    </div>`;
+  const selectedPlatform = normalizeTemplateId(root.querySelector("#templateSetPlatform")?.value);
+  const selectedPurpose = normalizeTemplateId(root.querySelector("#templateSetPurpose")?.value);
+  const slots = templateCatalogSlots().filter(slot =>
+    (!selectedPlatform || normalizeTemplateId(slot.platformId) === selectedPlatform) &&
+    (!selectedPurpose || normalizeTemplateId(slot.purpose) === selectedPurpose)
+  );
+  if (!slots.length) {
+    container.innerHTML = `<div class="template-set-empty">当前筛选下没有可用模板槽位。请先在插件管理中启用来源或链接解析插件。</div>`;
+    return;
+  }
+  const showPurpose = !selectedPurpose;
+  const platformMeta = new Map(templateCatalogPlatforms().map(item => [item.id, item]));
+  if (selectedPlatform) {
+    container.innerHTML = `<section class="template-set-group">
+      ${templateSetHeaderHtml(showPurpose)}
+      ${slots.map(slot => templateSetSlotRowHtml(slot, templates, showPurpose)).join("")}
+    </section>`;
+    return;
+  }
+  const grouped = new Map();
+  slots.forEach(slot => {
+    const pid = normalizeTemplateId(slot.platformId);
+    if (!grouped.has(pid)) grouped.set(pid, []);
+    grouped.get(pid).push(slot);
+  });
+  container.innerHTML = [...grouped.entries()].map(([pid, groupSlots]) => {
+    const meta = platformMeta.get(pid) || { id: pid, name: pid, loaded: false };
+    const customCount = groupSlots.filter(slot => !!readPlatformTemplateValue(templates, slot.platformId, slot.purpose, slot.type)).length;
+    const loadedBadge = meta.loaded === false ? `<span class="template-set-ext-badge is-offline">未加载</span>` : "";
+    const countText = customCount > 0 ? `${customCount} 项已自定义 · 共 ${groupSlots.length} 项` : `共 ${groupSlots.length} 项`;
+    return `<section class="template-set-group">
+      <header class="template-set-group-head">
+        <strong>${esc(meta.name)}</strong>${loadedBadge}
+        <span class="template-set-group-count">${esc(countText)}</span>
+      </header>
+      ${templateSetHeaderHtml(showPurpose)}
+      ${groupSlots.map(slot => templateSetSlotRowHtml(slot, templates, showPurpose)).join("")}
+    </section>`;
   }).join("");
 }
 
 async function bindTemplateSet() {
   const platform = root.querySelector("#templateSetPlatform");
+  const purpose = root.querySelector("#templateSetPurpose");
   if (!platform) return;
-  const ids = new Set([...(templateCatalog?.platforms || []), ...(readTemplateSet().platforms || []).map(item => item.platformId)]
-    .map(normalizeTemplatePlatformId).filter(Boolean));
-  platform.innerHTML = `<option value="">全局</option>` + [...ids].map(id => `<option value="${attr(id)}">${esc(id)}</option>`).join("");
-  platform.addEventListener("change", renderTemplateSetRows);
-  root.querySelector("#templateSetPurpose").addEventListener("change", renderTemplateSetRows);
+  renderTemplateSetPlatformOptions();
+  renderTemplateSetPurposeOptions();
+  platform.addEventListener("change", () => {
+    renderTemplateSetPurposeOptions();
+    renderTemplateSetRows();
+  });
+  purpose?.addEventListener("change", renderTemplateSetRows);
   renderTemplateSetRows();
 }
 
-function updateTemplateSet(kind, value, restore = false) {
+function updateTemplateSet(platformId, purpose, type, value, restore = false) {
   const templates = readTemplateSet();
-  const scope = templateSetScope(templates, true);
-  const globalBase = !root.querySelector("#templateSetPlatform").value && root.querySelector("#templateSetPurpose").value === "base";
-  scope[templateKeys[kind]] = restore && globalBase ? templateCatalog.kinds.find(item => item.key === kind).defaultTemplate : value;
+  writePlatformTemplateValue(templates, platformId, purpose, type, value, restore);
   const input = root.querySelector("#cfg-template-set");
   input.value = JSON.stringify(templates);
   input.dispatchEvent(new Event("input", { bubbles: true }));
+  renderTemplateSetPlatformOptions();
+  renderTemplateSetPurposeOptions();
   renderTemplateSetRows();
 }
 
-function openTemplateSetEditor(kind) {
+function openTemplateSetEditor(platformId, purpose, type) {
+  const slot = findTemplateSlot(platformId, purpose, type);
+  if (!slot) return;
   const templates = readTemplateSet();
-  const value = templateSetScope(templates)[templateKeys[kind]] || "";
-  const globalBase = !root.querySelector("#templateSetPlatform").value && root.querySelector("#templateSetPurpose").value === "base";
-  openModal("编辑消息模板", messageTemplateEditor.editorHtml({ value, kind }), async () => {
+  const customValue = readPlatformTemplateValue(templates, platformId, purpose, type);
+  const isCustom = Boolean(customValue);
+  const value = customValue || slot.defaultTemplate || "";
+  const meta = templateCatalogPlatforms().find(item => item.id === normalizeTemplateId(platformId));
+  const title = `编辑消息模板 · ${meta?.name || platformId} · ${slot.purposeLabel || purpose} · ${slot.label || type}`;
+  openModal(title, messageTemplateEditor.editorHtml({ value, slot }), async () => {
     const next = messageTemplateEditor.editorValue();
-    if (globalBase && !next.trim()) throw new Error("基础模板不能为空");
-    updateTemplateSet(kind, next);
+    if (!next.trim()) throw new Error("模板不能为空，如需恢复默认请点击「恢复默认」");
+    updateTemplateSet(platformId, purpose, type, next, false);
     closeModal();
     notify("模板已更新，请保存配置", false);
-  }, { size: "wide", confirmText: "应用修改" });
-  messageTemplateEditor.bindEditor({ kind });
+  }, {
+    size: "wide",
+    confirmText: "应用修改",
+    extraAction: {
+      label: "恢复默认",
+      className: "secondary",
+      disabled: !isCustom,
+      title: isCustom ? "清除当前自定义内容，恢复该模板默认配置" : "当前已是默认模板",
+      onClick: () => {
+        updateTemplateSet(platformId, purpose, type, "", true);
+        closeModal();
+        notify("已恢复默认模板，请保存配置", false);
+      },
+    },
+  });
+  messageTemplateEditor.bindEditor({ slot });
 }
 
 function hiddenConfigFieldHtml(detail, field) {
