@@ -2,6 +2,7 @@ package top.colter.dynamic.draw.layout.default.component
 
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.paragraph.TextStyle
+import top.colter.dynamic.draw.layout.InlineQrCode
 import top.colter.skiko.Modifier
 import top.colter.skiko.background
 import top.colter.skiko.bleed
@@ -36,14 +37,14 @@ internal fun Layout.Author(
     time: String,
     ornament: Image? = null,
     badge: Image? = null,
-    qrCode: Image? = null,
+    qrCode: InlineQrCode? = null,
     style: AuthorCardStyle = defaultAuthorCardStyle(qrCode != null),
     alignment: LayoutAlignment = LayoutAlignment.CENTER,
     modifier: Modifier,
 ) = Box(
     alignment = alignment,
     modifier = modifier
-        .height(style.height)
+        .height(qrCode?.let { it.slot + style.content.codeInset * 2 } ?: style.height)
         .fillMaxWidth()
         .radius(style.radius)
         .shadows(style.shadows),
@@ -169,7 +170,7 @@ internal fun Layout.AuthorContent(
     time: String,
     ornament: Image? = null,
     badge: Image? = null,
-    qrCode: Image? = null,
+    qrCode: InlineQrCode? = null,
     style: AuthorContentStyle = defaultAuthorContentStyle(qrCode != null),
     modifier: Modifier,
 ) = Row(
@@ -190,13 +191,8 @@ internal fun Layout.AuthorContent(
         face = face,
         pendant = pendant,
         badge = badge,
-        modifier = Modifier()
-            .width(avatarStyle.size)
-            .height(avatarStyle.size)
-            .offset(y = avatarStyle.top)
-//            .margin(
-//                top = avatarStyle.top,
-//            ),
+        alignment = LayoutAlignment.LEFT,
+        modifier = Modifier().width(avatarStyle.size).height(avatarStyle.size),
     )
 
     if (avatarStyle.textSpacing > 0.dp) {
@@ -208,9 +204,10 @@ internal fun Layout.AuthorContent(
     }
 
     Box(
+        alignment = LayoutAlignment.LEFT,
         modifier = Modifier()
             .fillWidth()
-            .fillMaxHeight()
+            .height(textStyle.height)
             .margin(right = textStyle.rightSpacing),
     ) {
         val nameStyle = textStyle.name
@@ -220,7 +217,7 @@ internal fun Layout.AuthorContent(
             modifier = Modifier()
                 .fillMaxWidth()
                 .height(nameStyle.lineHeight)
-                .offset(y = textStyle.nameTop, x = nameStyle.left)
+                .offset(x = nameStyle.left)
                 .bleed(vertical = nameStyle.bleedVertical),
         )
 
@@ -239,7 +236,7 @@ internal fun Layout.AuthorContent(
     Decorate(
         image = ornament,
         qrCode = qrCode,
-        style = style.decorate,
+        codeInset = style.codeInset,
         modifier = Modifier().fillMaxHeight(),
     )
 }

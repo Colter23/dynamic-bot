@@ -2,8 +2,6 @@ package top.colter.dynamic.draw.layout.starletter
 
 import org.jetbrains.skia.Color
 import org.jetbrains.skia.Image
-import org.jetbrains.skia.Paint
-import org.jetbrains.skia.PathBuilder
 import top.colter.dynamic.core.data.DynamicMediaCard
 import top.colter.dynamic.core.data.DynamicMediaCardKind
 import top.colter.dynamic.core.data.MediaCardBlock
@@ -11,9 +9,13 @@ import top.colter.dynamic.core.data.MediaCardStyle
 import top.colter.dynamic.draw.DrawConfig
 import top.colter.dynamic.draw.DrawTheme
 import top.colter.dynamic.draw.layout.default.component.MediaLabelText
+import top.colter.dynamic.draw.layout.default.playIcon
+import top.colter.dynamic.draw.layout.InlineQrCode
 import top.colter.dynamic.draw.layout.RESERVATION_PREFIX
 import top.colter.dynamic.draw.layout.SUMMARY_SEPARATOR
-import top.colter.dynamic.draw.layout.drawInlineQrCode
+import top.colter.dynamic.draw.layout.TicketDetails
+import top.colter.dynamic.draw.layout.reservationCount
+import top.colter.dynamic.draw.layout.schedule
 import top.colter.dynamic.draw.layout.summaryFields
 import top.colter.dynamic.draw.layout.ticketDetails
 import top.colter.skiko.*
@@ -22,8 +24,13 @@ import top.colter.skiko.data.Ratio
 import top.colter.skiko.data.TextEmphasis
 import top.colter.skiko.layout.*
 
-internal fun Layout.letterCover(card: DynamicMediaCard, config: DrawConfig, gap: Dp) {
-    val cover = card.cover?.let(config::image) ?: return
+internal class LetterMedia(val block: MediaCardBlock, config: DrawConfig) {
+    val cover = block.card.cover?.takeIf { it.uri.isNotBlank() }?.let(config.imageResolver::imageOrNull)
+    val largeCover = cover?.takeIf { block.style == MediaCardStyle.LARGE }
+    val schedule = block.schedule()
+}
+
+internal fun Layout.letterCover(card: DynamicMediaCard, cover: Image, config: DrawConfig, gap: Dp) {
     val theme = config.theme
     Box(Modifier().fillMaxWidth().margin(top = gap)) {
         Image(cover, ratio = card.coverRatio ?: Ratio.COVER_1, modifier = Modifier().fillMaxWidth().radius(24.dp))
@@ -53,34 +60,36 @@ internal fun Layout.letterCover(card: DynamicMediaCard, config: DrawConfig, gap:
     }
 }
 
-private fun Layout.playIcon(color: Int) {
-    Canvas(Modifier().width(22.dp).height(25.dp).margin(right = 12.dp), LayoutAlignment.LEFT) { rect ->
-        Paint().use { paint ->
-            paint.isAntiAlias = true
-            paint.color = color
-            PathBuilder().use { path ->
-                path.moveTo(rect.left, rect.top)
-                    .lineTo(rect.right, rect.top + rect.height / 2)
-                    .lineTo(rect.left, rect.bottom)
-                    .closePath()
-                path.detach().use { drawPath(it, paint) }
-            }
-        }
+private fun String.oneLine(): String = lineSequence().map(String::trim).filter(String::isNotEmpty).joinToString(" ")
+
+internal fun LetterMedia.compactDetails(): TicketDetails {
+    val details = block.ticketDetails(schedule, summaryOnCover = largeCover != null)
+    if (schedule == null) return details.copy(description = details.description.oneLine(), summary = details.summary.oneLine())
+
+    // 预约可能同时提供简写和精确人数，保留一份。奖品明细仅在原动态中展开。
+    val fields = (details.summary.split(SUMMARY_SEPARATOR) + details.description.lines()).filter { it.isNotBlank() }
+    val counts = fields.filter(reservationCount::matches)
+    val count = counts.firstOrNull { '万' !in it && '亿' !in it } ?: counts.firstOrNull()
+    val extras = fields.filterNot(reservationCount::matches).map {
+        if (it.startsWith("预约有奖：") || it.startsWith("预约有奖:")) "预约有奖" else it
     }
+    val caption = (listOfNotNull(count) + extras).distinct().joinToString("  ·  ")
+    return TicketDetails(caption, "")
 }
 
 internal fun Layout.letterTicket(
-    block: MediaCardBlock,
-    schedule: MatchResult?,
+    media: LetterMedia,
     config: DrawConfig,
-    code: Image?,
+    code: InlineQrCode?,
+    statusInHeader: Boolean = false,
 ) {
+    val block = media.block
+    val schedule = media.schedule
     val card = block.card
     val theme = config.theme
     val large = block.style == MediaCardStyle.LARGE
-    val hasCover = large && card.cover != null
-    val thumbnail = if (large) null else card.cover?.let(config::image)
-    val details = block.ticketDetails(schedule)
+    val thumbnail = if (large) null else media.cover
+    val details = media.compactDetails()
     val title = if (schedule != null) {
         card.title.removePrefix(RESERVATION_PREFIX).trim().ifBlank { card.title }
     } else card.title
@@ -91,7 +100,7 @@ internal fun Layout.letterTicket(
                 ratio = card.coverRatio ?: Ratio.COVER_2,
                 alignment = LayoutAlignment.LEFT,
                 modifier = Modifier()
-                    .width(if (block.style == MediaCardStyle.SMALL) 214.dp else 150.dp)
+                    .width(if (block.style == MediaCardStyle.SMALL) 184.dp else 150.dp)
                     .maxHeight(220.dp)
                     .radius(18.dp)
                     .margin(right = 25.dp),
@@ -102,28 +111,32 @@ internal fun Layout.letterTicket(
         }
         Column(Modifier().fillWidth(), alignment = LayoutAlignment.LEFT) {
             Text(
-                text = title,
+                text = title.oneLine(),
                 color = theme.textColor,
-                fontSize = if (large) 43.dp else 38.dp,
-                textEmphasis = TextEmphasis(1.4f.dp),
+                fontSize = when {
+                    large -> 35.dp
+                    schedule != null && code != null && code.side > 210.px -> 31.dp
+                    else -> 34.dp
+                },
+                textEmphasis = TextEmphasis(1.25f.dp),
                 maxLinesCount = 2,
                 modifier = Modifier().fillMaxWidth(),
             )
-            val badge = card.badge?.takeIf { !hasCover && it.isNotBlank() }
+            val badge = card.badge?.takeIf { media.largeCover == null && !statusInHeader && it.isNotBlank() }
             val caption = details.description.ifEmpty { details.summary }
             if (caption.isNotEmpty() || badge != null) {
-                Row(Modifier().fillMaxWidth().margin(top = 10.dp)) {
+                Row(Modifier().fillMaxWidth().margin(top = 6.dp)) {
                     if (caption.isNotEmpty()) {
                         Text(
                             text = caption,
                             color = theme.secondaryTextColor,
-                            fontSize = 29.dp,
-                            maxLinesCount = 3,
+                            fontSize = 26.dp,
+                            maxLinesCount = if (schedule != null) 1 else 2,
                             modifier = Modifier().fillWidth(),
                         )
                     }
                     if (badge != null) {
-                        Text(badge, theme.linkColor, 29.dp, modifier = Modifier().maxWidth(175.dp).margin(left = 16.dp))
+                        Text(badge, theme.linkColor, 26.dp, modifier = Modifier().maxWidth(155.dp).margin(left = 12.dp))
                     }
                 }
             }
@@ -131,24 +144,24 @@ internal fun Layout.letterTicket(
                 Text(
                     text = details.summary,
                     color = theme.secondaryTextColor,
-                    fontSize = 28.dp,
-                    maxLinesCount = 3,
-                    modifier = Modifier().fillMaxWidth().margin(top = 8.dp),
+                    fontSize = 26.dp,
+                    maxLinesCount = 2,
+                    modifier = Modifier().fillMaxWidth().margin(top = 6.dp),
                 )
             }
         }
-        if (code != null) drawInlineQrCode(code)
+        if (code != null) drawLetterCode(code, theme)
     }
 }
 
 private fun Layout.letterTime(date: String, time: String, event: String, theme: DrawTheme) {
-    Column(Modifier().width(193.dp), alignment = LayoutAlignment.LEFT) {
-        Text(time, theme.linkColor, 56.dp, textEmphasis = TextEmphasis(1.7f.dp))
+    Column(Modifier().width(165.dp), alignment = LayoutAlignment.LEFT) {
+        Text(time, theme.linkColor, 49.dp, textEmphasis = TextEmphasis(1.5f.dp))
         val label = listOf(date.replace('-', '.'), event).filter(String::isNotEmpty).joinToString("  ")
-        Text(label, theme.mutedTextColor, 26.dp, maxLinesCount = 2)
+        Text(label, theme.mutedTextColor, 24.dp, maxLinesCount = 2)
     }
     Box(
-        modifier = Modifier().width(2.dp).height(108.dp).margin(right = 30.dp)
+        modifier = Modifier().width(2.dp).height(88.dp).margin(right = 22.dp)
             .background(theme.mutedTextColor.withAlpha(0.35f)),
         alignment = LayoutAlignment.LEFT,
     )

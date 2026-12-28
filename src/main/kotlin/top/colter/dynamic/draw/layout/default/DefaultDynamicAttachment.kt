@@ -1,6 +1,8 @@
 ﻿package top.colter.dynamic.draw.layout.default
 
 import org.jetbrains.skia.Image
+import org.jetbrains.skia.Paint
+import org.jetbrains.skia.PathBuilder
 import top.colter.dynamic.core.data.*
 import top.colter.dynamic.draw.DrawConfig
 import top.colter.dynamic.draw.layout.default.component.Media
@@ -93,7 +95,7 @@ internal fun Layout.drawDynamicImages(
         for (pic in pics) {
             drawDynamicImageTile(
                 pic = pic,
-                image = config.image(pic.image),
+                image = pic.tileImage(config),
                 lineCount = lineCount,
                 colors = colors,
                 flatRadius = cornerRadius.takeIf { flat },
@@ -103,16 +105,20 @@ internal fun Layout.drawDynamicImages(
     }
 }
 
+internal fun ImageItem.tileImage(config: DrawConfig): Image? =
+    if (isVideoTile) image.takeIf { it.uri.isNotBlank() }?.let(config.imageResolver::imageOrNull)
+    else config.image(image)
+
 internal fun Layout.drawDynamicImageTile(
     pic: ImageItem,
-    image: Image,
+    image: Image?,
     lineCount: Int,
     colors: MediaCardColors,
     flatRadius: Dp?,
     modifier: Modifier,
 ) = Box(modifier = modifier) {
     val badge = pic.badge
-    val cropTop = pic.isLongImage(image)
+    val cropTop = image != null && pic.isLongImage(image)
     val ratio = when {
         lineCount > 1 -> Ratio.SQUARE
         cropTop -> singleLongImagePreviewRatio
@@ -124,29 +130,33 @@ internal fun Layout.drawDynamicImageTile(
         Modifier().border(2.dp, 10.dp, colors.coverBorderColor)
     }
 
-    // 原比例图片限高，长图预览使用固定比例，避免等比缩放成左侧窄条。
-    if (ratio == 0f && image.height > image.width * 2) imgModifier.maxHeight(2000.dp)
-
-    // 绘制图片：长图取顶部，普通图片居中裁剪。
-    Image(
-        image = image,
-        ratio = ratio,
-        cropAlignment = if (cropTop) LayoutAlignment.TOP else LayoutAlignment.CENTER,
-        modifier = imgModifier,
-    )
+    if (image == null) {
+        // 视频封面缺失时保留原位置和播放标识，单独的视频只占一行。
+        if (lineCount == 1) imgModifier.height(90.dp) else imgModifier.aspectRatio(Ratio.SQUARE)
+        Box(imgModifier.fillMaxWidth().background(colors.accentColor.withAlpha(0.12f)))
+    } else {
+        if (ratio == 0f && image.height > image.width * 2) imgModifier.maxHeight(2000.dp)
+        Image(
+            image = image,
+            ratio = ratio,
+            cropAlignment = if (cropTop) LayoutAlignment.TOP else LayoutAlignment.CENTER,
+            modifier = imgModifier,
+        )
+    }
 
     // 绘制右下角标签
     if (!badge.isNullOrBlank()) {
         val badgeFontSize = (36 - 6 * lineCount).dp
         val badgeLineHeight = (48 - 8 * lineCount).dp
-        Box(
-            alignment = LayoutAlignment.RIGHT_BOTTOM,
+        Row(
+            alignment = if (image == null) LayoutAlignment.CENTER else LayoutAlignment.RIGHT_BOTTOM,
             modifier = Modifier()
                 .margin((25 - 5 * lineCount).dp)
                 .padding(horizontal = (20 - 3 * lineCount).dp)
                 .background(color = colors.overlayPillColor)
                 .radius((13 - 2 * lineCount).dp)
         ) {
+            if (pic.isVideoTile) playIcon(colors.overlayTextColor, badgeFontSize)
             MediaLabelText(
                 text = badge,
                 fontSize = badgeFontSize,
@@ -154,6 +164,22 @@ internal fun Layout.drawDynamicImageTile(
                 color = colors.overlayTextColor,
                 maxWidth = 500.dp,
             )
+        }
+    }
+}
+
+internal fun Layout.playIcon(color: Int, size: Dp = 30.dp) {
+    Canvas(Modifier().width(size * 0.73f).height(size * 0.83f).margin(right = size * 0.4f), LayoutAlignment.LEFT) { rect ->
+        Paint().use { paint ->
+            paint.isAntiAlias = true
+            paint.color = color
+            PathBuilder().use { path ->
+                path.moveTo(rect.left, rect.top)
+                    .lineTo(rect.right, rect.top + rect.height / 2)
+                    .lineTo(rect.left, rect.bottom)
+                    .closePath()
+                path.detach().use { drawPath(it, paint) }
+            }
         }
     }
 }

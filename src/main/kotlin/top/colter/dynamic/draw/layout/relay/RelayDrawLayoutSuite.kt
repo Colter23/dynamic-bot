@@ -1,15 +1,14 @@
 package top.colter.dynamic.draw.layout.relay
 
 import org.jetbrains.skia.Image
-import top.colter.dynamic.DrawOrnament
 import top.colter.dynamic.core.data.*
 import top.colter.dynamic.core.link.LinkKinds
-import top.colter.dynamic.core.plugin.PlatformDrawAssetKeys
 import top.colter.dynamic.draw.*
 import top.colter.dynamic.draw.layout.*
 import top.colter.dynamic.draw.layout.default.component.Avatar
 import top.colter.dynamic.draw.layout.default.drawDynamicContent
 import top.colter.dynamic.draw.layout.default.drawDynamicImages
+import top.colter.dynamic.draw.layout.default.isVideoTile
 import top.colter.dynamic.util.formatTime
 import top.colter.skiko.*
 import top.colter.skiko.data.LayoutAlignment
@@ -32,8 +31,8 @@ internal object RelayDrawLayoutSuite : DrawLayoutSuite {
         val cover = media?.card?.relayCover(config)
         val page = config.copy(theme = config.theme.relayPalette())
         val time = live?.startedAtEpochSeconds ?: update.occurredAtEpochSeconds
-        val codeSize = if (media == null) relayHeaderCodeSize else relayMediaCodeSize
-        return config.inlineQrCode(update.link, codeSize, modulesOnly = true).use { code ->
+        val codeSize = if (media == null) 148.dp else 156.dp
+        return config.inlineQrCode(update.link, codeSize).use { code ->
             View(fontRegistry = page.fontRegistry, modifier = Modifier().width(DRAW_BASE_WIDTH_DP).background(page.theme.cardColor)) {
                 Column(Modifier().fillMaxWidth()) {
                     relayHeader(update.publisher, time, page, section, code.takeIf { media == null }, cover != null)
@@ -72,6 +71,7 @@ internal fun DynamicPayload.relaySection(preview: String? = null): RelaySection 
             preview != null || it.schedule() != null || it.card.kind == DynamicMediaCardKind.LINK
         }
     if (main is ImageGridBlock) {
+        if (main.images.any { it.isVideoTile }) return RelaySection(RelayType.POST)
         val count = blocks.filterIsInstance<ImageGridBlock>().filter { it.role == DynamicBlockRole.BODY }
             .fold(0) { total, grid -> total + grid.images.size }
         return RelaySection(if (count > 1) RelayType.ALBUM else RelayType.PHOTO)
@@ -103,25 +103,30 @@ internal fun DynamicPayload.relaySection(preview: String? = null): RelaySection 
 }
 
 private fun Layout.relayHeader(
-    author: PublisherInfo, time: Long, page: DrawConfig, section: RelaySection, code: Image?, hasCover: Boolean,
+    author: PublisherInfo, time: Long, page: DrawConfig, section: RelaySection, code: InlineQrCode?, hasCover: Boolean,
 ) {
     val theme = page.theme
     Box(Modifier().fillMaxWidth()) {
         headerPrint(theme)
-        Row(Modifier().fillMaxWidth().padding(top = 26.dp, right = relayEdge, bottom = if (hasCover) 24.dp else 0.dp)) {
+        val compact = code != null && code.slot > 255.dp
+        val bottom = when {
+            hasCover -> 24.dp
+            code != null -> 6.dp
+            else -> 0.dp
+        }
+        Row(Modifier().fillMaxWidth().padding(top = relayEdge, right = relayEdge, bottom = bottom)) {
             Column(Modifier().fillWidth(), LayoutAlignment.TOP) {
                 Row(Modifier().fillMaxWidth().padding(left = 41.dp)) {
                     relayAvatar(author, page)
                     Column(Modifier().fillWidth().margin(right = 14.dp)) {
-                        Text(author.name, theme.textColor, 37.dp, textEmphasis = TextEmphasis(1.6f.dp),
+                        Text(author.name, theme.textColor, 41.dp, textEmphasis = TextEmphasis(1.6f.dp),
                             modifier = Modifier().fillMaxWidth())
-                        Text(time.formatTime("yyyy.MM.dd   |   HH:mm"), theme.mutedTextColor, 25.dp,
+                        val timePattern = if (compact) "yy.MM.dd  HH:mm" else "yyyy.MM.dd   |   HH:mm"
+                        Text(time.formatTime(timePattern), theme.mutedTextColor, 27.dp,
                             modifier = Modifier().fillMaxWidth().margin(top = 4.dp))
                     }
-                    if (page.settings.ornament != DrawOrnament.NONE) {
-                        val wordmark = page.platformAssetImage(PlatformDrawAssetKeys.TEXT_LOGO)
-                        val logo = wordmark ?: page.platformAssetImage(PlatformDrawAssetKeys.PRIMARY_LOGO)
-                        if (logo != null) drawPlatformLogo(logo, theme.textColor.takeIf { wordmark != null }, small = false)
+                    page.platformLogo()?.let { logo ->
+                        drawPlatformLogo(logo.image, theme.textColor.takeIf { logo.wordmark }, small = compact)
                     }
                 }
                 if (!hasCover) {
@@ -129,14 +134,14 @@ private fun Layout.relayHeader(
                     sectionStrip(section.type, theme, status)
                 }
             }
-            if (code != null) relayCode(code, theme, relayHeaderCodeSize)
+            if (code != null) relayCode(code, theme, inHeader = true)
         }
     }
 }
 
 private fun Layout.relayBody(
     body: DynamicPayload, page: DrawConfig, section: RelaySection, cover: Image? = null,
-    code: Image? = null, live: LivePayload? = null, quoted: Boolean = false,
+    code: InlineQrCode? = null, live: LivePayload? = null, quoted: Boolean = false,
 ) {
     val theme = page.theme
     val title = body.title?.takeIf(String::isNotBlank)

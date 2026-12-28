@@ -13,12 +13,18 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import org.jetbrains.skia.Bitmap
+import org.jetbrains.skia.Color
+import org.jetbrains.skia.Rect
+import org.jetbrains.skia.Surface
 import top.colter.dynamic.core.data.PlatformId
 import top.colter.dynamic.core.plugin.PluginDescriptor
 import top.colter.dynamic.core.plugin.PlatformDrawAssetDescriptor
 import top.colter.dynamic.core.plugin.PlatformDrawAssetKind
 import top.colter.dynamic.core.plugin.PlatformDrawAssetKeys
+import top.colter.dynamic.draw.layout.drawLogoImage
 import top.colter.dynamic.draw.resource.PlatformDrawAssetRegistry
+import top.colter.dynamic.loadTestImage
 
 class PlatformDrawAssetRegistryTest {
     private val classLoader: ClassLoader = javaClass.classLoader
@@ -89,6 +95,36 @@ class PlatformDrawAssetRegistryTest {
         assertEquals("image/jpeg", resource.mimeType)
         assertEquals("image/banner.jpg", resource.resourcePath)
         assertTrue(resource.bytes.isNotEmpty())
+    }
+
+    @Test
+    fun `wordmark tint preserves color details and applies to monochrome marks`() {
+        val registry = PlatformDrawAssetRegistry()
+        val key = PlatformDrawAssetKeys.TEXT_LOGO
+        registry.registerPluginAssets(
+            "demo", listOf(PlatformDrawAssetDescriptor("demo", key, PlatformDrawAssetKind.LOGO, "icon/test_badge.svg")),
+            classLoader,
+        )
+        val color = assertNotNull(registry.image(PlatformId.of("demo"), key))
+        assertTrue(color.width >= 169 * 4)
+        loadTestImage("image", "bilibili_logo_wordmark.png").use { text ->
+            Surface.makeRasterN32Premul(128, 128).use { surface ->
+                for (logo in listOf(color, text)) {
+                    surface.canvas.clear(Color.BLACK)
+                    surface.canvas.drawLogoImage(logo, Rect.makeWH(128f, 128f), Color.RED)
+                    surface.makeImageSnapshot().use { image ->
+                        Bitmap.makeFromImage(image).use { pixels ->
+                            if (logo === color) {
+                                assertEquals(Color.makeRGB(0, 161, 214), pixels.getColor(64, 36))
+                                assertEquals(Color.WHITE, pixels.getColor(56, 82))
+                            } else {
+                                assertEquals(Color.RED, pixels.getColor(16, 50))
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     @Test

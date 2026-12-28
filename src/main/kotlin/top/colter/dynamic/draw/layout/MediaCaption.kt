@@ -18,7 +18,7 @@ import top.colter.skiko.layout.*
 internal fun Layout.drawMediaCaption(
     block: MediaCardBlock,
     theme: DrawTheme,
-    code: Image?,
+    code: InlineQrCode?,
     featured: Boolean,
     thumbnail: Image?,
     accent: Int,

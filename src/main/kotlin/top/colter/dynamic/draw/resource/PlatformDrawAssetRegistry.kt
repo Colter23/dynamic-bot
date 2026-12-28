@@ -4,6 +4,7 @@ import java.util.concurrent.ConcurrentHashMap
 import org.jetbrains.skia.Image
 import top.colter.dynamic.core.data.PlatformId
 import top.colter.dynamic.core.plugin.PlatformDrawAssetDescriptor
+import top.colter.dynamic.core.plugin.PlatformDrawAssetKind
 import top.colter.dynamic.core.tools.loggerFor
 
 private val platformDrawAssetLogger = loggerFor<PlatformDrawAssetRegistry>()
@@ -114,7 +115,8 @@ public class PlatformDrawAssetRegistry : PlatformDrawAssetResolver {
     private fun RegisteredAsset.loadImage(width: Int?, height: Int?): Image {
         val bytes = loadBytes()
         return if (descriptor.isSvg()) {
-            loadSVG(bytes).makeImage(width ?: DEFAULT_SVG_SIZE, height ?: DEFAULT_SVG_SIZE)
+            val size = if (descriptor.kind == PlatformDrawAssetKind.LOGO) DEFAULT_LOGO_SIZE else DEFAULT_SVG_SIZE
+            loadSVG(bytes).use { it.makeImage(width ?: size, height ?: size) }
         } else {
             Image.makeFromEncoded(bytes)
         }
@@ -162,5 +164,6 @@ public class PlatformDrawAssetRegistry : PlatformDrawAssetResolver {
 
     private companion object {
         private const val DEFAULT_SVG_SIZE: Int = 100
+        private const val DEFAULT_LOGO_SIZE: Int = 768
     }
 }

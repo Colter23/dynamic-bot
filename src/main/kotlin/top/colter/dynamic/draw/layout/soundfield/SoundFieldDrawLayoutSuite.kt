@@ -1,9 +1,7 @@
 package top.colter.dynamic.draw.layout.soundfield
 
 import org.jetbrains.skia.Image
-import top.colter.dynamic.DrawOrnament
 import top.colter.dynamic.core.data.*
-import top.colter.dynamic.core.plugin.PlatformDrawAssetKeys
 import top.colter.dynamic.draw.*
 import top.colter.dynamic.draw.layout.*
 import top.colter.dynamic.draw.layout.default.*
@@ -34,17 +32,12 @@ internal object SoundFieldDrawLayoutSuite : DrawLayoutSuite {
         val time = live?.startedAtEpochSeconds ?: update.occurredAtEpochSeconds
         val ticket = body.trailingCard() != null
         val left = if (sleeve.onPicture) edge else edge + spineWidth
-        val codeSize = when {
-            // 单图和图集的长页需要更大的定位图案，以便整页扫码。
-            body.blocks.any { it is ImageGridBlock } -> 226.dp
-            body.blocks.any { it is RepostBlock } -> 200.dp
-            else -> 180.dp
-        }
+        val codeSize = if (ticket) 156.dp else 148.dp
         return config.inlineQrCode(update.link, codeSize).use { code ->
             View(fontRegistry = page.fontRegistry, modifier = Modifier().width(DRAW_BASE_WIDTH_DP)) {
                 soundPaper(paper)
                 if (!sleeve.onPicture) sleeveSpine(sleeve, page.theme)
-                Column(Modifier().fillMaxWidth().padding(left = left, right = edge, top = edge, bottom = 40.dp)) {
+                Column(Modifier().fillMaxWidth().padding(left = left, right = edge, top = 40.dp, bottom = 36.dp)) {
                     soundAuthor(update.publisher, time, page)
                     soundBody(body, page, sleeve, code.takeIf { ticket })
                     if (!ticket) soundSignature(page.theme.textColor, code)
@@ -56,24 +49,22 @@ internal object SoundFieldDrawLayoutSuite : DrawLayoutSuite {
 
 private fun Layout.soundAuthor(author: PublisherInfo, time: Long, config: DrawConfig) {
     val theme = config.theme
-    val size = if (author.pendant == null) 98.dp else 128.dp
+    val size = if (author.pendant == null) 116.dp else 148.dp
     Row(Modifier().fillMaxWidth()) {
         Avatar(
             face = config.image(author.avatar), pendant = author.pendant?.let(config::image),
             badge = author.avatarBadgeKey?.let { config.platformAssetImage(it, 100, 100) },
             faceBorderWidth = 3.dp, alignment = LayoutAlignment.LEFT,
-            modifier = Modifier().width(size).height(size).margin(right = 26.dp),
+            modifier = Modifier().width(size).height(size).margin(right = 30.dp),
         )
         Column(Modifier().fillWidth().margin(right = 18.dp)) {
-            Text(author.name, theme.textColor, 41.dp, textEmphasis = TextEmphasis(1.7f.dp),
+            Text(author.name, theme.textColor, 43.dp, textEmphasis = TextEmphasis(1.7f.dp),
                 modifier = Modifier().fillMaxWidth())
             Text(time.formatTime("yyyy.MM.dd    HH:mm"), theme.secondaryTextColor, 29.dp,
                 modifier = Modifier().fillMaxWidth().margin(top = 7.dp))
         }
-        if (config.settings.ornament != DrawOrnament.NONE) {
-            val wordmark = config.platformAssetImage(PlatformDrawAssetKeys.TEXT_LOGO)
-            val logo = wordmark ?: config.platformAssetImage(PlatformDrawAssetKeys.PRIMARY_LOGO)
-            if (logo != null) drawPlatformLogo(logo, theme.textColor.takeIf { wordmark != null }, small = false)
+        config.platformLogo()?.let { logo ->
+            drawPlatformLogo(logo.image, theme.textColor.takeIf { logo.wordmark }, small = false)
         }
     }
 }
@@ -82,7 +73,7 @@ private fun Layout.soundBody(
     body: DynamicPayload,
     config: DrawConfig,
     sleeve: Sleeve,
-    code: Image?,
+    code: InlineQrCode?,
     quoted: Boolean = false,
 ) {
     val theme = config.theme
@@ -121,7 +112,7 @@ private fun Layout.soundBody(
     }
 }
 
-private fun Layout.soundQuote(origin: SourceUpdate?, config: DrawConfig, sleeve: Sleeve, code: Image?) {
+private fun Layout.soundQuote(origin: SourceUpdate?, config: DrawConfig, sleeve: Sleeve, code: InlineQrCode?) {
     val theme = config.theme
     Box(Modifier().fillMaxWidth().height(2.dp).background(theme.textColor.withAlpha(0.24f)))
     if (origin == null) {

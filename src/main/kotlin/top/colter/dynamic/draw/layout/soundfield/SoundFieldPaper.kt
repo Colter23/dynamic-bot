@@ -3,6 +3,7 @@ package top.colter.dynamic.draw.layout.soundfield
 import org.jetbrains.skia.*
 import top.colter.dynamic.draw.DrawTheme
 import top.colter.dynamic.draw.DrawThemeMode
+import top.colter.dynamic.draw.layout.InlineQrCode
 import top.colter.dynamic.draw.layout.drawInlineQrCode
 import top.colter.skiko.*
 import top.colter.skiko.data.AxisAlignment
@@ -149,8 +150,8 @@ internal fun Layout.sleeveSpine(sleeve: Sleeve, theme: DrawTheme) {
     }
 }
 
-internal fun Layout.soundSignature(ink: Int, code: Image?) {
-    Row(Modifier().fillMaxWidth().margin(top = 34.dp)) {
+internal fun Layout.soundSignature(ink: Int, code: InlineQrCode?) {
+    Row(Modifier().fillMaxWidth().margin(top = 26.dp)) {
         Canvas(Modifier().fillWidth().height(80.dp), LayoutAlignment.LEFT) { rect ->
             val count = 70
             val step = rect.width / count

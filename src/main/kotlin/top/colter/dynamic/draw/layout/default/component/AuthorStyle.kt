@@ -5,14 +5,11 @@ import top.colter.dynamic.draw.DrawTheme
 import top.colter.dynamic.draw.DrawThemeMode
 import top.colter.skiko.Dp
 import top.colter.skiko.data.Gradient
-import top.colter.skiko.data.GradientBlur
-import top.colter.skiko.data.GradientBlurStop
 import top.colter.skiko.data.LayoutAlignment
 import top.colter.skiko.data.Shadow
 import top.colter.skiko.data.TextShadow
 import top.colter.skiko.dp
 import top.colter.skiko.withAlpha
-import kotlin.math.roundToInt
 
 private val defaultAuthorAccentColor = Color.makeRGB(251, 114, 153)
 
@@ -65,7 +62,7 @@ internal data class AuthorContentStyle(
     val height: Dp,
     val avatar: AuthorAvatarStyle,
     val text: AuthorTextBlockStyle,
-    val decorate: AuthorDecorateStyle,
+    val codeInset: Dp = 0.dp,
 )
 
 /**
@@ -74,25 +71,23 @@ internal data class AuthorContentStyle(
 internal data class AuthorAvatarStyle(
     val size: Dp,
     val left: Dp,
-    val top: Dp,
     val textSpacing: Dp,
 )
 
 /**
  * 名称和时间的文字区域样式。
  *
- * [top] 是名称固定行盒的顶部偏移；时间行通过名称行高和 [timeTopSpacing] 推导，
+ * 时间行通过名称行高和 [timeTopSpacing] 推导，
  * 避免描边或阴影增大 Text 自身测量尺寸后反过来撑开布局。
  */
 internal data class AuthorTextBlockStyle(
-    val top: Dp,
     val rightSpacing: Dp,
     val timeTopSpacing: Dp,
     val name: AuthorTextLineStyle,
     val time: AuthorTextLineStyle,
 ) {
-    val nameTop: Dp get() = top
-    val timeTop: Dp get() = top + name.lineHeight + timeTopSpacing
+    val timeTop: Dp get() = name.lineHeight + timeTopSpacing
+    val height: Dp get() = timeTop + time.lineHeight
 }
 
 /**
@@ -109,30 +104,9 @@ internal data class AuthorTextLineStyle(
     val shadows: List<TextShadow>,
 )
 
-/**
- * 作者卡片右侧装饰区样式，包含普通 logo 和二维码两种装饰需要的参数。
- */
-internal data class AuthorDecorateStyle(
-    val qrBackgroundBleedLeft: Dp,
-    val qrBackgroundRadius: List<Dp>,
-    val qrBackgroundColors: List<Int>,
-    val qrLogo: AuthorQrLogoStyle,
-)
-
-/**
- * 二维码中心平台 logo 样式。
- */
-internal data class AuthorQrLogoStyle(
-    val size: Dp,
-    val padding: Dp,
-    val radius: Dp,
-    val outerColor: Int,
-    val innerColor: Int,
-    val innerPaddingHorizontal: Dp,
-    val innerPaddingVertical: Dp,
-    val innerRadius: Dp,
-    val imagePaddingHorizontal: Dp,
-)
+internal val defaultCodeSize = 140.dp
+internal val minimalCodeSize = 132.dp
+private val defaultCodeInset = 12.dp
 
 internal fun defaultAuthorCardStyle(
     hasQrCode: Boolean,
@@ -152,29 +126,12 @@ internal fun defaultAuthorContentStyle(
     hasQrCode: Boolean,
     theme: DrawTheme? = null,
 ): AuthorContentStyle {
-    val accentColor = theme?.primaryColor ?: defaultAuthorAccentColor
-    return defaultAuthorContentStyle(
-        hasQrCode = hasQrCode,
-        accentColor = accentColor,
-        darkTheme = theme?.mode == DrawThemeMode.DARK,
-    )
+    return defaultAuthorContentStyle(hasQrCode, theme?.primaryColor ?: defaultAuthorAccentColor)
 }
 
 internal fun defaultAuthorContentStyle(
     hasQrCode: Boolean,
     accentColor: Int,
-): AuthorContentStyle {
-    return defaultAuthorContentStyle(
-        hasQrCode = hasQrCode,
-        accentColor = accentColor,
-        darkTheme = false,
-    )
-}
-
-private fun defaultAuthorContentStyle(
-    hasQrCode: Boolean,
-    accentColor: Int,
-    darkTheme: Boolean,
 ): AuthorContentStyle {
     val nameShadows = listOf(
         TextShadow(
@@ -191,233 +148,81 @@ private fun defaultAuthorContentStyle(
         ),
     )
 
-    return if (hasQrCode) {
-        AuthorContentStyle(
-            height = 150.dp,
-            avatar = AuthorAvatarStyle(
-                size = 112.dp,
-                left = 30.dp,
-                top = 18.dp,
-                textSpacing = 18.dp,
+    return AuthorContentStyle(
+        height = if (hasQrCode) defaultCodeSize + defaultCodeInset * 2 else 136.dp,
+        codeInset = defaultCodeInset,
+        avatar = AuthorAvatarStyle(
+            size = if (hasQrCode) 120.dp else 104.dp,
+            left = 30.dp,
+            textSpacing = 22.dp,
+        ),
+        text = AuthorTextBlockStyle(
+            rightSpacing = 16.dp,
+            timeTopSpacing = 6.dp,
+            name = AuthorTextLineStyle(
+                left = (-21).dp,
+                fontSize = if (hasQrCode) 46.dp else 43.dp,
+                lineHeight = 66.dp,
+                color = Color.WHITE.withAlpha(0.94f),
+                strokeWidth = 7.dp,
+                strokeColor = accentColor,
+                bleedVertical = 20.dp,
+                shadows = nameShadows,
             ),
-            text = AuthorTextBlockStyle(
-                top = 2.dp,
-                rightSpacing = 12.dp,
-                timeTopSpacing = 10.dp,
-                name = AuthorTextLineStyle(
-                    left = (-21).dp,
-                    fontSize = 50.dp,
-                    lineHeight = 80.dp,
-                    color = Color.WHITE.withAlpha(0.9f),
-                    strokeWidth = 8.dp,
-                    strokeColor = accentColor,
-                    bleedVertical = 20.dp,
-                    shadows = nameShadows,
-                ),
-                time = AuthorTextLineStyle(
-                    left = 0.dp,
-                    fontSize = 36.dp,
-                    lineHeight = 42.dp,
-                    color = Color.WHITE.withAlpha(0.8f),
-                    strokeWidth = 5.dp,
-                    strokeColor = accentColor.withAlpha(0.6f),
-                    bleedVertical = 10.dp,
-                    shadows = authorTimeShadows,
-                ),
+            time = AuthorTextLineStyle(
+                left = 0.dp,
+                fontSize = 31.dp,
+                lineHeight = 40.dp,
+                color = Color.WHITE.withAlpha(0.9f),
+                strokeWidth = 5.dp,
+                strokeColor = accentColor.withAlpha(0.6f),
+                bleedVertical = 10.dp,
+                shadows = authorTimeShadows,
             ),
-            decorate = defaultAuthorDecorateStyle(accentColor, darkTheme),
-        )
-    } else {
-        AuthorContentStyle(
-            height = 120.dp,
-            avatar = AuthorAvatarStyle(
-                size = 92.dp,
-                left = 30.dp,
-                top = 14.dp,
-                textSpacing = 18.dp,
-            ),
-            text = AuthorTextBlockStyle(
-                top = (-6).dp,
-                rightSpacing = 12.dp,
-                timeTopSpacing = 12.dp,
-                name = AuthorTextLineStyle(
-                    left = (-21).dp,
-                    fontSize = 43.dp,
-                    lineHeight = 68.dp,
-                    color = Color.WHITE.withAlpha(0.9f),
-                    strokeWidth = 8.dp,
-                    strokeColor = accentColor,
-                    bleedVertical = 20.dp,
-                    shadows = nameShadows,
-                ),
-                time = AuthorTextLineStyle(
-                    left = 0.dp,
-                    fontSize = 32.dp,
-                    lineHeight = 38.dp,
-                    color = Color.WHITE.withAlpha(0.8f),
-                    strokeWidth = 5.dp,
-                    strokeColor = accentColor.withAlpha(0.6f),
-                    bleedVertical = 10.dp,
-                    shadows = authorTimeShadows,
-                ),
-            ),
-            decorate = defaultAuthorDecorateStyle(accentColor, darkTheme),
-        )
-    }
-}
-
-internal fun minimalAuthorContentStyle(
-    hasQrCode: Boolean,
-    theme: DrawTheme? = null,
-): AuthorContentStyle {
-    return minimalAuthorContentStyle(
-        hasQrCode = hasQrCode,
-        shadowAccentColor = theme?.primaryColor ?: defaultAuthorAccentColor,
-        paintAccentColor = theme?.readableAccentColor ?: defaultAuthorAccentColor,
-        darkTheme = theme?.mode == DrawThemeMode.DARK,
+        ),
     )
 }
 
-internal fun minimalAuthorContentStyle(
-    hasQrCode: Boolean,
-    accentColor: Int,
-): AuthorContentStyle {
-    return minimalAuthorContentStyle(
-        hasQrCode = hasQrCode,
-        shadowAccentColor = accentColor,
-        paintAccentColor = accentColor,
-        darkTheme = false,
-    )
-}
-
-private fun minimalAuthorContentStyle(
-    hasQrCode: Boolean,
-    shadowAccentColor: Int,
-    paintAccentColor: Int,
-    darkTheme: Boolean,
-): AuthorContentStyle {
+internal fun minimalAuthorContentStyle(hasQrCode: Boolean, theme: DrawTheme): AuthorContentStyle {
     val nameShadows = listOf(
         TextShadow(
             offsetX = 0.dp,
             offsetY = 0.dp,
             blur = 8.dp,
-            color = shadowAccentColor.withAlpha(0.6f),
+            color = theme.primaryColor.withAlpha(0.5f),
         ),
     )
-
-    return if (hasQrCode) {
-        AuthorContentStyle(
-            height = 122.dp,
-            avatar = AuthorAvatarStyle(
-                size = 92.dp,
-                left = 15.dp,
-                top = 16.dp,
-                textSpacing = 18.dp,
+    return AuthorContentStyle(
+        height = if (hasQrCode) minimalCodeSize else 108.dp,
+        avatar = AuthorAvatarStyle(
+            size = if (hasQrCode) 112.dp else 100.dp,
+            left = 12.dp,
+            textSpacing = 22.dp,
+        ),
+        text = AuthorTextBlockStyle(
+            rightSpacing = 16.dp,
+            timeTopSpacing = 6.dp,
+            name = AuthorTextLineStyle(
+                left = (-20).dp,
+                fontSize = 43.dp,
+                lineHeight = 58.dp,
+                color = Color.WHITE.withAlpha(0.94f),
+                strokeWidth = 5.dp,
+                strokeColor = theme.readableAccentColor,
+                bleedVertical = 20.dp,
+                shadows = nameShadows,
             ),
-            text = AuthorTextBlockStyle(
-                top = 8.dp,
-                rightSpacing = 12.dp,
-                timeTopSpacing = 10.dp,
-                name = AuthorTextLineStyle(
-                    left = (-20).dp,
-                    fontSize = 43.dp,
-                    lineHeight = 58.dp,
-                    color = Color.WHITE.withAlpha(0.9f),
-                    strokeWidth = 5.dp,
-                    strokeColor = paintAccentColor,
-                    bleedVertical = 20.dp,
-                    shadows = nameShadows,
-                ),
-                time = AuthorTextLineStyle(
-                    left = 0.dp,
-                    fontSize = 30.dp,
-                    lineHeight = 36.dp,
-                    color = Color.WHITE.withAlpha(0.8f),
-                    strokeWidth = 5.dp,
-                    strokeColor = paintAccentColor.withAlpha(0.6f),
-                    bleedVertical = 8.dp,
-                    shadows = authorTimeShadows,
-                ),
+            time = AuthorTextLineStyle(
+                left = 0.dp,
+                fontSize = 30.dp,
+                lineHeight = 36.dp,
+                color = Color.WHITE.withAlpha(0.9f),
+                strokeWidth = 5.dp,
+                strokeColor = theme.readableAccentColor.withAlpha(0.6f),
+                bleedVertical = 8.dp,
+                shadows = authorTimeShadows,
             ),
-            decorate = minimalAuthorDecorateStyle(paintAccentColor, darkTheme),
-        )
-    } else {
-        AuthorContentStyle(
-            height = 92.dp,
-            avatar = AuthorAvatarStyle(
-                size = 92.dp,
-                left = 15.dp,
-                top = (-3).dp,
-                textSpacing = 18.dp,
-            ),
-            text = AuthorTextBlockStyle(
-                top = (-12).dp,
-                rightSpacing = 12.dp,
-                timeTopSpacing = 10.dp,
-                name = AuthorTextLineStyle(
-                    left = (-20).dp,
-                    fontSize = 43.dp,
-                    lineHeight = 58.dp,
-                    color = Color.WHITE.withAlpha(0.9f),
-                    strokeWidth = 5.dp,
-                    strokeColor = paintAccentColor,
-                    bleedVertical = 20.dp,
-                    shadows = nameShadows,
-                ),
-                time = AuthorTextLineStyle(
-                    left = 0.dp,
-                    fontSize = 30.dp,
-                    lineHeight = 36.dp,
-                    color = Color.WHITE.withAlpha(0.8f),
-                    strokeWidth = 5.dp,
-                    strokeColor = paintAccentColor.withAlpha(0.6f),
-                    bleedVertical = 8.dp,
-                    shadows = authorTimeShadows,
-                ),
-            ),
-            decorate = minimalAuthorDecorateStyle(paintAccentColor, darkTheme),
-        )
-    }
-}
-
-internal fun qrLogo(
-    accentColor: Int = defaultAuthorAccentColor,
-    darkTheme: Boolean = false
-): AuthorQrLogoStyle {
-    return AuthorQrLogoStyle(
-        size = 40.dp,
-        padding = 3.dp,
-        radius = 8.dp,
-        outerColor = if (darkTheme) Color.BLACK else Color.WHITE,
-        innerColor = accentColor,
-        innerPaddingHorizontal = 2.dp,
-        innerPaddingVertical = 4.dp,
-        innerRadius = 6.dp,
-        imagePaddingHorizontal = 1.dp,
-    )
-}
-
-internal fun defaultAuthorDecorateStyle(
-    accentColor: Int = defaultAuthorAccentColor,
-    darkTheme: Boolean = false,
-): AuthorDecorateStyle {
-    return AuthorDecorateStyle(
-        qrBackgroundBleedLeft = 68.dp,
-        qrBackgroundRadius = listOf(0.dp, 15.dp, 15.dp, 0.dp),
-        qrBackgroundColors = qrBackgroundColors(accentColor, darkTheme),
-        qrLogo = qrLogo(accentColor, darkTheme),
-    )
-}
-
-internal fun minimalAuthorDecorateStyle(
-    accentColor: Int = defaultAuthorAccentColor,
-    darkTheme: Boolean = false,
-): AuthorDecorateStyle {
-    return AuthorDecorateStyle(
-        qrBackgroundBleedLeft = 68.dp,
-        qrBackgroundRadius = listOf(0.dp, 15.dp, 15.dp, 0.dp),
-        qrBackgroundColors = listOf(),
-        qrLogo = qrLogo(accentColor, darkTheme),
+        ),
     )
 }
 
@@ -467,35 +272,3 @@ private val authorTimeShadows = listOf(
         color = Color.BLACK.withAlpha(0.2f),
     ),
 )
-
-private fun qrBackgroundColors(accentColor: Int, darkTheme: Boolean): List<Int> {
-    return if (darkTheme) {
-        listOf(
-            blendWithBlack(accentColor, 0.10f).withAlpha(0f),
-            blendWithBlack(accentColor, 0.18f).withAlpha(0.72f),
-            blendWithBlack(accentColor, 0.30f),
-        )
-    } else {
-        listOf(
-            blendWithWhite(accentColor, 0.08f).withAlpha(0f),
-            blendWithWhite(accentColor, 0.12f).withAlpha(0.55f),
-            blendWithWhite(accentColor, 0.24f),
-        )
-    }
-}
-
-private fun blendWithWhite(color: Int, ratio: Float): Int {
-    fun channel(shift: Int): Int {
-        val value = (color ushr shift) and 0xFF
-        return (255 + (value - 255) * ratio).roundToInt().coerceIn(0, 255)
-    }
-    return Color.makeRGB(channel(16), channel(8), channel(0))
-}
-
-private fun blendWithBlack(color: Int, ratio: Float): Int {
-    fun channel(shift: Int): Int {
-        val value = (color ushr shift) and 0xFF
-        return (value * ratio).roundToInt().coerceIn(0, 255)
-    }
-    return Color.makeRGB(channel(16), channel(8), channel(0))
-}

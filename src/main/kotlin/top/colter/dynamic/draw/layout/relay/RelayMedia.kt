@@ -16,7 +16,7 @@ internal fun DynamicMediaCard.relayCover(page: DrawConfig): Image? =
     cover?.takeIf { it.uri.isNotBlank() }?.let(page.imageResolver::imageOrNull)
 
 internal fun Layout.featuredMedia(
-    block: MediaCardBlock, page: DrawConfig, type: RelayType, cover: Image?, code: Image?, live: LivePayload?,
+    block: MediaCardBlock, page: DrawConfig, type: RelayType, cover: Image?, code: InlineQrCode?, live: LivePayload?,
 ) {
     val card = block.card
     val theme = page.theme
@@ -56,7 +56,7 @@ internal fun Layout.featuredMedia(
                 }
                 if (live != null && card.metricSummary().isNotBlank()) drawMediaMetrics(card, theme)
             }
-            if (code != null) relayCode(code, theme, relayMediaCodeSize)
+            if (code != null) relayCode(code, theme)
         }
     }
 }

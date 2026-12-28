@@ -7,6 +7,7 @@ import top.colter.dynamic.draw.*
 import top.colter.dynamic.draw.layout.asLayoutBody
 import top.colter.dynamic.draw.layout.default.*
 import top.colter.dynamic.draw.layout.default.component.Avatar
+import top.colter.dynamic.draw.layout.InlineQrCode
 import top.colter.dynamic.draw.layout.inlineQrCode
 import top.colter.dynamic.draw.layout.primaryBlock
 import top.colter.dynamic.draw.layout.trailingCard
@@ -36,13 +37,7 @@ internal object FolioDrawLayoutSuite : DrawLayoutSuite {
         val live = update.payload as? LivePayload
         val time = live?.startedAtEpochSeconds ?: update.occurredAtEpochSeconds
         val page = config.copy(theme = config.theme.folioPalette())
-        // 长页整图扫码时行采样间隔更大。转发的码可能在引用末尾，也要给定位图案留足像素。
-        val codeSize = when {
-            inHeader && body.blocks.any { it is ImageGridBlock && it.images.size >= 5 } -> 246.dp
-            cover == null && body.blocks.any { it is RepostBlock } -> 200.dp
-            inHeader && body.blocks.any { it is ImageGridBlock } -> 200.dp
-            else -> 164.dp
-        }
+        val codeSize = if (inHeader) 148.dp else 152.dp
         val lastGrid = body.blocks.lastOrNull() as? ImageGridBlock
         val bottom = if (lastGrid?.images?.size == 1) 0.dp else pageEdge
         return config.inlineQrCode(update.link, codeSize).use { code ->
@@ -95,7 +90,11 @@ internal fun DynamicPayload.folioHeading(live: LivePayload? = null): FolioHeadin
         is ImageGridBlock -> {
             val count = blocks.asSequence().filter { it.role == DynamicBlockRole.BODY }
                 .filterIsInstance<ImageGridBlock>().fold(0) { total, grid -> total + grid.images.size }
-            if (count > 1) FolioHeading("Gallery", "$count 张图片") else FolioHeading("Photo")
+            when {
+                first.images.any { it.isVideoTile } -> FolioHeading("Post")
+                count > 1 -> FolioHeading("Gallery", "$count 张图片")
+                else -> FolioHeading("Photo")
+            }
         }
         is PollBlock -> FolioHeading("Poll")
         is MediaCardBlock -> {
@@ -125,7 +124,7 @@ private fun DrawTheme.folioPalette(): DrawTheme {
     )
 }
 
-private fun Layout.folioBody(body: DynamicPayload, config: DrawConfig, code: Image?, top: Dp = 0.dp) {
+private fun Layout.folioBody(body: DynamicPayload, config: DrawConfig, code: InlineQrCode?, top: Dp = 0.dp) {
     val title = body.title?.takeIf(String::isNotBlank)
     if (title != null) {
         val size = if (title.length <= 15) 58.dp else 52.dp
@@ -157,7 +156,7 @@ private fun Layout.folioBody(body: DynamicPayload, config: DrawConfig, code: Ima
     }
 }
 
-private fun Layout.folioQuote(origin: SourceUpdate?, config: DrawConfig, code: Image?) {
+private fun Layout.folioQuote(origin: SourceUpdate?, config: DrawConfig, code: InlineQrCode?) {
     val theme = config.theme
     if (origin == null) {
         Text("原动态暂不可用", theme.mutedTextColor, 32.dp, modifier = Modifier().margin(horizontal = pageEdge))

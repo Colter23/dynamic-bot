@@ -7,7 +7,12 @@ import top.colter.dynamic.draw.DrawTheme
 import top.colter.dynamic.draw.DrawThemeFactory
 import top.colter.dynamic.draw.DrawThemeMode
 import top.colter.dynamic.draw.layout.default.component.*
-import top.colter.dynamic.draw.resource.qrCode
+import top.colter.dynamic.draw.layout.InlineQrCode
+import top.colter.dynamic.draw.layout.default.authorCode
+import top.colter.dynamic.DrawOrnament
+import top.colter.dynamic.DrawSettings
+import top.colter.dynamic.core.data.PlatformDescriptor
+import top.colter.dynamic.draw.DrawConfig
 import top.colter.dynamic.loadTestImage
 import top.colter.dynamic.loadTestResource
 import top.colter.dynamic.testOutput
@@ -121,13 +126,21 @@ class ComponentDrawTest {
         }
     }
 
+    private fun authorPreviewCode(theme: DrawTheme): InlineQrCode = checkNotNull(
+        DrawConfig(
+            platform = PlatformDescriptor.of("demo", "示例"),
+            settings = DrawSettings(ornament = DrawOrnament.QRCODE),
+            theme = theme,
+        ).authorCode("https://space.bilibili.com/10086", defaultCodeSize),
+    )
+
     @Test
     fun `test author head blur background`(): Unit = runBlocking {
 
         val face = loadTestImage("image", "avatar.jpg")
         val pendant = loadTestImage("image", "pendant.png")
         val head = loadTestImage("image", "header1.png")
-        val qr = qrCode("https://space.bilibili.com/10086", Color.makeRGB(254, 101, 166).withAlpha(1f))
+        val qr = authorPreviewCode(DrawThemeFactory.fromThemeColorText("#FE65A6"))
         val accentColor = Color.makeRGB(254, 101, 166)
         val contentStyle = defaultAuthorContentStyle(hasQrCode = true, accentColor)
         val blur = GradientBlur.edge(
@@ -275,7 +288,7 @@ class ComponentDrawTest {
         theme: DrawTheme,
         blur: GradientBlur,
     ) {
-        val qr = qrCode("https://space.bilibili.com/10086", theme.qrPointColor)
+        val qr = authorPreviewCode(theme)
         val style = defaultAuthorContentStyle(hasQrCode = true, theme)
         Text(
             text = title,
@@ -339,7 +352,7 @@ class ComponentDrawTest {
         title: String,
         face: org.jetbrains.skia.Image,
         pendant: org.jetbrains.skia.Image,
-        qrCode: org.jetbrains.skia.Image,
+        qrCode: InlineQrCode,
         theme: DrawTheme,
         style: AuthorContentStyle,
         background: Layout.() -> Unit,
@@ -495,7 +508,7 @@ class ComponentDrawTest {
         title: String,
         face: org.jetbrains.skia.Image,
         pendant: org.jetbrains.skia.Image,
-        qrCode: org.jetbrains.skia.Image,
+        qrCode: InlineQrCode,
         style: AuthorContentStyle,
         modifier: Modifier,
     ) {

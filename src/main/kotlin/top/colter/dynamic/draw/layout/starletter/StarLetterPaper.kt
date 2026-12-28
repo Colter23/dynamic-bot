@@ -1,10 +1,10 @@
 package top.colter.dynamic.draw.layout.starletter
 
 import org.jetbrains.skia.*
-import top.colter.dynamic.core.plugin.PlatformDrawAssetKeys
-import top.colter.dynamic.draw.DrawConfig
 import top.colter.dynamic.draw.DrawTheme
 import top.colter.dynamic.draw.DrawThemeMode
+import top.colter.dynamic.draw.layout.PlatformLogo
+import top.colter.dynamic.draw.layout.drawLogoImage
 import top.colter.skiko.*
 
 internal val paperInset = 31.dp
@@ -14,7 +14,7 @@ internal val peach = Color.makeRGB(255, 199, 148)
 internal val DrawTheme.paperColor: Int
     get() = if (mode == DrawThemeMode.DARK) Color.makeRGB(40, 36, 59) else Color.makeRGB(255, 254, 253)
 
-internal fun Canvas.drawStationery(bounds: Rect, theme: DrawTheme, fold: Float?, logo: LetterLogo?) {
+internal fun Canvas.drawStationery(bounds: Rect, theme: DrawTheme, fold: Float?, logo: PlatformLogo?) {
     val inset = paperInset.px
     val sheet = RRect.makeXYWH(inset, inset, bounds.width - inset * 2, bounds.height - inset * 2, 40.px)
     Paint().use { paint ->
@@ -43,23 +43,28 @@ internal fun Canvas.drawStationery(bounds: Rect, theme: DrawTheme, fold: Float?,
             drawLetterLogo(sheet, logo, theme.primaryColor)
         }
         restore()
-        if (fold != null) {
-            paint.color = theme.mutedTextColor.withAlpha(0.40f)
-            paint.strokeWidth = 2.5f.px
-            val center = bounds.width / 2
-            var offset = 36.px
-            while (offset + 10.px < center - inset - 34.px) {
-                drawLine(center - offset - 10.px, fold, center - offset, fold, paint)
-                drawLine(center + offset, fold, center + offset + 10.px, fold, paint)
-                offset += 20.px
-            }
-            paint.color = theme.primaryColor
-            star(center, fold, 17.px, paint)
-        }
     }
 }
 
-private fun Canvas.star(x: Float, y: Float, radius: Float, paint: Paint) {
+internal fun Canvas.drawLetterDivider(rect: Rect, theme: DrawTheme, secondary: Boolean = false) {
+    val x = rect.left + rect.width / 2
+    val y = rect.top + rect.height / 2
+    Paint().use { paint ->
+        paint.isAntiAlias = true
+        paint.color = theme.mutedTextColor.withAlpha(if (secondary) 0.24f else 0.40f)
+        paint.strokeWidth = if (secondary) 1.6f.px else 2.5f.px
+        var offset = if (secondary) 24.px else 36.px
+        while (offset + 10.px < rect.width / 2) {
+            drawLine(x - offset - 10.px, y, x - offset, y, paint)
+            drawLine(x + offset, y, x + offset + 10.px, y, paint)
+            offset += 20.px
+        }
+        paint.color = theme.primaryColor
+        star(x, y, if (secondary) 10.px else 17.px, paint)
+    }
+}
+
+internal fun Canvas.star(x: Float, y: Float, radius: Float, paint: Paint) {
     PathBuilder().use { path ->
         path.moveTo(x, y - radius)
             .quadTo(x, y, x + radius, y)
@@ -83,14 +88,7 @@ internal fun Canvas.drawAvatarStar(rect: Rect, theme: DrawTheme) {
     }
 }
 
-internal data class LetterLogo(val image: Image, val wordmark: Boolean)
-
-internal fun DrawConfig.letterLogo(): LetterLogo? {
-    platformAssetImage(PlatformDrawAssetKeys.TEXT_LOGO)?.let { return LetterLogo(it, wordmark = true) }
-    return platformAssetImage(PlatformDrawAssetKeys.PRIMARY_LOGO)?.let { LetterLogo(it, wordmark = false) }
-}
-
-private fun Canvas.drawLetterLogo(sheet: RRect, logo: LetterLogo, accent: Int) {
+private fun Canvas.drawLetterLogo(sheet: RRect, logo: PlatformLogo, accent: Int) {
     val x = sheet.right - 127.px
     val y = sheet.top + 98.px
     Paint().use { paint ->
@@ -114,14 +112,7 @@ private fun Canvas.drawLetterLogo(sheet: RRect, logo: LetterLogo, accent: Int) {
         star(x - 81.px, y - 47.px, 6.px, paint)
         paint.color = accent
         star(x + 87.px, y - 51.px, 11.px, paint)
-        val image = logo.image
-        val scale = minOf(169.px / image.width, (if (logo.wordmark) 169.px else 116.px) / image.height)
-        val width = image.width * scale
-        val height = image.height * scale
-        val target = Rect.makeXYWH(x - width / 2, y - height / 2, width, height)
-        if (logo.wordmark) {
-            ColorFilter.makeBlend(accent, BlendMode.SRC_IN).use { paint.colorFilter = it }
-        }
-        drawImageRect(image, target, paint)
+        val bounds = Rect.makeXYWH(x - 84.5f.px, y - 58.px, 169.px, 116.px)
+        drawLogoImage(logo.image, bounds, accent.takeIf { logo.wordmark })
     }
 }

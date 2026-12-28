@@ -5,7 +5,6 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import org.jetbrains.skia.Canvas as SkCanvas
 import org.jetbrains.skia.Color
-import org.jetbrains.skia.Image
 import org.jetbrains.skia.Paint
 import org.jetbrains.skia.PaintMode
 import org.jetbrains.skia.Path
@@ -15,7 +14,9 @@ import top.colter.dynamic.core.data.PublisherInfo
 import top.colter.dynamic.draw.DrawConfig
 import top.colter.dynamic.draw.DrawTheme
 import top.colter.dynamic.draw.DrawThemeMode
+import top.colter.dynamic.draw.layout.InlineQrCode
 import top.colter.dynamic.draw.layout.default.component.Avatar
+import top.colter.dynamic.draw.layout.drawCodeMatrix
 import top.colter.skiko.*
 import top.colter.skiko.data.AxisAlignment
 import top.colter.skiko.data.LayoutAlignment
@@ -102,8 +103,8 @@ internal fun Layout.relayAvatar(author: PublisherInfo, page: DrawConfig) {
     val face = page.image(author.avatar)
     val pendant = author.pendant?.let(page::image)
     val badge = author.avatarBadgeKey?.let { page.platformAssetImage(it, 100, 100) }
-    val size = if (pendant == null) 86.dp else 110.dp
-    val frame = Modifier().width(size).height(size).margin(right = 22.dp)
+    val size = if (pendant == null) 112.dp else 142.dp
+    val frame = Modifier().width(size).height(size).margin(right = 28.dp)
     if (pendant != null || badge != null) {
         Avatar(face, pendant, badge, faceBorderWidth = 2.dp, alignment = LayoutAlignment.LEFT, modifier = frame)
     } else {
@@ -129,32 +130,13 @@ private fun SkCanvas.drawTriangle(x: Float, y: Float, length: Float, paint: Pain
     }
 }
 
-internal val relayHeaderCodeSize = 222.dp
-internal val relayMediaCodeSize = 196.dp
-
-internal fun Layout.relayCode(code: Image, theme: DrawTheme, target: Dp) {
+internal fun Layout.relayCode(code: InlineQrCode, theme: DrawTheme, inHeader: Boolean = false) {
     val page = generateSequence(this) { it.parentLayout }.last()
-    val side = target.px.roundToInt().coerceAtLeast(82)
-    val slot = side.toFloat().toDp()
-    // 从左侧间隔和上下留白中借用少量空间，长页可以放大二维码，无需再次排版。
-    val frame = Modifier().width(slot + 20.dp).height(slot + 8.dp).margin(left = 32.dp)
-        .bleed(left = 24.dp, top = 16.dp, bottom = 16.dp)
-    Canvas(frame, LayoutAlignment.RIGHT) { rect ->
-        // ZXing 默认按整图高度跳行扫描，定位图案中心的黑色区域高 3 格。
-        val step = maxOf(3, page.height.px.toInt() * 3 / (4 * 97))
-        val maxScale = (side + 24.px.roundToInt()) / code.width
-        val scale = maxOf(2, side / code.width, (step + 2) / 3).coerceAtMost(maxScale)
-        val pixels = code.width * scale
-        val size = maxOf(side, pixels)
-        val inset = (size - pixels) / 2
-        val x = (rect.right - 3.px - size).roundToInt()
-        val top = (rect.centerY() - size / 2f).roundToInt()
-        // 定位点中心距外沿 7.5 格（4 格留白 + 3.5 格）。首次命中后还需隔 2 px 再次确认。
-        val center = top + inset + 7.5f * scale
-        val shift = if (3 * scale >= step + 2) 0 else (center / step).roundToInt() * step - center.roundToInt()
-        val y = (top + shift).coerceIn(
-            (rect.top + 4.px).roundToInt(), (rect.bottom - 4.px - size).roundToInt(),
-        )
+    val frame = Modifier().width(code.slot + 20.dp).height(code.slot + 8.dp).margin(left = 26.dp)
+    Canvas(frame, if (inHeader) LayoutAlignment.RIGHT_TOP else LayoutAlignment.RIGHT) { rect ->
+        val size = code.side
+        val x = (rect.right - 3.px - size).roundToInt().toFloat()
+        val y = (rect.top + 4.px).roundToInt().toFloat()
         val left = x - 17.px
         val frameTop = y - 4.px
         Paint().use { paint ->
@@ -164,10 +146,8 @@ internal fun Layout.relayCode(code: Image, theme: DrawTheme, target: Dp) {
             drawRect(Rect.makeXYWH(left, frameTop, 11.px, 58.px), paint)
             paint.color = theme.textColor
             repeat(3) { i -> trapezoid(left, frameTop + (65 + 12 * i).px, 8.px, 7.px, 4.px, paint) }
-            paint.color = Color.WHITE
-            drawRect(Rect.makeXYWH(x.toFloat(), y.toFloat(), size.toFloat(), size.toFloat()), paint)
         }
-        drawImageRect(code, Rect.makeXYWH((x + inset).toFloat(), (y + inset).toFloat(), pixels.toFloat(), pixels.toFloat()))
+        drawCodeMatrix(code, x, y, page.height.px, radius = 0f)
     }
 }
 

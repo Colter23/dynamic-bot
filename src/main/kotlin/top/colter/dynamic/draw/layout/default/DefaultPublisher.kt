@@ -18,7 +18,11 @@ import top.colter.dynamic.draw.DrawConfig
 import top.colter.dynamic.draw.layout.default.component.Author
 import top.colter.dynamic.draw.layout.default.component.AuthorSmall
 import top.colter.dynamic.draw.layout.default.component.defaultAuthorCardStyle
-import top.colter.dynamic.draw.resource.qrCode
+import top.colter.dynamic.draw.layout.InlineQrCode
+import top.colter.dynamic.draw.layout.inlineQrCode
+import top.colter.dynamic.draw.layout.platformLogo
+import top.colter.dynamic.util.formatTime
+import top.colter.skiko.Dp
 import top.colter.skiko.Modifier
 import top.colter.skiko.dp
 import top.colter.skiko.fillMaxWidth
@@ -31,7 +35,7 @@ import top.colter.skiko.withAlpha
 internal fun Layout.drawPublisher(
     publisher: PublisherInfo,
     time: String,
-    link: String,
+    code: InlineQrCode? = null,
     config: DrawConfig,
     mode: DynamicRenderMode,
 ) {
@@ -52,29 +56,16 @@ internal fun Layout.drawPublisher(
                 .offset(y = (-5).dp),
         )
     } else {
-        val platformLogoImage = platformLogo(config)
-        val platformTextLogoImage = platformTextLogo(config)
-        val qrCodeImage = if (config.settings.ornament == DrawOrnament.QRCODE && link.isNotBlank()) {
-            qrCode(link, config.theme.qrPointColor.withAlpha(1f))
-        } else {
-            null
-        }
-        val ornamentImage = when (config.settings.ornament) {
-            DrawOrnament.LOGO -> platformLogoImage
-            DrawOrnament.QRCODE -> platformTextLogoImage ?: platformLogoImage
-            DrawOrnament.NONE -> null
-        }
-        val authorStyle = defaultAuthorCardStyle(qrCodeImage != null, config.theme)
-
+        val authorStyle = defaultAuthorCardStyle(code != null, config.theme)
         Author(
             face = config.image(publisher.avatar),
             pendant = publisher.pendant?.let { config.image(it) },
             head = publisherHead(publisher, config),
-            ornament = ornamentImage,
+            ornament = config.authorOrnament(code),
             badge = avatarBadgeImage,
             name = publisher.name,
             time = time,
-            qrCode = qrCodeImage,
+            qrCode = code,
             style = authorStyle,
             modifier = Modifier().fillMaxWidth(),
         )
@@ -94,12 +85,23 @@ private fun platformDefaultHead(config: DrawConfig): Image {
         }
 }
 
-private fun platformLogo(config: DrawConfig): Image? {
-    return config.platformAssetImage(PlatformDrawAssetKeys.PRIMARY_LOGO)
+// 小倍率的密集码旁还需排平台标识，优先保留完整的日期与时分。
+internal fun Long.authorTime(code: InlineQrCode?): String =
+    if (code != null && code.slot > 270.dp) formatTime("yy.MM.dd  HH:mm") else formatTime
+
+internal fun DrawConfig.authorCode(link: String?, size: Dp): InlineQrCode? {
+    if (settings.ornament != DrawOrnament.QRCODE) return null
+    // 头图和卡片可能为深色。使用固定浅底，并保留少量主题色在深色码点中。
+    val color = theme.qrPointColor
+    fun channel(shift: Int) = ((color ushr shift) and 0xFF) / 3
+    val ink = Color.makeRGB(channel(16), channel(8), channel(0))
+    return inlineQrCode(link, size, platformLogo(), ink = ink)
 }
 
-private fun platformTextLogo(config: DrawConfig): Image? {
-    return config.platformAssetImage(PlatformDrawAssetKeys.TEXT_LOGO)
+internal fun DrawConfig.authorOrnament(code: InlineQrCode?): Image? = when {
+    settings.ornament == DrawOrnament.NONE || code?.stamp != null -> null
+    code != null -> platformLogo()?.image
+    else -> platformAssetImage(PlatformDrawAssetKeys.PRIMARY_LOGO) ?: platformAssetImage(PlatformDrawAssetKeys.TEXT_LOGO)
 }
 
 private fun defaultHeadCacheKey(config: DrawConfig): String {

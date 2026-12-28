@@ -5,11 +5,17 @@ import top.colter.dynamic.core.data.DynamicBlock
 import top.colter.dynamic.core.data.DynamicBlockRole
 import top.colter.dynamic.core.data.DynamicMediaCardKind
 import top.colter.dynamic.core.data.DynamicPayload
+import top.colter.dynamic.core.data.ImageGridBlock
+import top.colter.dynamic.core.data.ImageItem
 import top.colter.dynamic.core.data.MediaCardBlock
+import top.colter.dynamic.core.data.MediaKind
+import top.colter.dynamic.core.data.MediaRef
 import top.colter.dynamic.core.data.SourceUpdate
 import top.colter.dynamic.core.link.LinkKinds
 import top.colter.dynamic.draw.DrawConfig
 import top.colter.dynamic.draw.DRAW_BASE_WIDTH_DP
+import top.colter.dynamic.draw.layout.InlineQrCode
+import top.colter.dynamic.draw.layout.default.component.defaultCodeSize
 import top.colter.dynamic.draw.linkPreviewKind
 import top.colter.dynamic.util.formatTime
 import top.colter.skiko.Dp
@@ -38,29 +44,31 @@ private val cardPadding: Dp = 20.dp
 private val cardBorderWidth: Dp = 3.dp
 private val cardRadius: Dp = 15.dp
 
-internal fun renderDefaultDynamic(update: SourceUpdate, config: DrawConfig): Image {
-    return View(
-        fontRegistry = config.fontRegistry,
-        modifier = Modifier()
-            .width(DRAW_BASE_WIDTH_DP)
-            .padding(scenePadding)
-            .background(
-                gradient = Gradient(
-                    LayoutAlignment.LEFT_TOP,
-                    LayoutAlignment.RIGHT_BOTTOM,
-                    config.theme.backgroundColors,
+internal fun renderDefaultDynamic(update: SourceUpdate, config: DrawConfig): Image =
+    config.authorCode(update.link, defaultCodeSize).use { code ->
+        View(
+            fontRegistry = config.fontRegistry,
+            modifier = Modifier()
+                .width(DRAW_BASE_WIDTH_DP)
+                .padding(scenePadding)
+                .background(
+                    gradient = Gradient(
+                        LayoutAlignment.LEFT_TOP,
+                        LayoutAlignment.RIGHT_BOTTOM,
+                        config.theme.backgroundColors,
+                    )
                 )
-            )
-    ) {
-        DefaultDynamicView(update, config, DynamicRenderMode.ROOT)
+        ) {
+            DefaultDynamicView(update, config, code = code)
+        }
     }
-}
 
 internal fun Layout.DefaultDynamicView(
     update: SourceUpdate,
     config: DrawConfig,
     mode: DynamicRenderMode = DynamicRenderMode.ROOT,
     topSpacing: Dp = contentSpacing,
+    code: InlineQrCode? = null,
 ) {
     val payload = update.payload as? DynamicPayload ?: return
     val title = payload.title?.takeIf { it.isNotBlank() }
@@ -73,8 +81,8 @@ internal fun Layout.DefaultDynamicView(
         if (mode == DynamicRenderMode.ROOT) {
             drawPublisher(
                 publisher = update.publisher,
-                time = update.occurredAtEpochSeconds.formatTime,
-                link = update.link.orEmpty(),
+                time = update.occurredAtEpochSeconds.authorTime(code),
+                code = code,
                 config = config,
                 mode = mode,
             )
@@ -102,7 +110,6 @@ internal fun Layout.DefaultDynamicView(
                         drawPublisher(
                             publisher = update.publisher,
                             time = update.occurredAtEpochSeconds.formatTime,
-                            link = update.link.orEmpty(),
                             config = config,
                             mode = mode,
                         )
@@ -140,6 +147,38 @@ private fun shouldDrawBlocksWithoutContentCard(
 }
 
 internal fun orderDynamicBlocksForLayout(blocks: List<DynamicBlock>): List<DynamicBlock> {
-    return blocks.filterNot { it.role == DynamicBlockRole.ADDITIONAL } +
+    val ordered = blocks.filterNot { it.role == DynamicBlockRole.ADDITIONAL } +
         blocks.filter { it.role == DynamicBlockRole.ADDITIONAL }
+    if (ordered.none { it.isInlineVideo() }) return ordered
+
+    // 只转换绘图副本。普通图片和视频封面共用一个网格，卡片、正文和引用均结束当前组。
+    return buildList {
+        var index = 0
+        while (index < ordered.size) {
+            val start = index
+            val role = ordered[start].role
+            var hasVideo = false
+            while (index < ordered.size && ordered[index].role == role) {
+                val block = ordered[index]
+                if (block.isInlineVideo()) hasVideo = true else if (block !is ImageGridBlock) break
+                index++
+            }
+            if (index == start) add(ordered[index++])
+            else if (!hasVideo) addAll(ordered.subList(start, index))
+            else add(ImageGridBlock(ordered.subList(start, index).flatMap { it.galleryItems() }, role = role))
+        }
+    }
 }
+
+private fun DynamicBlock.isInlineVideo(): Boolean =
+    this is MediaCardBlock && card.kind == DynamicMediaCardKind.VIDEO && sourceKind == "inline.video"
+
+private fun DynamicBlock.galleryItems(): List<ImageItem> {
+    if (this is ImageGridBlock) return images
+    val video = (this as MediaCardBlock).card
+    val cover = video.cover?.copy(kind = MediaKind.COVER) ?: MediaRef("", MediaKind.COVER)
+    val duration = video.durationSeconds?.takeIf { it > 0 }?.toDurationText()
+    return listOf(ImageItem(cover, badge = duration ?: "视频"))
+}
+
+internal val ImageItem.isVideoTile: Boolean get() = image.kind == MediaKind.COVER

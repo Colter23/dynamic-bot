@@ -6,6 +6,7 @@ import top.colter.dynamic.draw.DrawConfig
 import top.colter.dynamic.draw.layout.default.component.mediaCardColors
 import top.colter.dynamic.draw.layout.default.drawDynamicImageTile
 import top.colter.dynamic.draw.layout.default.drawDynamicImages
+import top.colter.dynamic.draw.layout.default.tileImage
 import top.colter.skiko.*
 import top.colter.skiko.layout.Column
 import top.colter.skiko.layout.Layout
@@ -22,7 +23,7 @@ internal fun Layout.folioImages(pics: List<ImageItem>, config: DrawConfig) {
     val side = (DRAW_BASE_WIDTH_DP - pageEdge * 2 - gap * 2) / 3
     val colors = mediaCardColors(config.theme)
     fun Layout.tile(pic: ImageItem, columns: Int, modifier: Modifier) {
-        drawDynamicImageTile(pic, config.image(pic.image), columns, colors, 0.dp, modifier)
+        drawDynamicImageTile(pic, pic.tileImage(config), columns, colors, 0.dp, modifier)
     }
     Row(Modifier().fillMaxWidth()) {
         tile(pics[0], 2, Modifier().width(side * 2 + gap))

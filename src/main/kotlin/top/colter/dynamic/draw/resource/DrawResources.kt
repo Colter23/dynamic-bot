@@ -50,7 +50,10 @@ internal fun loadResourceImage(path: String = "image", name: String): Image? {
  */
 internal fun SVGDOM.makeImage(width: Int, height: Int): Image {
     setContainerSize(width.toFloat(), height.toFloat())
-    return Surface.makeRasterN32Premul(width, height).apply { render(canvas) }.makeImageSnapshot()
+    return Surface.makeRasterN32Premul(width, height).use { surface ->
+        render(surface.canvas)
+        surface.makeImageSnapshot()
+    }
 }
 
 internal fun loadSVG(bytes: ByteArray): SVGDOM {

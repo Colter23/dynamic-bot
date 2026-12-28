@@ -25,7 +25,7 @@ internal fun SourcePayload.asLayoutBody(includeLiveStatus: Boolean = false): Dyn
 // 转发末尾的预约也可以作为整张动态的底栏。中途出现的附件保留在原位置。
 internal fun DynamicPayload.trailingCard(): MediaCardBlock? = when (val last = blocks.lastOrNull()) {
     is MediaCardBlock -> last
-    is RepostBlock -> (last.embedded?.payload as? DynamicPayload)?.asLayoutBody()?.trailingCard()
+    is RepostBlock -> (last.embedded?.payload as? DynamicPayload)?.visibleLayoutBody(repost = true)?.trailingCard()
     else -> null
 }
 
@@ -52,7 +52,7 @@ internal fun MediaCardBlock.schedule(): MatchResult? {
 
 internal data class TicketDetails(val description: String, val summary: String)
 
-private val reservationCount = Regex("""\d+(?:\.\d+)?[万亿]?\s*人预约""")
+internal val reservationCount = Regex("""\d+(?:\.\d+)?[万亿]?\s*人预约""")
 private val durationField = Regex("""\d{1,6}(?::[0-5]\d){1,2}""")
 
 private fun String.matchesDuration(seconds: Long?): Boolean {

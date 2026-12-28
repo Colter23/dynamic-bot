@@ -6,6 +6,7 @@ import top.colter.dynamic.core.link.LinkKinds
 import top.colter.dynamic.draw.DrawConfig
 import top.colter.dynamic.draw.DrawTheme
 import top.colter.dynamic.draw.layout.*
+import top.colter.dynamic.draw.layout.default.isVideoTile
 import top.colter.dynamic.draw.layout.default.toDurationText
 import top.colter.dynamic.draw.linkPreviewKind
 import top.colter.skiko.*
@@ -53,8 +54,11 @@ internal fun DynamicPayload.sleeve(config: DrawConfig, update: SourceUpdate): Sl
         is ImageGridBlock -> {
             val count = blocks.asSequence().filter { it.role == DynamicBlockRole.BODY }
                 .filterIsInstance<ImageGridBlock>().sumOf { it.images.size }
-            if (count > 1) Sleeve(null, "图集", rose, count.toString().padStart(2, '0'))
-            else Sleeve(main, "图文动态", rose, artwork = config.image(main.images.single().image))
+            when {
+                main.images.any { it.isVideoTile } -> Sleeve(null, "动态", rose)
+                count > 1 -> Sleeve(null, "图集", rose, count.toString().padStart(2, '0'))
+                else -> Sleeve(main, "图文动态", rose, artwork = config.image(main.images.single().image))
+            }
         }
         is MediaCardBlock -> {
             val card = main.card
@@ -111,7 +115,7 @@ internal fun Layout.sleeveArt(sleeve: Sleeve, theme: DrawTheme, content: Layout.
     }
 }
 
-internal fun Layout.soundMedia(block: MediaCardBlock, config: DrawConfig, sleeve: Sleeve, code: Image?) {
+internal fun Layout.soundMedia(block: MediaCardBlock, config: DrawConfig, sleeve: Sleeve, code: InlineQrCode?) {
     val card = block.card
     val theme = config.theme
     val primary = block === sleeve.block

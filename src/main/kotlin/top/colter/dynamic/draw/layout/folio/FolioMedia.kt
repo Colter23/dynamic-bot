@@ -1,7 +1,6 @@
 package top.colter.dynamic.draw.layout.folio
 
 import org.jetbrains.skia.Color
-import org.jetbrains.skia.Image
 import top.colter.dynamic.core.data.*
 import top.colter.dynamic.draw.DrawConfig
 import top.colter.dynamic.draw.DrawTheme
@@ -12,7 +11,7 @@ import top.colter.skiko.data.LayoutAlignment
 import top.colter.skiko.data.Ratio
 import top.colter.skiko.layout.*
 
-internal fun Layout.folioMedia(block: MediaCardBlock, config: DrawConfig, code: Image?, featured: Boolean = false) {
+internal fun Layout.folioMedia(block: MediaCardBlock, config: DrawConfig, code: InlineQrCode?, featured: Boolean = false) {
     val card = block.card
     val large = block.style == MediaCardStyle.LARGE
     val cover = if (featured) null else card.cover?.takeIf { it.uri.isNotBlank() }?.let(config.imageResolver::imageOrNull)

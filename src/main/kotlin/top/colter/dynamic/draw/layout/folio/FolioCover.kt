@@ -1,16 +1,16 @@
 package top.colter.dynamic.draw.layout.folio
 
 import org.jetbrains.skia.*
-import top.colter.dynamic.DrawOrnament
 import top.colter.dynamic.core.data.DynamicMediaCard
 import top.colter.dynamic.core.data.DynamicMediaCardKind
 import top.colter.dynamic.core.data.PublisherInfo
-import top.colter.dynamic.core.plugin.PlatformDrawAssetKeys
 import top.colter.dynamic.draw.DrawConfig
 import top.colter.dynamic.draw.layout.default.component.Avatar
 import top.colter.dynamic.draw.layout.default.toDurationText
+import top.colter.dynamic.draw.layout.InlineQrCode
 import top.colter.dynamic.draw.layout.drawInlineQrCode
 import top.colter.dynamic.draw.layout.drawPlatformLogo
+import top.colter.dynamic.draw.layout.platformLogo
 import top.colter.dynamic.util.formatTime
 import top.colter.skiko.*
 import top.colter.skiko.data.Gradient
@@ -50,16 +50,14 @@ internal fun Layout.folioAuthor(
     time: Long,
     config: DrawConfig,
     heading: FolioHeading? = null,
-    code: Image? = null,
+    code: InlineQrCode? = null,
 ) {
     val onCover = heading == null
     val label = heading?.caption
     val ink = if (onCover) Color.WHITE else config.theme.textColor
     val muted = if (onCover) ink else config.theme.mutedTextColor
-    val decorated = config.settings.ornament != DrawOrnament.NONE
-    val wordmark = if (decorated) config.platformAssetImage(PlatformDrawAssetKeys.TEXT_LOGO) else null
-    val logo = wordmark ?: if (decorated) config.platformAssetImage(PlatformDrawAssetKeys.PRIMARY_LOGO) else null
-    val size = if (author.pendant == null) 96.dp else 128.dp
+    val logo = config.platformLogo()
+    val size = if (author.pendant == null) 120.dp else 148.dp
     val padding = when {
         onCover -> 42.dp
         code == null -> 34.dp
@@ -73,13 +71,15 @@ internal fun Layout.folioAuthor(
                     face = config.image(author.avatar), pendant = author.pendant?.let(config::image),
                     badge = author.avatarBadgeKey?.let { config.platformAssetImage(it, 100, 100) },
                     faceBorderWidth = 3.dp, alignment = LayoutAlignment.LEFT,
-                    modifier = Modifier().width(size).height(size).margin(right = 26.dp),
+                    modifier = Modifier().width(size).height(size).margin(right = 30.dp),
                 )
                 Column(Modifier().fillWidth(), alignment = LayoutAlignment.LEFT) {
-                    Text(author.name, ink, 40.dp, textEmphasis = TextEmphasis(1.6f.dp),
+                    Text(author.name, ink, 43.dp, textEmphasis = TextEmphasis(1.6f.dp),
                         modifier = Modifier().fillMaxWidth().margin(right = 12.dp))
                     Row(Modifier().fillMaxWidth().margin(top = 6.dp)) {
-                        if (wordmark != null && code != null) drawPlatformLogo(wordmark, muted, small = true)
+                        if (logo != null && code != null) {
+                            drawPlatformLogo(logo.image, muted.takeIf { logo.wordmark }, small = true)
+                        }
                         val timestamp = time.formatTime(if (onCover) "yyyy.MM.dd  HH:mm" else "HH:mm")
                         Text(timestamp, muted, 28.dp, alignment = LayoutAlignment.LEFT)
                         if (label != null) {
@@ -88,7 +88,7 @@ internal fun Layout.folioAuthor(
                     }
                 }
                 if (code == null && logo != null) {
-                    drawPlatformLogo(logo, ink.takeIf { wordmark != null }, small = false)
+                    drawPlatformLogo(logo.image, ink.takeIf { logo.wordmark }, small = false)
                 }
             }
         }
@@ -101,7 +101,7 @@ private fun Layout.folioMasthead(section: String, time: Long, ink: Int) {
     val wordWidth = Font(serif ?: fontRegistry.textTypeface, 68f).use { font ->
         font.measureText(section).width.dp.coerceAtMost(276.dp)
     }
-    Row(Modifier().fillMaxWidth().margin(bottom = 28.dp)) {
+    Row(Modifier().fillMaxWidth().margin(bottom = 24.dp)) {
         italicWord(section, ink, wordWidth, 48.dp)
         sunburst(28.dp, 8.dp)
         Box(Modifier().fillWidth().height(2.dp).margin(left = 22.dp, right = 22.dp, top = 8.dp)
