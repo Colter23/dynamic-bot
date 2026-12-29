@@ -8,6 +8,9 @@ COPY gradlew gradlew.bat ./
 COPY gradle ./gradle
 COPY build.gradle.kts settings.gradle.kts gradle.properties ./
 
+# 与 CI 固定同一份 Core 0.0.10 源码，由 settings.gradle.kts 通过组合构建加载。
+ADD https://github.com/Colter23/dynamic-bot-core.git#a1a214f4d6b4b1726444a010fa2c3e5738a11bcb /dynamic-bot-core/
+
 # 下载依赖（独立缓存层）。Docker 镜像只需要 Linux x64 的 Skiko 原生库。
 RUN chmod +x ./gradlew && ./gradlew --no-daemon dependencies --quiet -PskikoRuntimeTargets=linux-x64
 

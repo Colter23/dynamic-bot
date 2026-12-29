@@ -54,6 +54,7 @@ import top.colter.dynamic.core.plugin.IncomingMessagePublisher
 import top.colter.dynamic.core.plugin.MessageSinkPlugin
 import top.colter.dynamic.core.plugin.MessageFormatDescriptor
 import top.colter.dynamic.core.plugin.MessageFormatProvider
+import top.colter.dynamic.core.plugin.MessageTemplateProvider
 import top.colter.dynamic.core.plugin.PluginAdminApiProvider
 import top.colter.dynamic.core.plugin.QuotedMessageContent
 import top.colter.dynamic.core.plugin.QuotedMessageContentProvider
@@ -267,6 +268,7 @@ public class PluginManager(
                 runPluginHook(pluginId, "start") { runtime.instance.onStart() }
                 registerCommands(runtime)
                 runtime.state = PluginState.ACTIVE
+                templateRevision.incrementAndGet()
                 runtime.error = null
                 if (runtime.instance is MessageFormatProvider) refreshFormats()
                 logger.info { "插件已启动：pluginId=$pluginId" }
@@ -279,6 +281,7 @@ public class PluginManager(
                     }
                 shutdownTaskScheduler(runtime)
                 runtime.state = PluginState.FAILED
+                templateRevision.incrementAndGet()
                 runtime.error = e
                 logger.error(e) { "插件启动失败：pluginId=$pluginId" }
                 publishPluginFailure(pluginId, "start", e, "插件启动失败")
@@ -308,6 +311,7 @@ public class PluginManager(
             runCatching { runPluginHook(pluginId, "unload") { runtime.instance.onUnload() } }
                 .onFailure {
                     runtime.state = PluginState.FAILED
+                    templateRevision.incrementAndGet()
                     runtime.error = it
                     logger.warn(it) { "插件卸载钩子执行失败：pluginId=$pluginId" }
                 }
@@ -627,6 +631,18 @@ public class PluginManager(
     }
 
     public fun getMessageFormatProviders(activeOnly: Boolean = true): List<PluginHandle<MessageFormatProvider>> =
+        extensionHandles(activeOnly)
+
+    private val templateRevision = java.util.concurrent.atomic.AtomicLong()
+    internal val templateCatalogRevision: Long get() = templateRevision.get()
+
+    public fun getMessageTemplateProviders(activeOnly: Boolean = true): List<PluginHandle<MessageTemplateProvider>> =
+        extensionHandles(activeOnly)
+
+    public fun getPublisherSourcePlugins(activeOnly: Boolean = true): List<PluginHandle<PublisherSourcePlugin>> =
+        extensionHandles(activeOnly)
+
+    public fun getPublisherLatestUpdateProviders(activeOnly: Boolean = true): List<PluginHandle<PublisherLatestUpdateProvider>> =
         extensionHandles(activeOnly)
 
     public fun getConfigurablePlugins(): List<PluginHandle<ConfigurablePlugin<*>>> {
@@ -1037,6 +1053,7 @@ public class PluginManager(
 
         if (runtime.state == PluginState.ACTIVE) {
             runtime.state = PluginState.LOADED
+            templateRevision.incrementAndGet()
             if (runtime.instance is MessageFormatProvider) refreshFormats()
             drainDispatchJobs(pluginId)
             val stopped = runCatching {
@@ -1047,6 +1064,7 @@ public class PluginManager(
             shutdownTaskScheduler(runtime)
             stopped.onFailure { e ->
                 runtime.state = PluginState.FAILED
+                templateRevision.incrementAndGet()
                 runtime.error = e
                 logger.error(e) { "插件停止失败：pluginId=$pluginId" }
                 publishPluginFailure(pluginId, "stop", e, "插件停止失败")

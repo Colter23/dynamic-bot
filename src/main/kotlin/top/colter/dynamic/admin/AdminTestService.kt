@@ -64,7 +64,7 @@ import top.colter.dynamic.listener.PushTemplateRenderer
 import top.colter.dynamic.repository.PublisherDrawLayoutRepository
 import top.colter.dynamic.repository.PublisherRepository
 import top.colter.dynamic.template.TemplateSelector
-import top.colter.dynamic.template.TemplateContentKind
+import top.colter.dynamic.template.TemplateSlotDto
 import top.colter.dynamic.template.MessageTemplateEngine
 import top.colter.dynamic.core.event.SourceUpdateDeliveryMode
 import top.colter.dynamic.core.plugin.MessageSinkPlugin
@@ -84,6 +84,7 @@ public class AdminTestService(
     private val nowEpochSeconds: () -> Long = { System.currentTimeMillis() / 1000 },
     private val sinksProvider: () -> List<MessageSinkPlugin> = { emptyList() },
     private val publisherLayoutResolver: (Int) -> String? = { PublisherDrawLayoutRepository.findByPublisherId(it)?.layout },
+    private val slotResolver: (platformId: String, purpose: String, type: String) -> TemplateSlotDto? = { _, _, _ -> null },
 ) {
     private val presetSpecs: List<MockPresetSpec> by lazy { buildPresetSpecs() }
     private val publisherEnricher: LinkPublisherEnricher = LinkPublisherEnricher(
@@ -167,6 +168,8 @@ public class AdminTestService(
                 presetOptions = request.presetOptions,
                 purpose = request.purpose ?: "LINK_PREVIEW",
                 drawLayoutOverride = drawLayoutOverride,
+                templateTypeOverride = TemplateSelector.typeOf(resolution),
+                extraFields = resolution.update.templateFields + resolution.templateFields,
             )
             is LinkResolution.Preview -> renderLinkPreview(
                 mode = TEST_MODE_REAL_LINK,
@@ -176,6 +179,8 @@ public class AdminTestService(
                 presetOptions = request.presetOptions,
                 purpose = request.purpose ?: "LINK_PREVIEW",
                 drawLayoutOverride = drawLayoutOverride,
+                templateTypeOverride = TemplateSelector.typeOf(resolution),
+                extraFields = resolution.templateFields,
             )
             is LinkResolution.Message -> response(
                 mode = TEST_MODE_REAL_LINK,
@@ -210,11 +215,21 @@ public class AdminTestService(
         presetOptions: AdminTestPresetOptions = AdminTestPresetOptions(),
         purpose: String = "SUBSCRIPTION",
         drawLayoutOverride: String? = null,
+        templateTypeOverride: String? = null,
+        extraFields: Map<String, String> = update.templateFields,
     ): AdminTestPreviewResponse {
         val storedPublisher = storedPublisherResolver(update.publisher.key)
         val renderContext = renderContextFor(presetOptions, drawLayoutOverride, update.platformId.value, storedPublisher)
-        val selected = TemplateSelector.select(renderContext.configProvider().templates, update.publisher.platformId.value,
-            TemplateContentKind.of(update), SourceUpdateDeliveryMode.valueOf(purpose))
+        val normalizedPurpose = TemplateSelector.purposeOf(SourceUpdateDeliveryMode.valueOf(purpose))
+        val templateType = templateTypeOverride?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+            ?: TemplateSelector.typeOf(update)
+        val selected = TemplateSelector.select(
+            templates = renderContext.configProvider().templates,
+            platformId = update.publisher.platformId.value,
+            purpose = normalizedPurpose,
+            type = templateType,
+            slotResolver = slotResolver,
+        )
         val template = templateOverride.normalizedTemplate()
             ?: selected.template
         val templateSource = if (templateOverride.normalizedTemplate() == null) {
@@ -230,7 +245,13 @@ public class AdminTestService(
         }
         val missing = linkedSetOf<String>()
         val unknown = linkedSetOf<String>()
-        val batches = templateRenderer.render(template, update, drawImage, missing = { missing += it }, unknown = { unknown += it }).ifEmpty {
+        val batches = templateRenderer.render(
+            template, update, drawImage,
+            missing = { missing += it },
+            unknown = { unknown += it },
+            extraFields = extraFields,
+            knownFields = selected.knownFields,
+        ).ifEmpty {
             warnings += "模板渲染结果为空，已回退为文本"
             templateRenderer.render("{name}\\n{content}\\n{link}", update, null)
         }
@@ -249,6 +270,9 @@ public class AdminTestService(
             resolutionType = resolutionType,
             template = template,
             templateSource = templateSource,
+            templatePlatformId = selected.platformId,
+            templatePurpose = selected.purpose,
+            templateType = selected.type,
             batches = batches,
             drawImage = drawImage,
             update = update,
@@ -265,11 +289,21 @@ public class AdminTestService(
         presetOptions: AdminTestPresetOptions = AdminTestPresetOptions(),
         purpose: String = "LINK_PREVIEW",
         drawLayoutOverride: String? = null,
+        templateTypeOverride: String? = null,
+        extraFields: Map<String, String> = emptyMap(),
     ): AdminTestPreviewResponse {
         val storedPublisher = preview.publisher?.key?.let(storedPublisherResolver)
         val renderContext = renderContextFor(presetOptions, drawLayoutOverride, preview.platformId.value, storedPublisher)
-        val selected = TemplateSelector.select(renderContext.configProvider().templates, preview.platformId.value,
-            TemplateContentKind.ofLink(preview.kind), SourceUpdateDeliveryMode.valueOf(purpose))
+        val normalizedPurpose = TemplateSelector.purposeOf(SourceUpdateDeliveryMode.valueOf(purpose))
+        val templateType = templateTypeOverride?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+            ?: preview.kind.trim().lowercase().ifBlank { top.colter.dynamic.core.plugin.TemplateTypes.LINK }
+        val selected = TemplateSelector.select(
+            templates = renderContext.configProvider().templates,
+            platformId = preview.platformId.value,
+            purpose = normalizedPurpose,
+            type = templateType,
+            slotResolver = slotResolver,
+        )
         val template = templateOverride.normalizedTemplate()
             ?: selected.template
         val templateSource = if (templateOverride.normalizedTemplate() == null) {
@@ -286,7 +320,7 @@ public class AdminTestService(
             ),
         )
         val renderResult = runCatching {
-            linkTemplateRenderer.renderPreviewResult(template, preview)
+            linkTemplateRenderer.renderPreviewResult(template, preview, extraFields, selected.knownFields)
         }.getOrElse { error ->
             if (error is CancellationException) throw error
             warnings += "链接预览模板渲染失败：${error.message ?: error::class.simpleName.orEmpty()}"
@@ -308,6 +342,9 @@ public class AdminTestService(
             resolutionType = "PREVIEW",
             template = template,
             templateSource = templateSource,
+            templatePlatformId = selected.platformId,
+            templatePurpose = selected.purpose,
+            templateType = selected.type,
             batches = batches,
             drawImage = renderResult.drawImage,
             preview = preview,
@@ -409,6 +446,9 @@ public class AdminTestService(
         preview: LinkPreview? = null,
         warnings: List<String> = emptyList(),
         layout: ResolvedDrawLayout? = null,
+        templatePlatformId: String = "",
+        templatePurpose: String = "",
+        templateType: String = "",
     ): AdminTestPreviewResponse {
         return AdminTestPreviewResponse(
             mode = mode,
@@ -419,6 +459,9 @@ public class AdminTestService(
             resolutionType = resolutionType,
             template = template,
             templateSource = templateSource,
+            templatePlatformId = templatePlatformId,
+            templatePurpose = templatePurpose,
+            templateType = templateType,
             batches = batches,
             drawImage = drawImage,
             media = collectMedia(batches),

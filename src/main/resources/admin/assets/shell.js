@@ -1475,7 +1475,23 @@ const $ = id => document.getElementById(id);
       $("modalTitle").textContent = title;
       $("modalBody").innerHTML = body;
       box.className = "modal " + (options.size || "") + (isDrawer ? " is-drawer" : "");
-      if (actionsBar) actionsBar.hidden = Boolean(options.hideFooter);
+      if (actionsBar) {
+        actionsBar.hidden = Boolean(options.hideFooter);
+        actionsBar.querySelectorAll(".modal-extra-action").forEach(node => node.remove());
+        if (options.extraAction && typeof options.extraAction.onClick === "function") {
+          const extraButton = document.createElement("button");
+          extraButton.type = "button";
+          extraButton.className = "modal-extra-action " + (options.extraAction.className || "secondary");
+          extraButton.textContent = options.extraAction.label || "";
+          extraButton.disabled = Boolean(options.extraAction.disabled);
+          if (options.extraAction.title) extraButton.title = options.extraAction.title;
+          extraButton.addEventListener("click", () => {
+            if (state.modalBusy) return;
+            options.extraAction.onClick();
+          });
+          actionsBar.prepend(extraButton);
+        }
+      }
       $("modalConfirm").hidden = options.confirmHidden || !onSubmit;
       $("modalConfirm").className = options.confirmClass || "";
       $("modalConfirm").textContent = options.confirmText || "保存";
@@ -1515,7 +1531,10 @@ const $ = id => document.getElementById(id);
       const finish = () => {
         backdrop.classList.remove("is-closing", "is-drawer");
         const actionsBar = $("modalBox")?.querySelector(".modal-actions");
-        if (actionsBar) actionsBar.hidden = false;
+        if (actionsBar) {
+          actionsBar.hidden = false;
+          actionsBar.querySelectorAll(".modal-extra-action").forEach(node => node.remove());
+        }
         backdrop.hidden = true;
         $("modalBody").innerHTML = "";
         setModalMessage("", false);

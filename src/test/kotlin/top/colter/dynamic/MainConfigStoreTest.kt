@@ -12,6 +12,8 @@ import kotlin.test.assertTrue
 import top.colter.dynamic.config.YamlConfigService
 import top.colter.dynamic.core.config.ConfigNumberKind
 import top.colter.dynamic.core.config.reload
+import top.colter.dynamic.core.plugin.TemplatePurposes
+import top.colter.dynamic.core.plugin.TemplateTypes
 import top.colter.dynamic.data.KeywordMemoryConfig
 
 class MainConfigStoreTest {
@@ -53,12 +55,13 @@ class MainConfigStoreTest {
         """.trimIndent()
         path.writeText(original)
         val first = MainConfigStore(service).loadOrCreate { "token" }
-        assertEquals("{name}", first.templates.dynamic)
-        assertEquals("新视频模板", first.templates.video)
-        assertEquals("{>>}{draw}\\r{video}{<<}", first.templates.linkParsing.dynamic)
-        assertEquals("手动查询", first.templates.manualQuery.dynamic)
+        assertEquals("{name}", first.templates.defaults[TemplatePurposes.SUBSCRIPTION]?.get(TemplateTypes.DYNAMIC))
+        assertEquals("新视频模板", first.templates.defaults[TemplatePurposes.LINK_PARSING]?.get(TemplateTypes.VIDEO))
+        assertEquals("{>>}{draw}\\r{video}{<<}", first.templates.defaults[TemplatePurposes.LINK_PARSING]?.get(TemplateTypes.DYNAMIC))
+        assertEquals("手动查询", first.templates.defaults[TemplatePurposes.MANUAL_QUERY]?.get(TemplateTypes.DYNAMIC))
         val backup = path.resolveSibling("main.yml.before-unified-templates.bak")
         assertEquals(original, backup.readText())
+        assertTrue(java.nio.file.Files.exists(path.resolveSibling("main.yml.before-plugin-templates.bak")))
         val rewritten = path.readText()
         val second = MainConfigStore(service).loadOrCreate { "ignored" }
         assertEquals(first, second)
@@ -77,8 +80,9 @@ class MainConfigStoreTest {
                 message: '{draw}'
         """.trimIndent())
         val loaded = MainConfigStore(service).loadOrCreate { "token" }
-        assertEquals("", loaded.templates.linkParsing.dynamic)
-        assertEquals("{draw}", loaded.templates.video)
+        assertEquals("{content}", loaded.templates.defaults[TemplatePurposes.SUBSCRIPTION]?.get(TemplateTypes.DYNAMIC))
+        assertEquals("{content}", loaded.templates.defaults[TemplatePurposes.LINK_PARSING]?.get(TemplateTypes.DYNAMIC))
+        assertEquals(null, loaded.templates.defaults[TemplatePurposes.LINK_PARSING]?.get(TemplateTypes.VIDEO))
     }
 
     @Test
@@ -175,7 +179,7 @@ class MainConfigStoreTest {
 
         assertEquals(DrawOutputFormat.PNG, config.draw.outputFormat)
         assertEquals(1.0, config.draw.scale)
-        assertEquals("{draw}", config.templates.video)
+        assertTrue(config.templates.platforms.isEmpty())
         assertEquals(0.0, config.linkParsing.videoDownload.maxFileMegabytes)
         assertFalse(config.linkParsing.platformCardLinksEnabled)
 

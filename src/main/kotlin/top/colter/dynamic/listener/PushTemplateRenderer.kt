@@ -40,6 +40,8 @@ public class PushTemplateRenderer {
         steps: List<TemplateStep> = MessageTemplateEngine.compile(template).steps,
         missing: (String) -> Unit = {},
         unknown: (String) -> Unit = {},
+        extraFields: Map<String, String> = update.templateFields,
+        knownFields: Set<String> = MessageTemplateEngine.knownFields + extraFields.keys,
     ): List<MessageBatch> {
         return MessageTemplateEngine.render(
             steps,
@@ -53,14 +55,15 @@ public class PushTemplateRenderer {
                     "id" -> appendText(contents, update.key.externalId)
                     "url" -> appendText(contents, update.link.orEmpty())
                     else -> when (val payload = update.payload) {
-                        is DynamicPayload -> appendDynamicPlaceholder(contents, "", key, update, payload, drawImage)
-                        is LivePayload -> appendLivePlaceholder(contents, "", key, update, payload, drawImage)
+                        is DynamicPayload -> appendDynamicPlaceholder(contents, "", key, update, payload, drawImage, extraFields)
+                        is LivePayload -> appendLivePlaceholder(contents, "", key, update, payload, drawImage, extraFields)
                     }
                 }
                 contents.takeIf { it.any { item -> item !is MessageContent.Text || item.fallbackText.isNotBlank() } }
             },
             missing = missing,
             unknown = unknown,
+            knownFields = knownFields,
         )
     }
 
@@ -71,16 +74,20 @@ public class PushTemplateRenderer {
         update: SourceUpdate,
         dynamic: DynamicPayload,
         drawImage: MediaRef?,
+        extraFields: Map<String, String> = emptyMap(),
     ) {
         when (key) {
             "draw" -> drawImage?.let { contents += MessageContent.Image(fallbackText = "", image = it) }
+            "cover" -> collectDynamicBlocks(update, dynamic).filterIsInstance<MediaCardBlock>()
+                .firstNotNullOfOrNull { it.card.cover }
+                ?.let { contents += MessageContent.Image(fallbackText = "", image = it) }
             "images" -> collectDynamicBlocks(update, dynamic).filterIsInstance<ImageGridBlock>().forEach { block ->
                 block.images.forEach {
                     contents += MessageContent.Image(fallbackText = "", image = it.originalImage(), altText = it.alt)
                 }
             }
             "links" -> appendText(contents, collectAdditionalLinks(update, dynamic).joinToString("\n"))
-            else -> appendText(contents, dynamicTextValue(key, update, dynamic) ?: placeholder)
+            else -> appendText(contents, dynamicTextValue(key, update, dynamic, extraFields) ?: placeholder)
         }
     }
 
@@ -95,15 +102,20 @@ public class PushTemplateRenderer {
         key: String,
         update: SourceUpdate,
         dynamic: DynamicPayload,
+        extraFields: Map<String, String> = emptyMap(),
     ): String? {
         return when (key) {
             "name" -> update.publisher.name
             "uid" -> update.publisher.externalId
             "did" -> update.key.externalId
+            "title" -> extraFields["title"]?.takeIf { it.isNotBlank() }
+                ?: dynamic.title?.takeIf { it.isNotBlank() }
+                ?: collectDynamicBlocks(update, dynamic).filterIsInstance<MediaCardBlock>()
+                    .firstNotNullOfOrNull { it.card.title.takeIf(String::isNotBlank) }
             "time" -> update.occurredAtEpochSeconds.formatTime()
             "content" -> formatDynamicContent(update, dynamic)
             "link" -> update.link
-            else -> null
+            else -> extraFields[key]
         }
     }
 
@@ -114,6 +126,7 @@ public class PushTemplateRenderer {
         update: SourceUpdate,
         live: LivePayload,
         drawImage: MediaRef?,
+        extraFields: Map<String, String> = emptyMap(),
     ) {
         when (key) {
             "draw" -> if (update.eventType == SourceEventType.LIVE_STARTED) {
@@ -126,11 +139,16 @@ public class PushTemplateRenderer {
             } else {
                 appendText(contents, placeholder)
             }
-            else -> appendText(contents, liveTextValue(key, update, live) ?: placeholder)
+            else -> appendText(contents, liveTextValue(key, update, live, extraFields) ?: placeholder)
         }
     }
 
-    private fun liveTextValue(key: String, update: SourceUpdate, live: LivePayload): String? {
+    private fun liveTextValue(
+        key: String,
+        update: SourceUpdate,
+        live: LivePayload,
+        extraFields: Map<String, String> = emptyMap(),
+    ): String? {
         return when (key) {
             "name" -> update.publisher.name
             "uid" -> update.publisher.externalId
@@ -150,7 +168,7 @@ public class PushTemplateRenderer {
                 null
             }
             "duration" -> if (update.eventType == SourceEventType.LIVE_ENDED) durationText(update, live) else null
-            else -> null
+            else -> extraFields[key]
         }
     }
 

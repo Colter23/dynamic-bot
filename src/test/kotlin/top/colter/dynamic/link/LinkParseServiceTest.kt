@@ -20,7 +20,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import top.colter.dynamic.LinkParseProgressReplyConfig
 import top.colter.dynamic.LinkParseTriggerMode
 import top.colter.dynamic.PushTemplates
-import top.colter.dynamic.TemplateOverrides
+import top.colter.dynamic.core.plugin.TemplatePurposes
+import top.colter.dynamic.core.plugin.TemplateTypes
 import top.colter.dynamic.LinkParsingConfig
 import top.colter.dynamic.LinkVideoDownloadConfig
 import top.colter.dynamic.MainDynamicConfig
@@ -234,7 +235,7 @@ class LinkParseServiceTest {
             },
             configProvider = {
                 MainDynamicConfig(
-                    templates = PushTemplates(linkParsing = TemplateOverrides(dynamic = "{draw}", video = "{draw}", live = "{draw}", user = "{draw}", link = "{draw}")),
+                    templates = bilibiliLinkTemplates("{draw}"),
                 )
             },
             publisherLookupResolver = { lookup },
@@ -283,7 +284,7 @@ class LinkParseServiceTest {
             },
             configProvider = {
                 MainDynamicConfig(
-                    templates = PushTemplates(linkParsing = TemplateOverrides(dynamic = "{draw}", video = "{draw}", live = "{draw}", user = "{draw}", link = "{draw}")),
+                    templates = bilibiliLinkTemplates("{draw}"),
                 )
             },
             publisherLookupResolver = { lookup },
@@ -332,7 +333,7 @@ class LinkParseServiceTest {
             },
             configProvider = {
                 MainDynamicConfig(
-                    templates = PushTemplates(linkParsing = TemplateOverrides(dynamic = "{cover}", video = "{cover}", live = "{cover}", user = "{cover}", link = "{cover}")),
+                    templates = bilibiliLinkTemplates("{cover}"),
                 )
             },
             publisherLookupResolver = { lookup },
@@ -901,7 +902,7 @@ class LinkParseServiceTest {
             resolversProvider = { listOf(resolver) },
             configProvider = {
                 MainDynamicConfig(
-                    templates = PushTemplates(linkParsing = TemplateOverrides(dynamic = "{draw}\\r{video}", video = "{draw}\\r{video}", live = "{draw}\\r{video}", user = "{draw}\\r{video}", link = "{draw}\\r{video}")),
+                    templates = bilibiliLinkTemplates("{draw}\\r{video}"),
                     linkParsing = LinkParsingConfig(
 
                         videoDownload = LinkVideoDownloadConfig(
@@ -957,7 +958,7 @@ class LinkParseServiceTest {
             resolversProvider = { listOf(FakeVideoLinkResolver(linkKind = LinkKinds.DYNAMIC)) },
             configProvider = {
                 MainDynamicConfig(
-                    templates = PushTemplates(linkParsing = TemplateOverrides(dynamic = "{video}", video = "{video}", live = "{video}", user = "{video}", link = "{video}")),
+                    templates = bilibiliLinkTemplates("{video}"),
                     linkParsing = LinkParsingConfig(
 
                         videoDownload = LinkVideoDownloadConfig(cacheRoot = cacheRoot.toString()),
@@ -1001,7 +1002,7 @@ class LinkParseServiceTest {
             resolversProvider = { listOf(FakeAttachedVideoLinkResolver()) },
             configProvider = {
                 MainDynamicConfig(
-                    templates = PushTemplates(linkParsing = TemplateOverrides(dynamic = "{video}", video = "{video}", live = "{video}", user = "{video}", link = "{video}")),
+                    templates = bilibiliLinkTemplates("{video}"),
                     linkParsing = LinkParsingConfig(
 
                         videoDownload = LinkVideoDownloadConfig(cacheRoot = cacheRoot.toString()),
@@ -1078,7 +1079,7 @@ class LinkParseServiceTest {
             resolversProvider = { listOf(FakeAttachedVideoLinkResolver(durationSeconds = null)) },
             configProvider = {
                 MainDynamicConfig(
-                    templates = PushTemplates(linkParsing = TemplateOverrides(dynamic = "{video}", video = "{video}", live = "{video}", user = "{video}", link = "{video}")),
+                    templates = bilibiliLinkTemplates("{video}"),
                     linkParsing = LinkParsingConfig(
 
                         videoDownload = LinkVideoDownloadConfig(
@@ -1114,7 +1115,7 @@ class LinkParseServiceTest {
             resolversProvider = { listOf(FakeAttachedVideoLinkResolver(durationSeconds = null)) },
             configProvider = {
                 MainDynamicConfig(
-                    templates = PushTemplates(linkParsing = TemplateOverrides(dynamic = "{video}", video = "{video}", live = "{video}", user = "{video}", link = "{video}")),
+                    templates = bilibiliLinkTemplates("{video}"),
                     linkParsing = LinkParsingConfig(
 
                         videoDownload = LinkVideoDownloadConfig(maxDurationSeconds = 300),
@@ -1154,7 +1155,7 @@ class LinkParseServiceTest {
             resolversProvider = { listOf(FakeAttachedVideoLinkResolver()) },
             configProvider = {
                 MainDynamicConfig(
-                    templates = PushTemplates(linkParsing = TemplateOverrides(dynamic = "{video}（{name}）")),
+                    templates = PushTemplates.of("bilibili", TemplatePurposes.LINK_PARSING, TemplateTypes.DYNAMIC, "{video}（{name}）"),
                     linkParsing = LinkParsingConfig(
                         // 让"无视频回退"可辨识：回退会渲染出「（demo video）」
 
@@ -1194,7 +1195,7 @@ class LinkParseServiceTest {
             resolversProvider = { listOf(FakeVideoLinkResolver()) },
             configProvider = {
                 MainDynamicConfig(
-                    templates = PushTemplates(linkParsing = TemplateOverrides(dynamic = "{stats}", video = "{stats}", live = "{stats}", user = "{stats}", link = "{stats}")),
+                    templates = bilibiliLinkTemplates("{stats}"),
                 )
             },
             previewRenderer = LinkPreviewRenderer {
@@ -1222,7 +1223,7 @@ class LinkParseServiceTest {
             resolversProvider = { listOf(FakeLiveLinkResolver()) },
             configProvider = {
                 MainDynamicConfig(
-                    templates = PushTemplates(linkParsing = TemplateOverrides(dynamic = "标题：{title} 大小：{size}\\n未知：{not_exists}\\n{stats}\\r{video}", video = "标题：{title} 大小：{size}\\n未知：{not_exists}\\n{stats}\\r{video}", live = "标题：{title} 大小：{size}\\n未知：{not_exists}\\n{stats}\\r{video}", user = "标题：{title} 大小：{size}\\n未知：{not_exists}\\n{stats}\\r{video}", link = "标题：{title} 大小：{size}\\n未知：{not_exists}\\n{stats}\\r{video}")),
+                    templates = bilibiliLinkTemplates("标题：{title} 大小：{size}\\n未知：{not_exists}\\n{stats}\\r{video}"),
                 )
             },
             previewRenderer = LinkPreviewRenderer {
@@ -1292,7 +1293,7 @@ class LinkParseServiceTest {
             resolversProvider = { listOf(FakeVideoLinkResolver()) },
             configProvider = {
                 MainDynamicConfig(
-                    templates = PushTemplates(linkParsing = TemplateOverrides(dynamic = "{draw}\\r{video}", video = "{draw}\\r{video}", live = "{draw}\\r{video}", user = "{draw}\\r{video}", link = "{draw}\\r{video}")),
+                    templates = bilibiliLinkTemplates("{draw}\\r{video}"),
                     linkParsing = LinkParsingConfig(
 
                         videoDownload = LinkVideoDownloadConfig(
@@ -1343,7 +1344,7 @@ class LinkParseServiceTest {
             resolversProvider = { listOf(FakeVideoLinkResolver()) },
             configProvider = {
                 MainDynamicConfig(
-                    templates = PushTemplates(linkParsing = TemplateOverrides(dynamic = "{draw}\\r{video}", video = "{draw}\\r{video}", live = "{draw}\\r{video}", user = "{draw}\\r{video}", link = "{draw}\\r{video}")),
+                    templates = bilibiliLinkTemplates("{draw}\\r{video}"),
                     linkParsing = LinkParsingConfig(
 
                         videoDownload = LinkVideoDownloadConfig(
@@ -1420,7 +1421,7 @@ class LinkParseServiceTest {
             resolversProvider = { listOf(FakeVideoLinkResolver()) },
             configProvider = {
                 MainDynamicConfig(
-                    templates = PushTemplates(linkParsing = TemplateOverrides(dynamic = "{draw}\\r{video}", video = "{draw}\\r{video}", live = "{draw}\\r{video}", user = "{draw}\\r{video}", link = "{draw}\\r{video}")),
+                    templates = bilibiliLinkTemplates("{draw}\\r{video}"),
                     linkParsing = LinkParsingConfig(
 
                         videoDownload = LinkVideoDownloadConfig(
@@ -1472,7 +1473,7 @@ class LinkParseServiceTest {
             resolversProvider = { listOf(FakeVideoLinkResolver()) },
             configProvider = {
                 MainDynamicConfig(
-                    templates = PushTemplates(linkParsing = TemplateOverrides(dynamic = "【{kind}】{title}\\n{name}@{uid}\\n{content}\\n{link}", video = "【{kind}】{title}\\n{name}@{uid}\\n{content}\\n{link}", live = "【{kind}】{title}\\n{name}@{uid}\\n{content}\\n{link}", user = "【{kind}】{title}\\n{name}@{uid}\\n{content}\\n{link}", link = "【{kind}】{title}\\n{name}@{uid}\\n{content}\\n{link}")),
+                    templates = bilibiliLinkTemplates("【{kind}】{title}\\n{name}@{uid}\\n{content}\\n{link}"),
                 )
             },
             previewRenderer = LinkPreviewRenderer {
@@ -1510,7 +1511,7 @@ class LinkParseServiceTest {
             resolversProvider = { listOf(FakeVideoLinkResolver()) },
             configProvider = {
                 MainDynamicConfig(
-                    templates = PushTemplates(linkParsing = TemplateOverrides(dynamic = "{title}\\n{link}", video = "{title}\\n{link}", live = "{title}\\n{link}", user = "{title}\\n{link}", link = "{title}\\n{link}")),
+                    templates = bilibiliLinkTemplates("{title}\\n{link}"),
                     linkParsing = LinkParsingConfig(
 
                         videoDownload = LinkVideoDownloadConfig(
@@ -1563,7 +1564,7 @@ class LinkParseServiceTest {
             resolversProvider = { listOf(FakeVideoLinkResolver()) },
             configProvider = {
                 MainDynamicConfig(
-                    templates = PushTemplates(linkParsing = TemplateOverrides(dynamic = "{>>}{draw}\\r{video}{<<}", video = "{>>}{draw}\\r{video}{<<}", live = "{>>}{draw}\\r{video}{<<}", user = "{>>}{draw}\\r{video}{<<}", link = "{>>}{draw}\\r{video}{<<}")),
+                    templates = bilibiliLinkTemplates("{>>}{draw}\\r{video}{<<}"),
                     linkParsing = LinkParsingConfig(
 
                         videoDownload = LinkVideoDownloadConfig(
@@ -1623,7 +1624,7 @@ class LinkParseServiceTest {
             resolversProvider = { listOf(FakeVideoLinkResolver()) },
             configProvider = {
                 MainDynamicConfig(
-                    templates = PushTemplates(linkParsing = TemplateOverrides(dynamic = "{>>}{title}\\n{content}\\r{cover}\\r{video}{<<}", video = "{>>}{title}\\n{content}\\r{cover}\\r{video}{<<}", live = "{>>}{title}\\n{content}\\r{cover}\\r{video}{<<}", user = "{>>}{title}\\n{content}\\r{cover}\\r{video}{<<}", link = "{>>}{title}\\n{content}\\r{cover}\\r{video}{<<}")),
+                    templates = bilibiliLinkTemplates("{>>}{title}\\n{content}\\r{cover}\\r{video}{<<}"),
                     linkParsing = LinkParsingConfig(
 
                         videoDownload = LinkVideoDownloadConfig(
@@ -1679,7 +1680,7 @@ class LinkParseServiceTest {
             resolversProvider = { listOf(FakeVideoLinkResolver()) },
             configProvider = {
                 MainDynamicConfig(
-                    templates = PushTemplates(linkParsing = TemplateOverrides(dynamic = "{draw}\\r{video}", video = "{draw}\\r{video}", live = "{draw}\\r{video}", user = "{draw}\\r{video}", link = "{draw}\\r{video}")),
+                    templates = bilibiliLinkTemplates("{draw}\\r{video}"),
                     linkParsing = LinkParsingConfig(
 
                         videoDownload = LinkVideoDownloadConfig(
@@ -1725,7 +1726,7 @@ class LinkParseServiceTest {
             resolversProvider = { listOf(FakeLiveLinkResolver()) },
             configProvider = {
                 MainDynamicConfig(
-                    templates = PushTemplates(linkParsing = TemplateOverrides(dynamic = "{>>}{title}\\n{content}\\r{cover}\\r{video}{<<}", video = "{>>}{title}\\n{content}\\r{cover}\\r{video}{<<}", live = "{>>}{title}\\n{content}\\r{cover}\\r{video}{<<}", user = "{>>}{title}\\n{content}\\r{cover}\\r{video}{<<}", link = "{>>}{title}\\n{content}\\r{cover}\\r{video}{<<}")),
+                    templates = bilibiliLinkTemplates("{>>}{title}\\n{content}\\r{cover}\\r{video}{<<}"),
                 )
             },
             previewRenderer = LinkPreviewRenderer {
@@ -1777,7 +1778,7 @@ class LinkParseServiceTest {
             resolversProvider = { listOf(FakeVideoLinkResolver()) },
             configProvider = {
                 MainDynamicConfig(
-                    templates = PushTemplates(linkParsing = TemplateOverrides(dynamic = "{draw}\\r{video}", video = "{draw}\\r{video}", live = "{draw}\\r{video}", user = "{draw}\\r{video}", link = "{draw}\\r{video}")),
+                    templates = bilibiliLinkTemplates("{draw}\\r{video}"),
                     linkParsing = LinkParsingConfig(
 
                         videoDownload = LinkVideoDownloadConfig(
@@ -1811,9 +1812,7 @@ class LinkParseServiceTest {
         var draws = 0
         val service = linkService(
             resolversProvider = { listOf(FakeAttachedVideoLinkResolver()) },
-            configProvider = { MainDynamicConfig(templates = PushTemplates(linkParsing = TemplateOverrides(
-                dynamic = "{>>}{content}\\r{draw}\\r{video}\\r尾部{<<}",
-            ))) },
+            configProvider = { MainDynamicConfig(templates = PushTemplates.of("bilibili", TemplatePurposes.LINK_PARSING, TemplateTypes.DYNAMIC, "{>>}{content}\\r{draw}\\r{video}\\r尾部{<<}")) },
             videoDownloadersProvider = { listOf(downloader) },
             dynamicDrawService = top.colter.dynamic.draw.DynamicDrawService { _, _ ->
                 draws++
@@ -1849,9 +1848,7 @@ class LinkParseServiceTest {
         })
         val service = linkService(
             resolversProvider = { listOf(FakeAttachedVideoLinkResolver()) },
-            configProvider = { MainDynamicConfig(templates = PushTemplates(linkParsing = TemplateOverrides(
-                dynamic = "前言{draw}\\r大小：{size}\\r{video}\\r尾部{draw}",
-            ))) },
+            configProvider = { MainDynamicConfig(templates = PushTemplates.of("bilibili", TemplatePurposes.LINK_PARSING, TemplateTypes.DYNAMIC, "前言{draw}\\r大小：{size}\\r{video}\\r尾部{draw}")) },
             videoDownloadersProvider = { listOf(downloader) },
             dynamicDrawService = top.colter.dynamic.draw.DynamicDrawService { _, _ ->
                 draws++
@@ -1881,9 +1878,7 @@ class LinkParseServiceTest {
         val messenger = RecordingProgressMessenger()
         val service = linkService(
             resolversProvider = { listOf(FakeVideoLinkResolver()) },
-            configProvider = { MainDynamicConfig(templates = PushTemplates(linkParsing = TemplateOverrides(
-                video = "{draw}\\r{video}\\r尾部",
-            ))) },
+            configProvider = { MainDynamicConfig(templates = PushTemplates.of("bilibili", TemplatePurposes.LINK_PARSING, TemplateTypes.VIDEO, "{draw}\\r{video}\\r尾部")) },
             videoDownloadersProvider = { listOf(downloader) },
             progressMessenger = messenger,
             sendNow = { request ->
@@ -1920,9 +1915,7 @@ class LinkParseServiceTest {
         val downloader = FakeVideoDownloader(LinkVideoDownloadResult(MediaRef("video.mp4", MediaKind.VIDEO), 4))
         val service = linkService(
             resolversProvider = { listOf(FakeVideoLinkResolver()) },
-            configProvider = { MainDynamicConfig(templates = PushTemplates(linkParsing = TemplateOverrides(
-                video = "{title}\\r{video}",
-            ))) },
+            configProvider = { MainDynamicConfig(templates = PushTemplates.of("bilibili", TemplatePurposes.LINK_PARSING, TemplateTypes.VIDEO, "{title}\\r{video}")) },
             videoDownloadersProvider = { listOf(downloader) },
             backgroundScope = this,
             progressMessenger = RecordingProgressMessenger(),
@@ -1951,7 +1944,7 @@ class LinkParseServiceTest {
         var sends = 0
         val service = linkService(
             resolversProvider = { listOf(FakeVideoLinkResolver()) },
-            configProvider = { MainDynamicConfig(templates = PushTemplates(linkParsing = TemplateOverrides(video = "{draw}"))) },
+            configProvider = { MainDynamicConfig(templates = PushTemplates.of("bilibili", TemplatePurposes.LINK_PARSING, TemplateTypes.VIDEO, "{draw}")) },
             sendNow = { sends++; MessageSendResult.uncertain("missing receipt") },
         )
 
@@ -1976,9 +1969,7 @@ class LinkParseServiceTest {
             val downloader = FakeVideoDownloader(LinkVideoDownloadResult(MediaRef("video.mp4", MediaKind.VIDEO), 4))
             val service = linkService(
                 resolversProvider = { listOf(FakeVideoLinkResolver()) },
-                configProvider = { MainDynamicConfig(templates = PushTemplates(linkParsing = TemplateOverrides(
-                    video = "{draw}\\r{video}\\r尾部",
-                ))) },
+                configProvider = { MainDynamicConfig(templates = PushTemplates.of("bilibili", TemplatePurposes.LINK_PARSING, TemplateTypes.VIDEO, "{draw}\\r{video}\\r尾部")) },
                 videoDownloadersProvider = { listOf(downloader) },
                 sendNow = { sends++; sendResult },
             )
@@ -2016,7 +2007,7 @@ class LinkParseServiceTest {
             },
             linkParseService = linkService(
                 resolversProvider = { listOf(FakeVideoLinkResolver()) },
-                configProvider = { MainDynamicConfig(templates = PushTemplates(linkParsing = TemplateOverrides(video = "{draw}"))) },
+                configProvider = { MainDynamicConfig(templates = PushTemplates.of("bilibili", TemplatePurposes.LINK_PARSING, TemplateTypes.VIDEO, "{draw}")) },
                 sendNow = { MessageSendResult.failed(detail, retryable = false) },
             ),
             eventBus = eventBus,
@@ -2135,7 +2126,7 @@ class LinkParseServiceTest {
             initDb("send-failure-$suffix")
             val service = linkService(
                 resolversProvider = { listOf(FakeVideoLinkResolver()) },
-                configProvider = { MainDynamicConfig(templates = PushTemplates(linkParsing = TemplateOverrides(video = "{draw}"))) },
+                configProvider = { MainDynamicConfig(templates = PushTemplates.of("bilibili", TemplatePurposes.LINK_PARSING, TemplateTypes.VIDEO, "{draw}")) },
                 sendNow = { sendResult },
             )
 
@@ -2161,7 +2152,7 @@ class LinkParseServiceTest {
         val downloader = FakeVideoDownloader(LinkVideoDownloadResult(MediaRef("video.mp4", MediaKind.VIDEO), 4))
         val service = linkService(
             resolversProvider = { listOf(FakeVideoLinkResolver()) },
-            configProvider = { MainDynamicConfig(templates = PushTemplates(linkParsing = TemplateOverrides(video = "{video}"))) },
+            configProvider = { MainDynamicConfig(templates = PushTemplates.of("bilibili", TemplatePurposes.LINK_PARSING, TemplateTypes.VIDEO, "{video}")) },
             videoDownloadersProvider = { listOf(downloader) },
             progressMessenger = messenger,
             sendNow = { MessageSendResult.failed("文件超过大小限制", retryable = false) },
@@ -2196,6 +2187,15 @@ class LinkParseServiceTest {
         assertTrue("https://www.bilibili.com/video/BV1xx411c7mD" in text)
     }
 
+    private fun bilibiliLinkTemplates(template: String): PushTemplates = PushTemplates.forPlatform(
+        "bilibili",
+        Triple(TemplatePurposes.LINK_PARSING, TemplateTypes.DYNAMIC, template),
+        Triple(TemplatePurposes.LINK_PARSING, TemplateTypes.VIDEO, template),
+        Triple(TemplatePurposes.LINK_PARSING, TemplateTypes.LIVE, template),
+        Triple(TemplatePurposes.LINK_PARSING, TemplateTypes.USER, template),
+        Triple(TemplatePurposes.LINK_PARSING, TemplateTypes.LINK, template),
+    )
+
     private suspend fun dispatchCommand(
         eventBus: EventBus,
         listener: CommandListener,
@@ -2216,7 +2216,7 @@ class LinkParseServiceTest {
 
     private fun linkService(
         resolversProvider: () -> List<LinkResolver>,
-        configProvider: () -> MainDynamicConfig = { MainDynamicConfig(templates = PushTemplates(dynamic = "{name}\\n{content}\\n{link}")) },
+        configProvider: () -> MainDynamicConfig = { MainDynamicConfig(templates = PushTemplates.of("bilibili", TemplatePurposes.SUBSCRIPTION, TemplateTypes.DYNAMIC, "{name}\\n{content}\\n{link}")) },
         snapshotRecorder: suspend (String, top.colter.dynamic.core.data.SourceUpdate) -> Unit = { source, update -> top.colter.dynamic.repository.SourceUpdateSnapshotRepository.upsert(source, update); Unit },
         videoDownloadersProvider: () -> List<LinkVideoDownloader> = { emptyList() },
         publisherLookupResolver: (String) -> PublisherLookupPlugin? = { null },

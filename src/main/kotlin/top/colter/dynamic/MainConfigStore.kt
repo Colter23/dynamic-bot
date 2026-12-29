@@ -23,8 +23,9 @@ import top.colter.dynamic.listener.PushTemplateRenderer
 import top.colter.dynamic.template.MessageTemplateEngine
 import top.colter.dynamic.command.CommandParser
 import top.colter.dynamic.data.normalizeKeyword
-import top.colter.dynamic.template.TemplateContentKind
-import top.colter.dynamic.template.value
+import top.colter.dynamic.core.plugin.TemplatePurposes
+import top.colter.dynamic.core.plugin.TemplateTypes
+import top.colter.dynamic.template.TemplateCatalog
 
 public class MainConfigStore(
     private val configService: ConfigService = YamlConfigService(),
@@ -155,6 +156,83 @@ public object MainConfigForms {
             }
         },
         ConfigMigration(
+            id = "main-plugin-scoped-message-templates",
+            description = "将旧消息模板迁移为按用途和类型组织的通用模板与平台覆盖",
+        ) {
+            val legacyTopKeys = listOf("dynamic", "liveStarted", "liveEnded", "video", "live", "user", "link", "linkParsing", "manualQuery")
+            val rawPlatforms = (get("templates.platforms") as? List<*>)?.filterIsInstance<Map<*, *>>().orEmpty()
+            val hasLegacyTop = legacyTopKeys.any { contains("templates.$it") }
+            val hasLegacyPlatform = rawPlatforms.any { entry ->
+                entry.containsKey("base") || entry.containsKey("linkParsing") || entry.containsKey("manualQuery")
+            }
+            if (!hasLegacyTop && !hasLegacyPlatform) return@ConfigMigration
+
+            val keyMap = linkedMapOf(
+                "dynamic" to TemplateTypes.DYNAMIC,
+                "liveStarted" to TemplateTypes.LIVE_STARTED,
+                "liveEnded" to TemplateTypes.LIVE_ENDED,
+                "video" to TemplateTypes.VIDEO,
+                "live" to TemplateTypes.LIVE,
+                "user" to TemplateTypes.USER,
+                "link" to TemplateTypes.LINK,
+            )
+            fun text(value: Any?): String? = (value as? String)?.takeIf { it.isNotBlank() }
+            fun mapOf(value: Any?): Map<String, Any?> = (value as? Map<*, *>)?.entries
+                ?.mapNotNull { (k, v) -> (k as? String)?.let { it to v } }
+                ?.toMap()
+                .orEmpty()
+
+            val globalBase = keyMap.keys.associateWith { key -> text(get("templates.$key")) }
+            val rawGlobalLink = mapOf(get("templates.linkParsing"))
+            val rawGlobalManual = mapOf(get("templates.manualQuery"))
+            val globalLink = keyMap.keys.associateWith { key -> text(rawGlobalLink[key]) }
+            val globalManual = keyMap.keys.associateWith { key -> text(rawGlobalManual[key]) }
+
+            val defaults = linkedMapOf<String, MutableMap<String, String>>()
+            fun common(purpose: String, key: String, value: String?) {
+                val type = keyMap.getValue(key)
+                if (value != null && (purpose == TemplatePurposes.LINK_PARSING && globalLink[key] != null ||
+                        value != TemplateCatalog.defaultTemplateFor(purpose, type))
+                ) {
+                    defaults.getOrPut(purpose) { linkedMapOf() }[type] = value
+                }
+            }
+            val subscriptionKeys = listOf("dynamic", "liveStarted", "liveEnded")
+            val linkKeys = listOf("dynamic", "video", "live", "user", "link")
+            subscriptionKeys.forEach { common(TemplatePurposes.SUBSCRIPTION, it, globalBase[it]) }
+            linkKeys.forEach { common(TemplatePurposes.LINK_PARSING, it, globalLink[it] ?: globalBase[it]) }
+            // 只有明确配置过查询模板才解除与订阅的关联，包括显式配置为内置正文的情况。
+            globalManual["dynamic"]?.let { defaults[TemplatePurposes.MANUAL_QUERY] = mutableMapOf(TemplateTypes.DYNAMIC to it) }
+
+            val migrated = rawPlatforms.mapNotNull { raw ->
+                val pid = (raw["platformId"] as? String)?.trim()?.lowercase().orEmpty()
+                if (pid.isEmpty()) return@mapNotNull null
+                val scoped = linkedMapOf<String, MutableMap<String, String>>()
+                fun put(purpose: String, type: String, value: String?) {
+                    if (value != null) scoped.getOrPut(purpose) { linkedMapOf() }[type] = value
+                }
+                val base = mapOf(raw["base"])
+                val links = mapOf(raw["linkParsing"])
+                val manual = mapOf(raw["manualQuery"])
+                subscriptionKeys.forEach { key ->
+                    put(TemplatePurposes.SUBSCRIPTION, keyMap.getValue(key), text(base[key]))
+                }
+                linkKeys.forEach { key ->
+                    // 旧的全局用途覆盖优先于平台基础值。能沿用通用模板时避免固化副本。
+                    val inherited = if (globalLink[key] == null) text(base[key]) else null
+                    put(TemplatePurposes.LINK_PARSING, keyMap.getValue(key), text(links[key]) ?: inherited)
+                }
+                put(TemplatePurposes.MANUAL_QUERY, TemplateTypes.DYNAMIC, text(manual["dynamic"]))
+                mapOf(raw["templates"]).forEach { (purpose, types) ->
+                    mapOf(types).forEach { (type, value) -> put(purpose.trim().lowercase(), type.trim().lowercase(), text(value)) }
+                }
+                if (scoped.isEmpty()) null else mapOf("platformId" to pid, "templates" to scoped)
+            }
+            legacyTopKeys.forEach { remove("templates.$it") }
+            set("templates.platforms", migrated)
+            if (defaults.isNotEmpty()) set("templates.defaults", defaults)
+        },
+        ConfigMigration(
             id = "main-draw-width-to-scale",
             description = "draw.width 改为 draw.scale，并按 1000dp 基准宽度换算",
         ) {
@@ -176,7 +254,7 @@ public object MainConfigForms {
                     label = "消息模板",
                     type = ConfigFieldType.JSON,
                     section = "消息模板",
-                    description = "按来源平台和用途设置模板。空白覆盖表示继承；视频仅在链接解析且模板包含 {video} 时下载。",
+                    description = "",
                     component = "MESSAGE_TEMPLATES",
                 ),
                 ConfigFieldSpec(
@@ -1038,12 +1116,6 @@ public object MainConfigForms {
     }
 
     public fun validate(config: MainDynamicConfig) {
-        require(config.templates.dynamic.isNotBlank()) { "templates.dynamic 不能为空" }
-        require(config.templates.liveStarted.isNotBlank()) { "templates.liveStarted 不能为空" }
-        require(config.templates.liveEnded.isNotBlank()) { "templates.liveEnded 不能为空" }
-        PushTemplateRenderer.validateForwardBlockSyntax(config.templates.dynamic)
-        PushTemplateRenderer.validateForwardBlockSyntax(config.templates.liveStarted)
-        PushTemplateRenderer.validateForwardBlockSyntax(config.templates.liveEnded)
         require(config.command.prefix.isNotBlank()) { "命令前缀不能为空" }
         val memoryPrefixes = config.keywordMemory.prefixes.map(::normalizeKeyword)
         require(memoryPrefixes.size <= 20 && memoryPrefixes.all { it.length in 1..40 && it.none(Char::isISOControl) }) {
@@ -1082,16 +1154,27 @@ public object MainConfigForms {
         }
         require(config.linkParsing.maxLinksPerMessage >= 1) { "单条消息最大解析链接数至少为 1" }
         require(config.linkParsing.autoDedupeTtlSeconds >= 0.0) { "自动去重时间窗口不能为负数" }
-        listOf(config.templates.video, config.templates.live, config.templates.user, config.templates.link).forEach {
-            require(it.isNotBlank()) { "基础消息模板不能为空" }
-            MessageTemplateEngine.compile(it)
-        }
-        val overrides = listOf(config.templates.linkParsing, config.templates.manualQuery) +
-            config.templates.platforms.flatMap { listOf(it.base, it.linkParsing, it.manualQuery) }
-        overrides.forEach { override -> TemplateContentKind.entries.forEach { MessageTemplateEngine.compile(override.value(it)) } }
         require(config.templates.platforms.all { it.platformId.isNotBlank() }) { "模板来源平台不能为空" }
         require(config.templates.platforms.map { it.platformId.trim().lowercase() }.distinct().size == config.templates.platforms.size) {
             "模板来源平台不能重复"
+        }
+        config.templates.platforms.forEach { platform ->
+            platform.templates.forEach { (purpose, types) ->
+                val normalizedPurpose = purpose.trim().lowercase()
+                require(TemplatePurposes.isValidId(normalizedPurpose)) { "模板用途 ID 不合法：$purpose" }
+                types.forEach { (type, value) ->
+                    val normalizedType = type.trim().lowercase()
+                    require(TemplateTypes.isValidId(normalizedType)) { "模板类型 ID 不合法：$type" }
+                    if (value.isNotBlank()) MessageTemplateEngine.compile(value)
+                }
+            }
+        }
+        config.templates.defaults.forEach { (purpose, types) ->
+            require(TemplatePurposes.isValidId(purpose.trim().lowercase())) { "通用模板用途 ID 不合法：$purpose" }
+            types.forEach { (type, value) ->
+                require(type.trim().lowercase() in TemplateCatalog.builtinTypesFor(purpose)) { "通用模板类型不合法：$purpose/$type" }
+                if (value.isNotBlank()) MessageTemplateEngine.compile(value)
+            }
         }
         val videoDownload = config.linkParsing.videoDownload
         require(videoDownload.maxDurationSeconds >= 0) { "视频最大时长不能为负数" }

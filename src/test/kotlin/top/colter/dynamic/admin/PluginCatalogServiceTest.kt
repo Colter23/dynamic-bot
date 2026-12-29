@@ -138,7 +138,7 @@ class PluginCatalogServiceTest {
 
     @Test
     fun catalogShouldInstallLatestCompatibleOlderApiWhenNoCurrentApiReleaseIsMapped() {
-        for (major in listOf(6, 5)) {
+        for (major in listOf(7, 6, 5)) {
             val requests = mutableListOf<String>()
             val source = item("demo-plugin").replace(
                 "\"provider\": \"GITHUB_RELEASE\",",
