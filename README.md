@@ -175,13 +175,13 @@ QQ 官方 Bot 的群聊关键词依赖平台推送相应消息事件。查询动
 
 ### 消息模板
 
-订阅推送、链接解析和最新动态查询共用一套模板，按动态、开播、下播、视频、直播间、用户和其他链接分别配置。后台可设置全局模板与来源平台覆盖；空白覆盖表示继承，优先级为：平台用途覆盖 → 全局用途覆盖 → 平台基础模板 → 全局基础模板。
+在「消息模板」中按来源平台和用途编辑。模板优先级为平台自定义 → 同用途和类型的通用模板 → 插件默认 → 内置默认。展开「通用模板」可统一设置常用类型。最新动态查询默认跟随同平台的订阅推送，配置独立查询模板或插件明确声明查询模板时使用独立配置。
 
 `\n` 表示换行，`\r` 表示下一条消息，`{>>}...{<<}` 表示合并转发。字段列表由后台编辑器提供，测试台可预览所选用途和发送渠道的结果。不支持合并转发的渠道会按原顺序展开，仍受平台条数和回复时限约束。
 
 仅链接解析模板中的 `{video}` 会触发视频下载；`{size}` 单独使用不会下载。视频后的内容保持发送顺序，下载失败会移除不可用的视频并保留未发送的其他内容。`{atAll}` 只对已开启全体通知的订阅群生效，链接解析、手动查询和合并转发内部均不会触发全体通知。
 
-首次加载旧模板配置时会生成 `config/main.yml.before-unified-templates.bak`。自定义旧链接模板迁移为动态链接的完整用途覆盖，不再与动态模板叠加；旧默认 `{draw}` 则继承动态基础模板。已有新配置优先，备份只创建一次。
+升级时自动将旧模板备份到 `config/main.yml.before-plugin-templates.bak`。通用设置保存在 `templates.defaults`，平台覆盖保存在 `templates.platforms`。插件停用期间仍保留其配置。
 
 日志默认同时输出到控制台和 `logs/dynamic-bot.log`。可通过环境变量 `LOG_LEVEL`、`LOG_DIR`、`LOG_FILE_MAX_SIZE`、`LOG_FILE_MAX_HISTORY`、`LOG_FILE_TOTAL_SIZE_CAP` 调整日志级别、文件目录和滚动策略。
 
@@ -197,6 +197,8 @@ dynamic-bot插件仓库建议添加 `dynamic-bot-plugin` Topics。
 ## 开发与贡献
 
 主项目使用 Kotlin、Ktor、Exposed、SQLite 和 Skiko。仓库旁边如果存在 `../dynamic-bot-core`，Gradle 会通过 composite build 使用本地 core 项目，方便同时开发主程序和插件 API。
+
+当前开发版支持插件 API 5 至 8。使用新模板接口的插件需声明 API 8。Core `0.0.10` 发布到 Maven Central 前，在主项目同级目录检出 [Core 合并提交](https://github.com/Colter23/dynamic-bot-core/commit/a1a214f4d6b4b1726444a010fa2c3e5738a11bcb) 后运行 Gradle。CI 和 Docker 构建已固定该提交。
 
 常用命令：
 

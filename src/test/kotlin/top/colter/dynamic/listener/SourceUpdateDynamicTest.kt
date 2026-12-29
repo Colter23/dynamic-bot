@@ -15,6 +15,8 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import top.colter.dynamic.MainDynamicConfig
 import top.colter.dynamic.PushTemplates
+import top.colter.dynamic.core.plugin.TemplatePurposes
+import top.colter.dynamic.core.plugin.TemplateTypes
 import top.colter.dynamic.core.data.DeliveryStatus
 import top.colter.dynamic.core.data.DynamicContent
 import top.colter.dynamic.core.data.DynamicMediaCard
@@ -72,7 +74,7 @@ class SourceUpdateDynamicTest {
         val subscriber = createSubscriber()
         SubscriptionRepository.subscribe(subscriber.id, publisher.id)
         val listener = SourceUpdateProcessor(
-            config = MainDynamicConfig(templates = PushTemplates(dynamic = "{draw}\nvideo {name} {content}")),
+            config = MainDynamicConfig(templates = PushTemplates.of("bilibili", TemplatePurposes.SUBSCRIPTION, TemplateTypes.DYNAMIC, "{draw}\nvideo {name} {content}")),
             eventBus = eventBus,
             drawService = DynamicDrawService { _, _ -> MediaRef("D:/tmp/dynamic.png", MediaKind.IMAGE) },
         )
@@ -97,7 +99,7 @@ class SourceUpdateDynamicTest {
         val subscriber = createSubscriber()
         SubscriptionRepository.subscribe(subscriber.id, publisher.id)
         val listener = SourceUpdateProcessor(
-            config = MainDynamicConfig(templates = PushTemplates(dynamic = "{name} {link}")),
+            config = MainDynamicConfig(templates = PushTemplates.forPlatform("bilibili", Triple(TemplatePurposes.SUBSCRIPTION, TemplateTypes.DYNAMIC, "{name} {link}"), Triple(TemplatePurposes.LINK_PARSING, TemplateTypes.DYNAMIC, "{name} {link}"))),
             eventBus = eventBus,
             outboundMessageService = successfulOutboundMessageService(),
         )
@@ -124,7 +126,7 @@ class SourceUpdateDynamicTest {
         val subscriber = createSubscriber()
         SubscriptionRepository.subscribe(subscriber.id, publisher.id)
         val listener = SourceUpdateProcessor(
-            config = MainDynamicConfig(templates = PushTemplates(dynamic = "{name} {link}")),
+            config = MainDynamicConfig(templates = PushTemplates.forPlatform("bilibili", Triple(TemplatePurposes.SUBSCRIPTION, TemplateTypes.DYNAMIC, "{name} {link}"), Triple(TemplatePurposes.LINK_PARSING, TemplateTypes.DYNAMIC, "{name} {link}"))),
             eventBus = eventBus,
             onDeliveriesQueued = { error("dispatch failed") },
         )
@@ -145,7 +147,7 @@ class SourceUpdateDynamicTest {
         val publisher = createPublisher()
         val subscriber = createSubscriber()
         val listener = SourceUpdateProcessor(
-            config = MainDynamicConfig(templates = PushTemplates(dynamic = "{name} {link}")),
+            config = MainDynamicConfig(templates = PushTemplates.forPlatform("bilibili", Triple(TemplatePurposes.SUBSCRIPTION, TemplateTypes.DYNAMIC, "{name} {link}"), Triple(TemplatePurposes.LINK_PARSING, TemplateTypes.DYNAMIC, "{name} {link}"))),
             eventBus = eventBus,
             outboundMessageService = successfulOutboundMessageService(),
         )
@@ -184,7 +186,7 @@ class SourceUpdateDynamicTest {
         SubscriberRepository.replace(subscriber.copy(state = SubscriberState.DELIVERY_PAUSED))
         val pausedSubscriber = assertNotNull(SubscriberRepository.findByAddress(subscriber.address))
         val listener = SourceUpdateProcessor(
-            config = MainDynamicConfig(templates = PushTemplates(dynamic = "通知\n{atAll}\n{name}")),
+            config = MainDynamicConfig(templates = PushTemplates.of("bilibili", TemplatePurposes.SUBSCRIPTION, TemplateTypes.DYNAMIC, "通知\n{atAll}\n{name}")),
             eventBus = eventBus,
             outboundMessageService = successfulOutboundMessageService(),
         )
@@ -229,7 +231,7 @@ class SourceUpdateDynamicTest {
             ),
         )
         val listener = SourceUpdateProcessor(
-            config = MainDynamicConfig(templates = PushTemplates(dynamic = "通知\n{atAll}\n{name}")),
+            config = MainDynamicConfig(templates = PushTemplates.of("bilibili", TemplatePurposes.LINK_PARSING, TemplateTypes.DYNAMIC, "通知\n{atAll}\n{name}")),
             eventBus = eventBus,
             outboundMessageService = successfulOutboundMessageService(),
         )
@@ -264,7 +266,7 @@ class SourceUpdateDynamicTest {
         SubscriberRepository.replace(subscriber.copy(state = SubscriberState.DELIVERY_PAUSED))
         val pausedSubscriber = assertNotNull(SubscriberRepository.findByAddress(subscriber.address))
         val listener = SourceUpdateProcessor(
-            config = MainDynamicConfig(templates = PushTemplates(dynamic = "{name} {link}")),
+            config = MainDynamicConfig(templates = PushTemplates.forPlatform("bilibili", Triple(TemplatePurposes.SUBSCRIPTION, TemplateTypes.DYNAMIC, "{name} {link}"), Triple(TemplatePurposes.LINK_PARSING, TemplateTypes.DYNAMIC, "{name} {link}"))),
             eventBus = eventBus,
             outboundMessageService = OutboundMessageService(sendNow = { MessageSendResult.sent("sent") }),
         )
@@ -295,7 +297,7 @@ class SourceUpdateDynamicTest {
         SubscriberRepository.replace(subscriber.copy(state = SubscriberState.BLOCKED))
         val blockedSubscriber = assertNotNull(SubscriberRepository.findByAddress(subscriber.address))
         val listener = SourceUpdateProcessor(
-            config = MainDynamicConfig(templates = PushTemplates(dynamic = "{name} {link}")),
+            config = MainDynamicConfig(templates = PushTemplates.forPlatform("bilibili", Triple(TemplatePurposes.SUBSCRIPTION, TemplateTypes.DYNAMIC, "{name} {link}"), Triple(TemplatePurposes.LINK_PARSING, TemplateTypes.DYNAMIC, "{name} {link}"))),
             eventBus = eventBus,
         )
         val received = captureMessageEvent(eventBus)
@@ -338,7 +340,7 @@ class SourceUpdateDynamicTest {
         )
         var renderedBanner: String? = null
         val listener = SourceUpdateProcessor(
-            config = MainDynamicConfig(templates = PushTemplates(dynamic = "{draw}\n{name}")),
+            config = MainDynamicConfig(templates = PushTemplates.of("bilibili", TemplatePurposes.SUBSCRIPTION, TemplateTypes.DYNAMIC, "{draw}\n{name}")),
             eventBus = eventBus,
             drawService = DynamicDrawService { update, _ ->
                 renderedBanner = update.publisher.banner?.uri
@@ -376,7 +378,7 @@ class SourceUpdateDynamicTest {
         )
         SubscriptionRepository.subscribe(normalSubscriber.id, publisher.id)
         val listener = SourceUpdateProcessor(
-            config = MainDynamicConfig(templates = PushTemplates(dynamic = "tail {name}")),
+            config = MainDynamicConfig(templates = PushTemplates.of("bilibili", TemplatePurposes.SUBSCRIPTION, TemplateTypes.DYNAMIC, "tail {name}")),
             eventBus = eventBus,
             drawService = DynamicDrawService { _, _ -> MediaRef("D:/tmp/not-used.png", MediaKind.IMAGE) },
         )
@@ -412,7 +414,7 @@ class SourceUpdateDynamicTest {
         )
         SubscriptionRepository.subscribe(normalSubscriber.id, publisher.id)
         val listener = SourceUpdateProcessor(
-            config = MainDynamicConfig(templates = PushTemplates(dynamic = "通知\n{atAll}\n{name}")),
+            config = MainDynamicConfig(templates = PushTemplates.of("bilibili", TemplatePurposes.SUBSCRIPTION, TemplateTypes.DYNAMIC, "通知\n{atAll}\n{name}")),
             eventBus = eventBus,
         )
 
@@ -446,7 +448,7 @@ class SourceUpdateDynamicTest {
             ),
         )
         val listener = SourceUpdateProcessor(
-            config = MainDynamicConfig(templates = PushTemplates(dynamic = "{>>}节点 {atAll}{<<}")),
+            config = MainDynamicConfig(templates = PushTemplates.of("bilibili", TemplatePurposes.SUBSCRIPTION, TemplateTypes.DYNAMIC, "{>>}节点 {atAll}{<<}")),
             eventBus = eventBus,
         )
         val received = captureMessageEvent(eventBus)
@@ -473,7 +475,7 @@ class SourceUpdateDynamicTest {
             mentionAllEvents = setOf(SubscriptionEventKind.DYNAMIC),
         ))
         val listener = SourceUpdateProcessor(
-            config = MainDynamicConfig(templates = PushTemplates(dynamic = "{atAll}")),
+            config = MainDynamicConfig(templates = PushTemplates.of("bilibili", TemplatePurposes.SUBSCRIPTION, TemplateTypes.DYNAMIC, "{atAll}")),
             eventBus = eventBus,
         )
         val received = captureMessageEvent(eventBus)
@@ -501,7 +503,7 @@ class SourceUpdateDynamicTest {
         )
         var renderCalls = 0
         val listener = SourceUpdateProcessor(
-            config = MainDynamicConfig(templates = PushTemplates(dynamic = "allowed {name}")),
+            config = MainDynamicConfig(templates = PushTemplates.of("bilibili", TemplatePurposes.SUBSCRIPTION, TemplateTypes.DYNAMIC, "allowed {name}")),
             eventBus = eventBus,
             drawService = DynamicDrawService { _, _ ->
                 renderCalls += 1

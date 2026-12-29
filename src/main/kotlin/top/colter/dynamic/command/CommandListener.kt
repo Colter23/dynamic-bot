@@ -85,6 +85,8 @@ import top.colter.dynamic.plugin.PluginTaskInfo
 import top.colter.dynamic.publisher.PublisherLatestUpdateService
 import top.colter.dynamic.core.task.TaskSnapshot
 import top.colter.dynamic.core.task.TaskStatus
+import top.colter.dynamic.template.TemplateCatalogDto
+import top.colter.dynamic.template.TemplateSelector
 import top.colter.dynamic.util.formatTime
 import java.awt.Color
 import java.awt.image.BufferedImage
@@ -127,6 +129,7 @@ public class CommandListener(
     private val incomingProcessingRecorder: (IncomingProcessingWriteRequest) -> Boolean = {
         IncomingMessageAuditRepository.recordProcessing(it)
     },
+    private val templateCatalogProvider: () -> TemplateCatalogDto = { TemplateCatalogDto(emptyList()) },
 ) : Listener<CommandEvent> {
     private companion object {
         private const val MAIN_OWNER: String = "main"
@@ -443,7 +446,7 @@ public class CommandListener(
             MAIN_OWNER,
         )
         commandRegistry.register(ListCommandHandler(listSnapshots, commandPrefixProvider), MAIN_OWNER)
-        commandRegistry.register(TemplateListCommandHandler { runtimeConfig }, MAIN_OWNER)
+        commandRegistry.register(TemplateListCommandHandler({ runtimeConfig }, templateCatalogProvider), MAIN_OWNER)
         commandRegistry.register(FilterAddElementCommandHandler(commandPrefixProvider), MAIN_OWNER)
         commandRegistry.register(FilterAddContentCommandHandler(commandPrefixProvider), MAIN_OWNER)
         commandRegistry.register(FilterListCommandHandler(commandPrefixProvider), MAIN_OWNER)
@@ -1601,26 +1604,38 @@ private class ListCommandHandler(
 
 private class TemplateListCommandHandler(
     private val configProvider: () -> MainDynamicConfig,
+    private val templateCatalogProvider: () -> TemplateCatalogDto,
 ) : CommandHandler {
     override val spec: CommandSpec = CommandSpec(
         path = listOf("template", "list"),
         aliases = listOf(listOf("模板", "列表")),
         description = "列出消息模板",
-        usage = "template list",
+        usage = "template list [platform]",
         requiredRole = CommandRole.USER,
         category = "内容",
     )
 
     override suspend fun handle(invocation: CommandInvocation): CommandExecutionResult {
         val templates = configProvider().templates
-        val lines = listOf(
-            "dynamic:",
-            templates.dynamic,
-            "liveStarted:",
-            templates.liveStarted,
-            "liveEnded:",
-            templates.liveEnded,
-        )
+        val filterPlatform = invocation.args.firstOrNull()?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        val catalog = templateCatalogProvider()
+        val slots = catalog.slots.filter { filterPlatform == null || it.platformId == filterPlatform }
+        if (slots.isEmpty()) {
+            return CommandExecutionResult.success(
+                if (filterPlatform == null) "当前没有已注册的消息模板槽位" else "未找到平台 $filterPlatform 的消息模板槽位",
+            )
+        }
+        val slotIndex = slots.associateBy { Triple(it.platformId, it.purpose, it.type) }
+        val lines = slots.groupBy { it.platformId }.entries.flatMap { (pid, platformSlots) ->
+            val name = catalog.platforms.firstOrNull { it.id == pid }?.name ?: pid
+            listOf("[$name ($pid)]") + platformSlots.map { slot ->
+                val selected = TemplateSelector.select(templates, slot.platformId, slot.purpose, slot.type) { p, pu, t ->
+                    slotIndex[Triple(p, pu, t)]
+                }
+                val summary = selected.template.replace("\r\n", "\\n").replace("\n", "\\n")
+                "- ${slot.purposeLabel} / ${slot.label} (${selected.source}): $summary"
+            }
+        }
         return CommandExecutionResult.success(lines.joinToString("\n"))
     }
 }

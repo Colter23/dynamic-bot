@@ -1,5 +1,7 @@
 package top.colter.dynamic.admin
 
+import top.colter.dynamic.template.TemplateCatalogDto
+import top.colter.dynamic.template.TemplateCatalogService
 import top.colter.dynamic.template.TemplateSinkDto
 import top.colter.dynamic.template.TemplateFormatDto
 import top.colter.dynamic.template.TemplateFormatSnippetDto
@@ -203,6 +205,7 @@ public class AdminService(
     private val commandBootstrapService: CommandBootstrapService? = null,
     private val keywordResponseMediaService: KeywordResponseMediaService = KeywordResponseMediaService(configProvider),
     private val messageFormatProvider: () -> List<PluginHandle<MessageFormatProvider>> = { emptyList() },
+    private val templateCatalogService: TemplateCatalogService = TemplateCatalogService(configProvider = configProvider),
 ) {
     private val loginStateCache: ConcurrentHashMap<String, CachedLoginState> = ConcurrentHashMap()
     private val publisherCandidateCacheLock = Any()
@@ -261,6 +264,15 @@ public class AdminService(
         startedAtEpochMillis: Long = System.currentTimeMillis(),
         commandBootstrapService: CommandBootstrapService? = null,
         keywordResponseMediaService: KeywordResponseMediaService = KeywordResponseMediaService(configProvider),
+        templateCatalogService: TemplateCatalogService = TemplateCatalogService(
+            templateProviderHandles = { pluginManager.getMessageTemplateProviders() },
+            publisherLookupHandles = { pluginManager.getPublisherLookupPlugins() },
+            publisherSourceHandles = { pluginManager.getPublisherSourcePlugins() },
+            linkResolverHandles = { pluginManager.getLinkResolverPlugins(activeOnly = true) },
+            latestUpdateHandles = { pluginManager.getPublisherLatestUpdateProviders() },
+            pluginRevision = { pluginManager.templateCatalogRevision },
+            configProvider = configProvider,
+        ),
     ) : this(
         pluginProvider = { pluginManager.getAllPlugins() },
         messageSinkProvider = { pluginManager.getMessageSinkPlugins() },
@@ -298,6 +310,7 @@ public class AdminService(
         commandBootstrapService = commandBootstrapService,
         keywordResponseMediaService = keywordResponseMediaService,
         messageFormatProvider = { pluginManager.getMessageFormatProviders() },
+        templateCatalogService = templateCatalogService,
     )
 
     public suspend fun dashboard(): DashboardResponse {
@@ -1051,6 +1064,11 @@ public class AdminService(
             }
             .sortedWith(compareBy<PublisherPlatformDto> { it.platformId }.thenBy { it.pluginId })
     }
+
+    public fun templateCatalog(): TemplateCatalogDto = templateCatalogService.describe(
+        sinks = templateSinks(),
+        formats = templateFormats(),
+    )
 
     public fun templateSinks(): List<TemplateSinkDto> = messageSinkProvider()
         .map { TemplateSinkDto(it.instance.transportId, it.info.descriptor.name) }

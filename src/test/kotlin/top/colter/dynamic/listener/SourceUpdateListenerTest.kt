@@ -12,6 +12,8 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import top.colter.dynamic.MainDynamicConfig
 import top.colter.dynamic.PushTemplates
+import top.colter.dynamic.core.plugin.TemplatePurposes
+import top.colter.dynamic.core.plugin.TemplateTypes
 import top.colter.dynamic.core.data.EntityState
 import top.colter.dynamic.core.data.LivePayload
 import top.colter.dynamic.core.data.LiveStatus
@@ -48,8 +50,11 @@ class SourceUpdateProcessorTest {
         val (publisher, subscriber) = seededSubscription("live-started")
         val listener = SourceUpdateProcessor(
             config = MainDynamicConfig(
-                templates = PushTemplates(
-                    liveStarted = "{draw}\\n{name}|{uid}|{rid}|{title}|{area}\\n{cover}\\n{link}\\rnext",
+                templates = PushTemplates.of(
+                    "bilibili",
+                    TemplatePurposes.SUBSCRIPTION,
+                    TemplateTypes.LIVE_STARTED,
+                    "{draw}\\n{name}|{uid}|{rid}|{title}|{area}\\n{cover}\\n{link}\\rnext",
                 ),
             ),
             eventBus = eventBus,
@@ -83,8 +88,11 @@ class SourceUpdateProcessorTest {
         val (publisher, subscriber) = seededSubscription("live-ended")
         val listener = SourceUpdateProcessor(
             config = MainDynamicConfig(
-                templates = PushTemplates(
-                    liveEnded = "{name}|{uid}|{rid}|{title}|{area}|{startTime}|{endTime}|{duration}|{link}",
+                templates = PushTemplates.of(
+                    "bilibili",
+                    TemplatePurposes.SUBSCRIPTION,
+                    TemplateTypes.LIVE_ENDED,
+                    "{name}|{uid}|{rid}|{title}|{area}|{startTime}|{endTime}|{duration}|{link}",
                 ),
             ),
             eventBus = eventBus,
@@ -120,9 +128,10 @@ class SourceUpdateProcessorTest {
         )
         val listener = SourceUpdateProcessor(
             config = MainDynamicConfig(
-                templates = PushTemplates(
-                    liveStarted = "started {title}",
-                    liveEnded = "ended {title}",
+                templates = PushTemplates.forPlatform(
+                    "bilibili",
+                    Triple(TemplatePurposes.SUBSCRIPTION, TemplateTypes.LIVE_STARTED, "started {title}"),
+                    Triple(TemplatePurposes.SUBSCRIPTION, TemplateTypes.LIVE_ENDED, "ended {title}"),
                 ),
             ),
             eventBus = eventBus,
@@ -160,7 +169,7 @@ class SourceUpdateProcessorTest {
             policy = SubscriptionPolicy(enabledEvents = setOf(SubscriptionEventKind.LIVE_STARTED)),
         )
         val listener = SourceUpdateProcessor(
-            config = MainDynamicConfig(templates = PushTemplates(liveEnded = "ended {title}")),
+            config = MainDynamicConfig(templates = PushTemplates.of("bilibili", TemplatePurposes.SUBSCRIPTION, TemplateTypes.LIVE_ENDED, "ended {title}")),
             eventBus = eventBus,
         )
         val received = captureMessageEvent(eventBus)

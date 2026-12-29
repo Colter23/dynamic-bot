@@ -25,7 +25,8 @@ import org.junit.jupiter.api.io.TempDir
 import top.colter.dynamic.DrawSettings
 import top.colter.dynamic.ImageCacheConfig
 import top.colter.dynamic.PushTemplates
-import top.colter.dynamic.TemplateOverrides
+import top.colter.dynamic.core.plugin.TemplatePurposes
+import top.colter.dynamic.core.plugin.TemplateTypes
 import top.colter.dynamic.LinkParsingConfig
 import top.colter.dynamic.MainDynamicConfig
 import top.colter.dynamic.core.data.DynamicBlockRole
@@ -102,7 +103,7 @@ class AdminTestServiceTest {
         val service = AdminTestService(
             configProvider = {
                 MainDynamicConfig(
-                    templates = PushTemplates(dynamic = "{draw}\n{name}\n{link}"),
+                    templates = PushTemplates.of("bilibili", TemplatePurposes.SUBSCRIPTION, TemplateTypes.DYNAMIC, "{draw}\n{name}\n{link}"),
                 )
             },
             drawService = drawService,
@@ -113,7 +114,7 @@ class AdminTestServiceTest {
 
         assertEquals("OK", response.status)
         assertEquals("MOCK_SOURCE_UPDATE", response.resolutionType)
-        assertEquals("全局基础模板", response.templateSource)
+        assertEquals("平台配置", response.templateSource)
         assertEquals("D:/tmp/admin-test-draw.png", response.drawImage?.uri)
         assertEquals(1, drawService.renderCalls)
         assertTrue(response.media.any { it.uri == "D:/tmp/admin-test-draw.png" })
@@ -169,7 +170,7 @@ class AdminTestServiceTest {
         val service = AdminTestService(
             configProvider = {
                 MainDynamicConfig(
-                    templates = PushTemplates(dynamic = "{draw}"),
+                    templates = PushTemplates.of("bilibili", TemplatePurposes.SUBSCRIPTION, TemplateTypes.DYNAMIC, "{draw}"),
                 )
             },
             drawService = drawService,
@@ -191,7 +192,7 @@ class AdminTestServiceTest {
         val service = AdminTestService(
             configProvider = {
                 MainDynamicConfig(
-                    templates = PushTemplates(dynamic = "{name}:{content}"),
+                    templates = PushTemplates.of("bilibili", TemplatePurposes.SUBSCRIPTION, TemplateTypes.DYNAMIC, "{name}:{content}"),
                 )
             },
             drawService = FakeDrawService(),
@@ -228,7 +229,7 @@ class AdminTestServiceTest {
         val service = AdminTestService(
             configProvider = {
                 MainDynamicConfig(
-                    templates = PushTemplates(dynamic = "{name}:{content}"),
+                    templates = PushTemplates.of("bilibili", TemplatePurposes.SUBSCRIPTION, TemplateTypes.DYNAMIC, "{name}:{content}"),
                 )
             },
             drawService = FakeDrawService(),
@@ -273,7 +274,7 @@ class AdminTestServiceTest {
             resolversProvider = { listOf(resolver) },
             configProvider = {
                 MainDynamicConfig(
-                    templates = PushTemplates(dynamic = "{name}:{content}"),
+                    templates = PushTemplates.of("bilibili", TemplatePurposes.LINK_PARSING, TemplateTypes.DYNAMIC, "{name}:{content}"),
                 )
             },
             drawService = FakeDrawService(),
@@ -320,7 +321,7 @@ class AdminTestServiceTest {
             },
             configProvider = {
                 MainDynamicConfig(
-                    templates = PushTemplates(dynamic = "{name}"),
+                    templates = PushTemplates.of("bilibili", TemplatePurposes.LINK_PARSING, TemplateTypes.DYNAMIC, "{name}"),
                 )
             },
             drawService = FakeDrawService(),
@@ -370,7 +371,7 @@ class AdminTestServiceTest {
             },
             configProvider = {
                 MainDynamicConfig(
-                    templates = PushTemplates(linkParsing = TemplateOverrides(dynamic = "{name}\\r{cover}", video = "{name}\\r{cover}", live = "{name}\\r{cover}", user = "{name}\\r{cover}", link = "{name}\\r{cover}")),
+                    templates = PushTemplates.of("bilibili", TemplatePurposes.LINK_PARSING, TemplateTypes.USER, "{name}\\r{cover}"),
                 )
             },
             drawService = FakeDrawService(),
@@ -414,7 +415,7 @@ class AdminTestServiceTest {
             resolversProvider = { listOf(resolver) },
             configProvider = {
                 MainDynamicConfig(
-                    templates = PushTemplates(linkParsing = TemplateOverrides(dynamic = "{draw}\n{stats}", video = "{draw}\n{stats}", live = "{draw}\n{stats}", user = "{draw}\n{stats}", link = "{draw}\n{stats}")),
+                    templates = PushTemplates.of("bilibili", TemplatePurposes.LINK_PARSING, TemplateTypes.VIDEO, "{draw}\n{stats}"),
                 )
             },
             drawService = baseDrawService,
@@ -432,7 +433,7 @@ class AdminTestServiceTest {
 
         assertEquals("OK", response.status)
         assertEquals("PREVIEW", response.resolutionType)
-        assertEquals("全局用途覆盖", response.templateSource)
+        assertEquals("平台配置", response.templateSource)
         assertEquals("D:/tmp/admin-test-themed-draw.png", response.drawImage?.uri)
         assertEquals(0, baseDrawService.renderCalls)
         assertEquals(1, themedDrawService.renderCalls)
@@ -461,7 +462,7 @@ class AdminTestServiceTest {
             resolversProvider = { listOf(FakePreviewLinkResolver()) },
             configProvider = {
                 MainDynamicConfig(
-                    templates = PushTemplates(linkParsing = TemplateOverrides(dynamic = "标题：{title}\\n大小：{size}\\n未知：{not_exists}\\r{video}", video = "标题：{title}\\n大小：{size}\\n未知：{not_exists}\\r{video}", live = "标题：{title}\\n大小：{size}\\n未知：{not_exists}\\r{video}", user = "标题：{title}\\n大小：{size}\\n未知：{not_exists}\\r{video}", link = "标题：{title}\\n大小：{size}\\n未知：{not_exists}\\r{video}")),
+                    templates = PushTemplates.of("bilibili", TemplatePurposes.LINK_PARSING, TemplateTypes.VIDEO, "标题：{title}\\n大小：{size}\\n未知：{not_exists}\\r{video}"),
                 )
             },
             drawService = FakeDrawService(),
@@ -504,7 +505,7 @@ class AdminTestServiceTest {
     @Test
     fun mockPreviewShouldOverrideDrawLayoutWithoutMutatingGlobalConfig() = runBlocking {
         val globalConfig = MainDynamicConfig(
-            templates = PushTemplates(dynamic = "{draw}"),
+            templates = PushTemplates(defaults = mapOf("subscription" to mapOf("dynamic" to "{draw}"))),
             draw = DrawSettings(layout = "default", autoTheme = true, themeColors = "#112233"),
         )
         val baseDrawService = RecordingDrawService()
@@ -638,13 +639,7 @@ class AdminTestServiceTest {
     fun realLinkPreviewShouldApplyTemporaryDrawLayoutOverride() = runBlocking {
         val globalConfig = MainDynamicConfig(
             templates = PushTemplates(
-                linkParsing = TemplateOverrides(
-                    dynamic = "{draw}",
-                    video = "{draw}",
-                    live = "{draw}",
-                    user = "{draw}",
-                    link = "{draw}",
-                ),
+                defaults = mapOf("link_parsing" to mapOf("video" to "{draw}")),
             ),
             draw = DrawSettings(layout = "default", autoTheme = true, themeColors = "#223344"),
         )
