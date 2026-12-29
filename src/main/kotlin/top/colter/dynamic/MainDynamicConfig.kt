@@ -301,6 +301,7 @@ public data class DrawSettings(
     val ornament: DrawOrnament = DrawOrnament.LOGO,
     val scale: Double = 1.0,
     val font: DrawFontSettings = DrawFontSettings(),
+    val platformLayouts: Map<String, String> = emptyMap(),
 )
 
 public data class DrawFontSettings(

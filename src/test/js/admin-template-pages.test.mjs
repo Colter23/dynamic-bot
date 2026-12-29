@@ -4,10 +4,14 @@ import test from "node:test";
 import vm from "node:vm";
 
 async function loadPage(name, setup) {
-  const source = await readFile(new URL(`../../main/resources/admin/pages/${name}.js`, import.meta.url), "utf8");
-  const context = vm.createContext({});
+  let source = await readFile(new URL(`../../main/resources/admin/pages/${name}.js`, import.meta.url), "utf8");
+  if (name === "entities") {
+    const bulkSource = await readFile(new URL("../../main/resources/admin/assets/bulk-selection.js", import.meta.url), "utf8");
+    source = bulkSource.replace(/^export /gm, "") + source;
+  }
+  const context = vm.createContext({ WeakMap, Map, Set });
   // Exercise the page's own functions without mounting unrelated DOM controls.
-  vm.runInContext(source.replace(/^import .+;\r?$/gm, "").replace(/^export /gm, "") + "\n" + setup, context);
+  vm.runInContext(source.replace(/^import\s[\s\S]*?from\s+["'][^"']+["'];?\r?$/gm, "").replace(/^export /gm, "") + "\n" + setup, context);
   return context;
 }
 
@@ -301,12 +305,12 @@ test("Testing page renders draw layout options, forwards temporary override, and
     };
   `);
 
-  const defaultOptions = vm.runInContext('drawLayoutOptionsHtml(pageState().drawLayouts, "folio", "")', page);
-  assert.match(defaultOptions, /<option value="" selected>跟随全局设置（映刊布局）<\/option>/);
+  const defaultOptions = vm.runInContext('drawLayoutOptionsHtml(pageState().drawLayouts, "")', page);
+  assert.match(defaultOptions, /<option value="" selected>自动（按实际推送配置）<\/option>/);
   assert.match(defaultOptions, /<option value="starletter">星笺布局<\/option>/);
 
-  const selectedOptions = vm.runInContext('drawLayoutOptionsHtml(pageState().drawLayouts, "folio", "starletter")', page);
-  assert.match(selectedOptions, /<option value="">跟随全局设置（映刊布局）<\/option>/);
+  const selectedOptions = vm.runInContext('drawLayoutOptionsHtml(pageState().drawLayouts, "starletter")', page);
+  assert.match(selectedOptions, /<option value="">自动（按实际推送配置）<\/option>/);
   assert.match(selectedOptions, /<option value="starletter" selected>星笺布局<\/option>/);
 
   assert.equal(vm.runInContext("buildPreviewRequest().drawLayout", page), null);
@@ -318,6 +322,8 @@ test("Testing page renders draw layout options, forwards temporary override, and
 
   assert.equal(vm.runInContext('resultDrawLayoutSummary({ drawLayout: "starletter", drawLayoutOverridden: true })', page), "星笺布局（临时）");
   assert.equal(vm.runInContext('resultDrawLayoutSummary({ drawLayout: "folio", drawLayoutOverridden: false })', page), "映刊布局（全局）");
+  assert.equal(vm.runInContext('resultDrawLayoutSummary({ drawLayout: "folio", drawLayoutSource: "PLATFORM" })', page), "映刊布局（来源平台）");
+  assert.equal(vm.runInContext('resultDrawLayoutSummary({ drawLayout: "starletter", drawLayoutSource: "PUBLISHER" })', page), "星笺布局（发布者）");
   assert.equal(vm.runInContext("resultDrawLayoutSummary({})", page), "");
 
   page.selectNode.value = "starletter";
@@ -328,4 +334,73 @@ test("Testing page renders draw layout options, forwards temporary override, and
   assert.equal(page.selectNode.value, "");
   assert.equal(page.groupNode.classList.overridden, false);
   assert.equal(vm.runInContext("buildPreviewRequest().drawLayout", page), null);
+});
+
+test("Main config draw platform layouts editor normalizes, merges missing plugins, and renders inherit options", async () => {
+  const page = await loadPage("configs", `
+    esc = value => String(value ?? "");
+    attr = value => String(value ?? "");
+    platformTag = (id, text) => "<span class=\\"plat\\">" + text + "</span>";
+    configCompositeFieldHtml = (_field, _id, toolbar, body) => toolbar + body;
+    readOnlyDisabledAttrs = () => "";
+    drawLayoutPlugins = [
+      { platformId: "bilibili", pluginId: "bilibili-publisher", pluginName: "Bilibili 动态源插件", pluginState: "ACTIVE" },
+      { platformId: "heibox", pluginId: "heibox-publisher", pluginName: "小黑盒社区", pluginState: "ACTIVE" },
+    ];
+  `);
+
+  const normalized = JSON.parse(JSON.stringify(
+    vm.runInContext('normalizeDrawPlatformLayouts({ Bilibili: "folio", heibox: "INHERIT", empty: " ", weibo: "starletter" })', page),
+  ));
+  assert.deepEqual(normalized, { bilibili: "folio", weibo: "starletter" });
+
+  const merged = JSON.parse(JSON.stringify(
+    vm.runInContext('mergeDrawLayoutPluginRows(drawLayoutPlugins, { bilibili: "folio", legacy: "relay" })', page),
+  ));
+  assert.deepEqual(merged.map(row => row.platformId), ["bilibili", "heibox", "legacy"]);
+  assert.equal(merged.find(row => row.platformId === "legacy").pluginState, "MISSING");
+
+  const html = vm.runInContext(`drawPlatformLayoutsFieldHtml(
+    { values: { "draw.layout": "default", "draw.platformLayouts": { bilibili: "folio", legacy: "relay" } } },
+    {
+      path: "draw.platformLayouts",
+      options: [
+        { value: "default", label: "默认布局" },
+        { value: "folio", label: "映刊布局" },
+        { value: "starletter", label: "星笺布局" },
+      ],
+    },
+  )`, page);
+  assert.match(html, /优先级：发布者 &gt; 来源平台 &gt; 全局/);
+  assert.match(html, /全部跟随全局/);
+  assert.match(html, /data-preview-toggle/);
+  assert.match(html, /data-draw-platform-layout="bilibili"/);
+  assert.match(html, /<option value="folio" selected>映刊布局<\/option>/);
+  assert.match(html, /<option value="" selected>跟随全局设置（默认布局）<\/option>/);
+  assert.match(html, /<option value="relay" selected>relay（不可用）<\/option>/);
+  assert.match(html, /未加载/);
+});
+
+test("Publisher layout display uses the server decision, including unavailable overrides", async () => {
+  const page = await loadPage("entities", `
+    esc = attr = value => String(value ?? "");
+    globalThis.options = { layouts: [
+      { id: "default", name: "默认布局" },
+      { id: "folio", name: "映刊布局" },
+      { id: "starletter", name: "星笺布局" },
+    ] };
+  `);
+  for (const [source, layout, label] of [
+    ["PUBLISHER", "starletter", "星笺布局（发布者）"],
+    ["PLATFORM", "folio", "映刊布局（来源平台）"],
+    ["GLOBAL", "default", "默认布局（全局）"],
+  ]) {
+    page.resolved = { layout, source };
+    assert.equal(vm.runInContext('publisherEffectiveDrawLayoutText({ drawLayout: "removed", effectiveDrawLayout: resolved }, options)', page), label);
+  }
+  const inherited = vm.runInContext('publisherDrawLayoutOptionsHtml({ source: "PLATFORM", layout: "folio" }, "", options)', page);
+  assert.match(inherited, /<option value="" selected>跟随来源平台设置（映刊布局）<\/option>/);
+  const fixed = vm.runInContext('publisherDrawLayoutOptionsHtml({ source: "GLOBAL", layout: "folio" }, "default", options)', page);
+  assert.match(fixed, /<option value="">跟随全局设置（映刊布局）<\/option>/);
+  assert.match(fixed, /<option value="default" selected>默认布局<\/option>/);
 });

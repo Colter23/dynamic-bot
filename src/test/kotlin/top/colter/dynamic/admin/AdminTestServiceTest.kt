@@ -50,6 +50,7 @@ import top.colter.dynamic.core.link.ParsedLink
 import top.colter.dynamic.core.plugin.PublisherLookupPlugin
 import top.colter.dynamic.draw.DefaultDynamicDrawService
 import top.colter.dynamic.draw.DrawLayoutRegistry
+import top.colter.dynamic.draw.DrawLayoutSource
 import top.colter.dynamic.draw.DynamicDrawService
 import top.colter.dynamic.draw.image.DynamicImageLoader
 import top.colter.dynamic.testDynamicUpdate
@@ -373,6 +374,7 @@ class AdminTestServiceTest {
                 )
             },
             drawService = FakeDrawService(),
+            publisherLayoutResolver = { null },
             storedPublisherResolver = {
                 testPublisher(
                     key = publisherKey,
@@ -493,7 +495,7 @@ class AdminTestServiceTest {
         val response = service.presets()
 
         assertEquals("folio", response.currentDrawLayout)
-        val expected = DrawLayoutRegistry.options().map { AdminTestDrawLayoutDto(it.value, it.label) }
+        val expected = DrawLayoutRegistry.options().map { DrawLayoutOptionDto(it.value, it.label) }
         assertEquals(expected, response.drawLayouts)
         val ids = response.drawLayouts.map { it.id }
         assertTrue(listOf("default", "minimal", "starletter", "folio", "soundfield", "relay").all { it in ids })
@@ -542,6 +544,53 @@ class AdminTestServiceTest {
         assertEquals("default", fallback.drawLayout)
         assertFalse(fallback.drawLayoutOverridden)
         assertEquals("default", baseDrawService.renderedConfigs.last().draw.layout)
+    }
+
+    @Test
+    fun previewUsesOneLayoutForMetadataFileAndImageAcrossOverrides(@TempDir root: Path) = runBlocking {
+        top.colter.dynamic.initTestDatabase("admin-preview-layout-priority")
+        val publisher = testPublisher()
+        val update = testDynamicUpdate(publisher = publisher.toInfo())
+        val config = MainDynamicConfig(
+            imageCache = ImageCacheConfig(renderedRoot = root.toString()),
+            draw = DrawSettings(layout = "minimal", platformLayouts = mapOf("bilibili" to "folio"), autoTheme = false),
+        )
+        var override: String? = "starletter"
+        val draw = DefaultDynamicDrawService(
+            configProvider = { config },
+            imageLoader = DynamicImageLoader { },
+            publisherLayoutResolver = { error("预览时不应再次解析布局") },
+        )
+        val service = AdminTestService(
+            resolversProvider = { listOf(FakePreviewLinkResolver(publisher = publisher.toInfo())) },
+            configProvider = { config },
+            drawService = draw,
+            drawServiceFactory = { draw.withConfig(it()) },
+            storedPublisherResolver = { publisher },
+            publisherLayoutResolver = { override },
+        )
+        val mock = AdminTestPreviewRequest(mode = "MOCK", customUpdate = update, template = "{draw}")
+        val link = AdminTestPreviewRequest(mode = "REAL_LINK", link = "https://example.com/video/1", template = "{draw}")
+        for (request in listOf(mock, link)) {
+            override = "starletter"
+            val auto = service.preview(request)
+            assertEquals("starletter", auto.drawLayout)
+            assertEquals(DrawLayoutSource.PUBLISHER, auto.drawLayoutSource)
+            assertFalse(auto.drawLayoutOverridden)
+            assertTrue(Path.of(assertNotNull(auto.drawImage).uri).startsWith(root.resolve("testing/starletter")))
+            val temporary = service.preview(request.copy(drawLayout = "default"))
+            assertEquals("default", temporary.drawLayout)
+            assertEquals(DrawLayoutSource.TEMPORARY, temporary.drawLayoutSource)
+            assertTrue(temporary.drawLayoutOverridden)
+            val file = Path.of(assertNotNull(temporary.drawImage).uri)
+            assertTrue(file.startsWith(root.resolve("testing/default")))
+            assertFalse(file.fileName.toString().contains("__starletter"))
+            override = "removed"
+            val inherited = service.preview(request)
+            assertEquals("folio", inherited.drawLayout)
+            assertEquals(DrawLayoutSource.PLATFORM, inherited.drawLayoutSource)
+            assertTrue(assertNotNull(inherited.drawImage).uri.endsWith("__folio.png"))
+        }
     }
 
     @Test

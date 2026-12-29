@@ -1,4 +1,5 @@
 import { animateFilterResults } from "../assets/atelier-layout.js";
+import { bindLayoutPreview } from "../assets/layout-preview.js";
 import {
   createBulkSelection,
   registerBulkSelection,
@@ -1573,7 +1574,11 @@ function modalEntityBannerHtml(item, kind = "publisher") {
 }
 
 async function openPublisherDetail(id) {
-  state.cache.publishers = await api("/publishers");
+  const [publishers, drawLayoutOptions] = await Promise.all([
+    api("/publishers"),
+    api("/draw-layouts").catch(() => null),
+  ]);
+  state.cache.publishers = publishers;
   const item = state.cache.publishers.find(row => Number(row.id) === Number(id));
   if (!item) throw new Error("发布者不存在");
   const cursors = item.cursors || [];
@@ -1587,6 +1592,7 @@ async function openPublisherDetail(id) {
         ${detailItem("发布者 ID", item.externalId, true)}
         ${detailItem("状态", entityStateText(item.state))}
         ${detailItem("订阅数量", item.subscriptionCount || 0)}
+        ${detailItem("绘图布局", publisherEffectiveDrawLayoutText(item, drawLayoutOptions))}
         ${detailItem("创建用户", item.createUser)}
         ${detailItem("创建时间", fmtTime(item.createTime))}
         ${detailItem("头像角标", item.avatarBadgeKey || "-", true)}
@@ -2763,13 +2769,51 @@ function renderThemeColorDots(rawColors) {
   return colors.slice(0, 4).map(c => `<span class="at-color-chip"><i style="background:${attr(c)}"></i><code class="mono">${esc(c)}</code></span>`).join("");
 }
 
+function drawLayoutLabel(layoutId, drawLayoutOptions) {
+  const id = String(layoutId || "").trim();
+  if (!id) return "";
+  const layouts = drawLayoutOptions?.layouts || [];
+  const match = layouts.find(item => item.id === id);
+  return match?.name || id;
+}
+
+function publisherEffectiveDrawLayoutText(item, drawLayoutOptions) {
+  const resolved = item.effectiveDrawLayout;
+  if (!resolved) return "暂无布局信息";
+  const label = drawLayoutLabel(resolved.layout, drawLayoutOptions);
+  const source = { PUBLISHER: "发布者", PLATFORM: "来源平台", GLOBAL: "全局" }[resolved.source];
+  return source ? `${label}（${source}）` : label;
+}
+
+function publisherDrawLayoutOptionsHtml(inherited, selectedLayout, drawLayoutOptions) {
+  const selected = String(selectedLayout || "").trim();
+  const inheritFrom = inherited?.source === "PLATFORM" ? "来源平台" : "全局";
+  const inheritedName = drawLayoutLabel(inherited?.layout, drawLayoutOptions);
+  const inheritText = inheritedName ? `跟随${inheritFrom}设置（${inheritedName}）` : "自动（按推送配置）";
+  const options = [`<option value=""${!selected ? " selected" : ""}>${esc(inheritText)}</option>`];
+  const seen = new Set();
+  (drawLayoutOptions?.layouts || []).forEach(opt => {
+    seen.add(opt.id);
+    options.push(`<option value="${attr(opt.id)}"${opt.id === selected ? " selected" : ""}>${esc(opt.name || opt.id)}</option>`);
+  });
+  if (selected && !seen.has(selected)) {
+    options.push(`<option value="${attr(selected)}" selected>${esc(`${selected}（不可用）`)}</option>`);
+  }
+  return options.join("");
+}
+
 async function openEditPublisher(id) {
-  if (!state.cache.publishers) state.cache.publishers = await api("/publishers");
+  const [publishers, drawLayoutOptions] = await Promise.all([
+    api("/publishers"),
+    api("/draw-layouts").catch(() => null),
+  ]);
+  state.cache.publishers = publishers;
   const item = state.cache.publishers.find(row => Number(row.id) === Number(id));
   if (!item) throw new Error("发布者不存在");
   const initialThemeColors = Array.isArray(item.drawTheme?.backgroundColors)
     ? item.drawTheme.backgroundColors.filter(Boolean).join(";")
     : "";
+  const initialDrawLayout = String(item.drawLayout || "").trim();
 
   openModal("编辑发布者", `
     <div class="at-sheet-flow">
@@ -2787,6 +2831,20 @@ async function openEditPublisher(id) {
       <div class="at-sheet-section">
         <div class="at-dlg-label-row"><label for="entityHeader">头图 URI</label></div>
         <input id="entityHeader" value="${attr(item.bannerUri || "")}" placeholder="图片链接或本地资源 URI">
+      </div>
+
+      <div class="at-sheet-section">
+        <div class="at-dlg-label-row">
+          <label for="entityDrawLayout">绘图布局</label>
+        </div>
+        <div class="layout-preview-control">
+          <select id="entityDrawLayout"${drawLayoutOptions?.layouts?.length ? "" : " disabled"}>
+            ${publisherDrawLayoutOptionsHtml(item.inheritedDrawLayout, initialDrawLayout, drawLayoutOptions)}
+          </select>
+          <button type="button" class="secondary compact" data-preview-toggle aria-expanded="false">预览</button>
+          <div data-preview-panel hidden></div>
+        </div>
+        <span class="inline-note">${drawLayoutOptions?.layouts?.length ? "适用于该发布者的所有订阅目标。" : "布局列表加载失败，请重新打开编辑页。"}</span>
       </div>
 
       <div class="at-sheet-section">
@@ -2815,6 +2873,11 @@ async function openEditPublisher(id) {
     const body = { headerUri: $("entityHeader").value, state: $("entityState").value };
     const themeColors = $("entityThemeColors").value.trim();
     if (themeColors && themeColors !== initialThemeColors) body.themeColors = themeColors;
+    const layoutSelect = $("entityDrawLayout");
+    if (!layoutSelect.disabled && layoutSelect.value !== initialDrawLayout) {
+      if (layoutSelect.value) body.drawLayout = layoutSelect.value;
+      else body.clearDrawLayout = true;
+    }
     await api(`/publishers/${id}`, { method: "PATCH", body: JSON.stringify(body) });
     lastHighlightedEntity = { scope: "publisher", id: Number(id) };
     closeModal();
@@ -2823,6 +2886,7 @@ async function openEditPublisher(id) {
     notify("发布者已保存", false);
   }, { size: "drawer", drawer: true, confirmText: "保存修改" });
 
+  bindLayoutPreview($("entityDrawLayout"), () => item.inheritedDrawLayout?.layout);
   await hydrateMediaImages($("modalBody"));
   const stateBar = $("editPubStatePills");
   stateBar.querySelectorAll("[data-state-val]").forEach(btn => {

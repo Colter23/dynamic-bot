@@ -52,12 +52,16 @@ import top.colter.dynamic.core.plugin.PublisherLookupPlugin
 import top.colter.dynamic.draw.DefaultDynamicDrawService
 import top.colter.dynamic.draw.DefaultLinkPreviewRenderer
 import top.colter.dynamic.draw.DrawLayoutRegistry
+import top.colter.dynamic.draw.DrawLayoutSource
 import top.colter.dynamic.draw.DynamicDrawService
+import top.colter.dynamic.draw.ResolvedDrawLayout
+import top.colter.dynamic.draw.resolveDrawLayout
 import top.colter.dynamic.link.LinkPublisherEnricher
 import top.colter.dynamic.link.LinkPreviewTemplateDiagnostics
 import top.colter.dynamic.link.LinkPreviewTemplateRenderResult
 import top.colter.dynamic.link.LinkPreviewTemplateRenderer
 import top.colter.dynamic.listener.PushTemplateRenderer
+import top.colter.dynamic.repository.PublisherDrawLayoutRepository
 import top.colter.dynamic.repository.PublisherRepository
 import top.colter.dynamic.template.TemplateSelector
 import top.colter.dynamic.template.TemplateContentKind
@@ -79,6 +83,7 @@ public class AdminTestService(
     private val publisherLookupResolver: (String) -> PublisherLookupPlugin? = { null },
     private val nowEpochSeconds: () -> Long = { System.currentTimeMillis() / 1000 },
     private val sinksProvider: () -> List<MessageSinkPlugin> = { emptyList() },
+    private val publisherLayoutResolver: (Int) -> String? = { PublisherDrawLayoutRepository.findByPublisherId(it)?.layout },
 ) {
     private val presetSpecs: List<MockPresetSpec> by lazy { buildPresetSpecs() }
     private val publisherEnricher: LinkPublisherEnricher = LinkPublisherEnricher(
@@ -92,7 +97,7 @@ public class AdminTestService(
             defaultPresetId = DEFAULT_PRESET_ID,
             presets = presetSpecs.map { it.toDto() },
             currentDrawLayout = configProvider().draw.layout,
-            drawLayouts = DrawLayoutRegistry.options().map { AdminTestDrawLayoutDto(id = it.value, name = it.label) },
+            drawLayouts = DrawLayoutRegistry.options().map { DrawLayoutOptionDto(id = it.value, name = it.label) },
         )
     }
 
@@ -206,7 +211,8 @@ public class AdminTestService(
         purpose: String = "SUBSCRIPTION",
         drawLayoutOverride: String? = null,
     ): AdminTestPreviewResponse {
-        val renderContext = renderContextFor(presetOptions, drawLayoutOverride)
+        val storedPublisher = storedPublisherResolver(update.publisher.key)
+        val renderContext = renderContextFor(presetOptions, drawLayoutOverride, update.platformId.value, storedPublisher)
         val selected = TemplateSelector.select(renderContext.configProvider().templates, update.publisher.platformId.value,
             TemplateContentKind.of(update), SourceUpdateDeliveryMode.valueOf(purpose))
         val template = templateOverride.normalizedTemplate()
@@ -217,7 +223,6 @@ public class AdminTestService(
             "OVERRIDE"
         }
         val warnings = mutableListOf<String>()
-        val storedPublisher = storedPublisherResolver(update.publisher.key)
         val drawImage = if (templateRenderer.requiresDraw(template, update)) {
             renderDraw(update, storedPublisher, warnings, renderContext.drawService)
         } else {
@@ -248,8 +253,7 @@ public class AdminTestService(
             drawImage = drawImage,
             update = update,
             warnings = warnings,
-            drawLayout = renderContext.configProvider().draw.layout,
-            drawLayoutOverridden = drawLayoutOverride != null,
+            layout = renderContext.layout,
         )
     }
 
@@ -262,7 +266,8 @@ public class AdminTestService(
         purpose: String = "LINK_PREVIEW",
         drawLayoutOverride: String? = null,
     ): AdminTestPreviewResponse {
-        val renderContext = renderContextFor(presetOptions, drawLayoutOverride)
+        val storedPublisher = preview.publisher?.key?.let(storedPublisherResolver)
+        val renderContext = renderContextFor(presetOptions, drawLayoutOverride, preview.platformId.value, storedPublisher)
         val selected = TemplateSelector.select(renderContext.configProvider().templates, preview.platformId.value,
             TemplateContentKind.ofLink(preview.kind), SourceUpdateDeliveryMode.valueOf(purpose))
         val template = templateOverride.normalizedTemplate()
@@ -277,6 +282,7 @@ public class AdminTestService(
             DefaultLinkPreviewRenderer(
                 configProvider = renderContext.configProvider,
                 drawService = renderContext.drawService,
+                storedPublisherResolver = { storedPublisher },
             ),
         )
         val renderResult = runCatching {
@@ -306,8 +312,7 @@ public class AdminTestService(
             drawImage = renderResult.drawImage,
             preview = preview,
             warnings = warnings,
-            drawLayout = renderContext.configProvider().draw.layout,
-            drawLayoutOverridden = drawLayoutOverride != null,
+            layout = renderContext.layout,
         )
     }
 
@@ -342,23 +347,27 @@ public class AdminTestService(
     private fun normalizeDrawLayout(raw: String?): String? {
         val normalized = raw?.trim()?.takeIf { it.isNotBlank() } ?: return null
         require(DrawLayoutRegistry.hasSuite(normalized)) {
-            "绘图主题无效：$normalized，可选：${DrawLayoutRegistry.options().joinToString("|") { it.value }}"
+            "绘图布局无效：$normalized，可选：${DrawLayoutRegistry.options().joinToString("|") { it.value }}"
         }
         return normalized
     }
 
     private fun renderContextFor(
         options: AdminTestPresetOptions,
-        drawLayoutOverride: String? = null,
+        drawLayoutOverride: String?,
+        platformId: String,
+        storedPublisher: Publisher?,
     ): AdminTestRenderContext {
         val snapshot = configProvider()
+        val publisherLayout = if (drawLayoutOverride == null) storedPublisher?.id?.let(publisherLayoutResolver) else null
+        val resolved = snapshot.draw.resolveDrawLayout(platformId, publisherLayout, drawLayoutOverride)
         val themeColors = options.themeColors?.trim()?.takeIf { it.isNotBlank() }
         val draw = snapshot.draw.copy(
-            layout = drawLayoutOverride ?: snapshot.draw.layout,
+            layout = resolved.layout,
             autoTheme = themeColors == null && snapshot.draw.autoTheme,
             themeColors = themeColors ?: snapshot.draw.themeColors,
         )
-        // 正式投递会稍后按路径读取图片，跟随全局布局的预览也必须单独落盘。
+        // 预览按实际生效的布局隔离，避免覆盖待投递的图片。
         val previewRoot = Paths.get(snapshot.imageCache.renderedRoot).resolve("testing").resolve(draw.layout)
         val effectiveConfig = snapshot.copy(
             draw = draw,
@@ -370,7 +379,7 @@ public class AdminTestService(
         } else {
             drawService.withConfig(effectiveConfig)
         }
-        return AdminTestRenderContext(effectiveConfigProvider, renderer)
+        return AdminTestRenderContext(effectiveConfigProvider, renderer.withFixedLayout(resolved), resolved)
     }
 
     private suspend fun parseLink(input: String, resolvers: List<LinkResolver>): ParsedLinkCandidate? {
@@ -399,8 +408,7 @@ public class AdminTestService(
         update: SourceUpdate? = null,
         preview: LinkPreview? = null,
         warnings: List<String> = emptyList(),
-        drawLayout: String? = null,
-        drawLayoutOverridden: Boolean = false,
+        layout: ResolvedDrawLayout? = null,
     ): AdminTestPreviewResponse {
         return AdminTestPreviewResponse(
             mode = mode,
@@ -417,8 +425,9 @@ public class AdminTestService(
             update = update,
             preview = preview,
             warnings = warnings,
-            drawLayout = drawLayout,
-            drawLayoutOverridden = drawLayoutOverridden,
+            drawLayout = layout?.layout,
+            drawLayoutSource = layout?.source,
+            drawLayoutOverridden = layout?.source == DrawLayoutSource.TEMPORARY,
         )
     }
 
@@ -1143,6 +1152,7 @@ public class AdminTestService(
     private data class AdminTestRenderContext(
         val configProvider: () -> MainDynamicConfig,
         val drawService: DynamicDrawService,
+        val layout: ResolvedDrawLayout,
     )
 
     private data class MockPresetSpec(
