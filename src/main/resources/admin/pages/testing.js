@@ -65,7 +65,6 @@ function pageState() {
       includeRepost: null,
       themeColors: "",
       drawLayout: "",
-      currentDrawLayout: "",
       drawLayouts: [],
       useCustomJson: false,
       customJson: "",
@@ -95,7 +94,6 @@ export async function mount(nextCtx) {
   messageTemplateEditor = createMessageTemplateEditor({ esc, attr, document, catalog: templateCatalog });
   state.presets = presets?.presets || state.presets || [];
   state.drawLayouts = presets?.drawLayouts || [];
-  state.currentDrawLayout = presets?.currentDrawLayout || state.drawLayouts[0]?.id || "default";
   if (state.drawLayout && !state.drawLayouts.some(item => item.id === state.drawLayout)) {
     state.drawLayout = "";
   }
@@ -219,14 +217,14 @@ function renderLayout() {
             <div class="testing-control-group testing-layout-group${state.drawLayout ? " is-overridden" : ""}">
               <div class="testing-section-head">
                 <div>
-                  <strong>绘图主题</strong>
-                  <span>仅测试台临时生效，不影响全局设置。</span>
+                  <strong>绘图布局</strong>
+                  <span>手动选择仅对本次预览生效。</span>
                 </div>
               </div>
               <label class="field">
                 <span>布局套装</span>
                 <select id="testingDrawLayout">
-                  ${drawLayoutOptionsHtml(state.drawLayouts, state.currentDrawLayout, state.drawLayout)}
+                  ${drawLayoutOptionsHtml(state.drawLayouts, state.drawLayout)}
                 </select>
               </label>
             </div>
@@ -851,7 +849,7 @@ function renderRunSummary() {
     ["模式", modeLabel(result.mode)],
     ["类型", result.resolutionType || "-"],
     ["模板", templateSourceLabel(result.templateSource)],
-    ...(result.drawLayout ? [["绘图主题", resultDrawLayoutSummary(result)]] : []),
+    ...(result.drawLayout ? [["绘图布局", resultDrawLayoutSummary(result)]] : []),
     ["耗时", `${Number(result.elapsedMillis || 0)} ms`, true],
     ["消息", `${batches.length} 批 / ${contentCount(batches)} 块`, true],
     ["媒体", `${mediaItems.length} 项`],
@@ -1095,7 +1093,7 @@ function renderDataView(result) {
     ["结果类型", result.resolutionType || "-"],
     ["预设", result.mode === "MOCK" ? (preset?.name || "-") : "-"],
     ["模板来源", templateSourceLabel(result.templateSource)],
-    ...(result.drawLayout ? [["绘图主题", resultDrawLayoutSummary(result)]] : []),
+    ...(result.drawLayout ? [["绘图布局", resultDrawLayoutSummary(result)]] : []),
     ["耗时", `${Number(result.elapsedMillis || 0)} ms`],
   ];
   return `
@@ -1118,15 +1116,17 @@ function drawLayoutLabel(id, layouts = pageState().drawLayouts) {
   return match?.name || id || "默认布局";
 }
 
-function drawLayoutOptionsHtml(layouts, currentLayout, selectedLayout) {
-  const globalLabel = `跟随全局设置（${drawLayoutLabel(currentLayout, layouts)}）`;
+function drawLayoutOptionsHtml(layouts, selectedLayout) {
+  const globalLabel = "自动（按实际推送配置）";
   const items = (layouts || []).map(item => option(item.id, item.name, selectedLayout || ""));
   return [option("", globalLabel, selectedLayout || ""), ...items].join("");
 }
 
 function resultDrawLayoutSummary(result) {
   if (!result?.drawLayout) return "";
-  return `${drawLayoutLabel(result.drawLayout)}${result.drawLayoutOverridden ? "（临时）" : "（全局）"}`;
+  const sources = { TEMPORARY: "临时", PUBLISHER: "发布者", PLATFORM: "来源平台", GLOBAL: "全局" };
+  const source = sources[result.drawLayoutSource] || (result.drawLayoutOverridden ? "临时" : "全局");
+  return `${drawLayoutLabel(result.drawLayout)}（${source}）`;
 }
 
 function presetOptionsHtml(presets, selectedId) {

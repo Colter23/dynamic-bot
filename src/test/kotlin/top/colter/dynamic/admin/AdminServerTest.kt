@@ -109,6 +109,7 @@ import top.colter.dynamic.core.task.TaskDefinition
 import top.colter.dynamic.core.task.TaskSchedule
 import top.colter.dynamic.core.task.TaskSnapshot
 import top.colter.dynamic.core.task.TaskStatus
+import top.colter.dynamic.draw.DrawLayoutSource
 import top.colter.dynamic.draw.DrawThemeFactory
 import top.colter.dynamic.draw.resource.PlatformDrawAssetRegistry
 import top.colter.dynamic.draw.PublisherThemeInitializer
@@ -2386,6 +2387,162 @@ class AdminServerTest {
 
         assertNull(cleared.drawTheme)
         assertNull(PublisherDrawThemeRepository.findByPublisherId(publisher.id))
+    }
+
+    @Test
+    fun drawLayoutsEndpointShouldReturnGlobalPluginAndAvailableLayouts() = testApplication {
+        initDb("admin-draw-layouts-endpoint")
+        val service = AdminService(
+            pluginProvider = { emptyList() },
+            publisherLookupResolver = { null },
+            publisherFollowResolver = { null },
+            configProvider = {
+                MainDynamicConfig(
+                    draw = top.colter.dynamic.DrawSettings(
+                        layout = "default",
+                        platformLayouts = mapOf("Bilibili" to "folio", "heibox" to "relay"),
+                    ),
+                )
+            },
+        )
+        application {
+            adminModule(
+                AdminServerContext(
+                    token = "test-token",
+                    service = service,
+                    loginService = AdminLoginService(loginProviderResolver = { null }),
+                ),
+            )
+        }
+
+        val response = client.get("/api/draw-layouts") {
+            header(HttpHeaders.Authorization, "Bearer test-token")
+        }
+
+        assertEquals(HttpStatusCode.OK, response.status)
+        val body = response.bodyAsText()
+        assertTrue(body.contains("\"currentLayout\":\"default\""))
+        assertTrue(body.contains("\"bilibili\":\"folio\""))
+        assertTrue(body.contains("\"heibox\":\"relay\""))
+        assertTrue(body.contains("\"id\":\"starletter\""))
+    }
+
+    @Test
+    fun publisherDrawLayoutShouldPersistSurviveThemeClearAndProfileRefreshAndExportImport() = runBlocking {
+        initDb("admin-publisher-draw-layout")
+        val publisher = PublisherRepository.upsertInfo(
+            testPublisherInfo(
+                name = "old-name",
+                avatar = MediaRef("https://example.com/old-face.png", MediaKind.AVATAR),
+                banner = MediaRef("https://example.com/old-header.png", MediaKind.COVER),
+            ),
+        ).value
+        val service = service(FakePublisherFollowPlugin())
+
+        val updated = service.updatePublisher(
+            publisher.id,
+            UpdatePublisherRequest(drawLayout = "starletter", themeColors = "#FE65A6;#BFFAFF"),
+        )
+        assertEquals("starletter", updated.drawLayout)
+        assertEquals("starletter", service.publishers().single().drawLayout)
+
+        assertFailsWith<IllegalArgumentException> {
+            service.updatePublisher(
+                publisher.id,
+                UpdatePublisherRequest(name = "不应写入", drawLayout = "unknown-layout"),
+            )
+        }
+        assertEquals("old-name", PublisherRepository.findById(publisher.id)?.name)
+        assertEquals("starletter", top.colter.dynamic.repository.PublisherDrawLayoutRepository.findByPublisherId(publisher.id)?.layout)
+
+        // 清除主题色不能误删发布者布局
+        val themeCleared = service.updatePublisher(publisher.id, UpdatePublisherRequest(clearTheme = true))
+        assertNull(themeCleared.drawTheme)
+        assertEquals("starletter", themeCleared.drawLayout)
+
+        // 刷新发布者资料必须保留发布者布局
+        val refreshed = service.refreshPublisherProfile(publisher.id)
+        assertEquals("starletter", refreshed.drawLayout)
+
+        // 订阅导出/导入往返保留发布者布局
+        val subscriber = service.createSubscriber(
+            CreateSubscriberRequest(platformId = "qq", targetKind = "GROUP", externalId = "501"),
+        )
+        val createdSub = service.createSubscription(
+            CreateSubscriptionRequest(subscriberId = subscriber.id, publisherId = publisher.id),
+        )
+        val exported = service.exportSubscriptions(SubscriptionExportRequest(listOf(createdSub.subscription.id)))
+        assertEquals("starletter", exported.subscriptions.single().publisher.drawLayout)
+
+        initDb("admin-publisher-draw-layout-import-target")
+        val imported = service.importSubscriptions(exported)
+        assertEquals(1, imported.created)
+        assertEquals("starletter", service.publishers().single().drawLayout)
+
+        // 清除发布者布局与删除级联清理
+        val importedPub = service.publishers().single()
+        val clearedLayout = service.updatePublisher(importedPub.id, UpdatePublisherRequest(clearDrawLayout = true))
+        assertNull(clearedLayout.drawLayout)
+        assertNull(top.colter.dynamic.repository.PublisherDrawLayoutRepository.findByPublisherId(importedPub.id))
+
+        service.updatePublisher(importedPub.id, UpdatePublisherRequest(drawLayout = "folio"))
+        service.deletePublisher(importedPub.id)
+        assertNull(top.colter.dynamic.repository.PublisherDrawLayoutRepository.findByPublisherId(importedPub.id))
+    }
+
+    @Test
+    fun subscriptionChangesAndImportsKeepExistingPublisherStyle() = runBlocking {
+        initDb("admin-subscription-style-scope")
+        val service = service(FakePublisherFollowPlugin(), config = MainDynamicConfig(
+            draw = top.colter.dynamic.DrawSettings(platformLayouts = mapOf("bilibili" to "folio")),
+        ))
+        val publisher = PublisherRepository.upsertInfo(testPublisherInfo()).value
+        val updated = service.updatePublisher(publisher.id, UpdatePublisherRequest(drawLayout = "default", themeColors = "#123456"))
+        assertEquals("default", updated.effectiveDrawLayout?.layout)
+        assertEquals(DrawLayoutSource.PUBLISHER, updated.effectiveDrawLayout?.source)
+        assertEquals("folio", updated.inheritedDrawLayout?.layout)
+        val other = service.createSubscriber(CreateSubscriberRequest(platformId = "qq", targetKind = "GROUP", externalId = "888"))
+        val request = CreateSubscriptionRequest(publisherId = publisher.id, subscriberId = other.id, publisherThemeColors = "#ABCDEF")
+        assertFailsWith<NoSuchElementException> { service.createSubscription(request.copy(subscriberId = -1)) }
+        service.createSubscription(request)
+        assertEquals(updated.drawTheme, service.publishers().single().drawTheme)
+        val item = SubscriptionExportItem(
+            publisher = SubscriptionExportPublisher("bilibili", "USER", publisher.externalId, drawLayout = "relay", themeColors = "#987654"),
+            target = SubscriptionExportTarget("qq", "GROUP", "999"),
+        )
+        val legacy = item.copy(publisher = item.publisher.copy(drawLayout = null, themeColors = null), target = item.target.copy(externalId = "777"))
+        val result = service.importSubscriptions(SubscriptionExportDocument(exportedAtEpochSeconds = 1, subscriptions = listOf(item, legacy)))
+        assertEquals(2, result.created)
+        val after = service.publishers().single()
+        assertEquals("default", after.drawLayout)
+        assertEquals(updated.drawTheme, after.drawTheme)
+        val cleared = service.updatePublisher(publisher.id, UpdatePublisherRequest(clearDrawLayout = true))
+        assertEquals(DrawLayoutSource.PLATFORM, cleared.effectiveDrawLayout?.source)
+        assertEquals("folio", cleared.effectiveDrawLayout?.layout)
+    }
+
+    @Test
+    fun importedPublisherStyleUsesSuccessfulRowsAndResolvesConflictsPerField() = runBlocking {
+        val base = SubscriptionExportItem(
+            publisher = SubscriptionExportPublisher("bilibili", "USER", "123", drawLayout = "starletter", themeColors = "#abcdef"),
+            target = SubscriptionExportTarget("qq", "GROUP", "100"),
+        )
+        val second = base.copy(publisher = base.publisher.copy(drawLayout = "relay", themeColors = "#ABCDEF"), target = base.target.copy(externalId = "101"))
+        val invalid = base.copy(publisher = base.publisher.copy(themeColors = "#223344"), target = base.target.copy(externalId = "102"),
+            policy = SubscriptionPolicy(enabledEvents = emptySet()))
+        for ((index, rows) in listOf(listOf(base, second, invalid), listOf(invalid, second, base)).withIndex()) {
+            initDb("admin-import-style-conflict-$index")
+            val service = service(FakePublisherFollowPlugin())
+            val result = service.importSubscriptions(SubscriptionExportDocument(exportedAtEpochSeconds = 1, subscriptions = rows))
+            assertEquals(2, result.created)
+            assertEquals(1, result.failed)
+            assertTrue(result.warnings.any { "布局冲突" in it })
+            val publisher = service.publishers().single()
+            assertNull(publisher.drawLayout)
+            assertEquals(DrawLayoutSource.GLOBAL, publisher.effectiveDrawLayout?.source)
+            val expected = DrawThemeFactory.fromColors(listOf("#ABCDEF")).toPalette()
+            assertEquals(expected.backgroundColors, publisher.drawTheme?.backgroundColors)
+        }
     }
 
     @Test

@@ -661,12 +661,21 @@ public object MainConfigForms {
                 ),
                 ConfigFieldSpec(
                     path = "draw.layout",
-                    label = "布局套装",
+                    label = "全局绘图布局",
                     type = ConfigFieldType.SELECT,
                     section = "绘图",
                     description = "选择动态图片的整体版式。\n会影响内容排列、边距和视觉风格。",
                     options = DrawLayoutRegistry.options(),
                     required = true,
+                ),
+                ConfigFieldSpec(
+                    path = "draw.platformLayouts",
+                    label = "来源平台布局",
+                    type = ConfigFieldType.JSON,
+                    section = "绘图",
+                    description = "可为不同来源平台指定布局。单独设置了布局的发布者优先使用自己的布局。",
+                    options = DrawLayoutRegistry.options(),
+                    component = "DRAW_PLATFORM_LAYOUTS",
                 ),
                 ConfigFieldSpec(
                     path = "draw.outputFormat",
@@ -950,6 +959,7 @@ public object MainConfigForms {
             "notifications.routeUnavailableNotifyDelaySeconds",
             "templates",
             "draw.layout",
+            "draw.platformLayouts",
             "draw.outputFormat",
             "draw.themeColors",
             "draw.autoTheme",
@@ -1146,6 +1156,17 @@ public object MainConfigForms {
         require(config.draw.layout.isNotBlank()) { "绘图布局不能为空" }
         require(DrawLayoutRegistry.hasSuite(config.draw.layout)) {
             "绘图布局必须是 ${DrawLayoutRegistry.options().joinToString("|") { it.value }} 之一"
+        }
+        val drawPlatformIds = mutableSetOf<String>()
+        config.draw.platformLayouts.forEach { (rawPlatformId, rawLayout) ->
+            val platformId = rawPlatformId.trim().lowercase()
+            require(platformId.isNotBlank()) { "来源平台 ID 不能为空" }
+            require(drawPlatformIds.add(platformId)) { "来源平台 ID 不能重复：$platformId" }
+            val layoutId = rawLayout.trim()
+            require(layoutId.isNotBlank()) { "来源平台 $platformId 的绘图布局不能为空" }
+            require(DrawLayoutRegistry.hasSuite(layoutId)) {
+                "来源平台 $platformId 的绘图布局必须是 ${DrawLayoutRegistry.options().joinToString("|") { it.value }} 之一"
+            }
         }
         DrawThemeFactory.parseThemeColors(config.draw.themeColors)
         require(config.draw.scale.isFiniteNumber()) { "绘图倍率必须是有效数字" }

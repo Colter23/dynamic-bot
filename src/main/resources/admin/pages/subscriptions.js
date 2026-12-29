@@ -1412,6 +1412,7 @@ function renderSubscriptionImportSummary() {
     <li>动态过滤规则 ${summary.filterRuleCount} 条</li>
     <li>${$("subscriptionImportFetchProfiles")?.checked === false ? "不会拉取资料，缺失的发布者和目标会使用 ID 占位" : "会批量拉取发布者和目标资料"}</li>
     <li>导入后已有订阅会更新规则，并替换对应过滤规则</li>
+    <li>新发布者会恢复导入的绘图布局和主题色，已有发布者保留本地设置</li>
   </ul>`;
 }
 

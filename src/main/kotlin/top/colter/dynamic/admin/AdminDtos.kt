@@ -3,6 +3,8 @@ package top.colter.dynamic.admin
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import top.colter.dynamic.draw.DrawLayoutSource
+import top.colter.dynamic.draw.ResolvedDrawLayout
 import top.colter.dynamic.core.config.ConfigFormSpec
 import top.colter.dynamic.core.data.DynamicFilterAction
 import top.colter.dynamic.core.data.FilterCondition
@@ -52,7 +54,7 @@ public data class AdminTestPreviewRequest(
 )
 
 @Serializable
-public data class AdminTestDrawLayoutDto(
+public data class DrawLayoutOptionDto(
     val id: String,
     val name: String,
 )
@@ -63,7 +65,7 @@ public data class AdminTestPresetsResponse(
     val defaultPresetId: String,
     val presets: List<AdminTestPresetDto>,
     val currentDrawLayout: String = "default",
-    val drawLayouts: List<AdminTestDrawLayoutDto> = emptyList(),
+    val drawLayouts: List<DrawLayoutOptionDto> = emptyList(),
 )
 
 @Serializable
@@ -108,6 +110,7 @@ public data class AdminTestPreviewResponse(
     val warnings: List<String> = emptyList(),
     val drawLayout: String? = null,
     val drawLayoutOverridden: Boolean = false,
+    val drawLayoutSource: DrawLayoutSource? = null,
 )
 
 @Serializable
@@ -412,6 +415,9 @@ public data class PublisherDto(
     val subscriptionCount: Long = 0,
     val liveSubscriptionCount: Long = 0,
     val drawTheme: PublisherDrawThemeDto? = null,
+    val drawLayout: String? = null,
+    val effectiveDrawLayout: ResolvedDrawLayout? = null,
+    val inheritedDrawLayout: ResolvedDrawLayout? = null,
     val liveStatuses: List<PublisherLiveStatusDto> = emptyList(),
     val liveRecords: List<PublisherLiveRecordDto> = emptyList(),
     val cursors: List<SourceCursorDto> = emptyList(),
@@ -453,6 +459,13 @@ public data class PublisherDrawThemeDto(
     val textColor: String,
     val secondaryTextColor: String = textColor,
     val mutedTextColor: String = secondaryTextColor,
+)
+
+@Serializable
+public data class DrawLayoutsResponse(
+    val currentLayout: String = "default",
+    val platformLayouts: Map<String, String> = emptyMap(),
+    val layouts: List<DrawLayoutOptionDto> = emptyList(),
 )
 
 @Serializable
@@ -582,6 +595,7 @@ public data class SubscriptionExportPublisher(
     val externalId: String,
     val name: String? = null,
     val themeColors: String? = null,
+    val drawLayout: String? = null,
 )
 
 @Serializable
@@ -870,6 +884,8 @@ public data class UpdatePublisherRequest(
     val state: String? = null,
     val themeColors: String? = null,
     val clearTheme: Boolean = false,
+    val drawLayout: String? = null,
+    val clearDrawLayout: Boolean = false,
 )
 
 @Serializable

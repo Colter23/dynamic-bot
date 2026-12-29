@@ -39,6 +39,7 @@ public class DefaultLinkPreviewRenderer(
     private val configProvider: () -> MainDynamicConfig = { MainDynamicConfig() },
     drawService: DynamicDrawService? = null,
     private val nowEpochSeconds: () -> Long = { System.currentTimeMillis() / 1000 },
+    private val storedPublisherResolver: (PublisherKey) -> Publisher? = { PublisherRepository.findByKey(it) },
 ) : LinkPreviewRenderer {
     private val runtimeDrawService: DynamicDrawService by lazy {
         drawService ?: DefaultDynamicDrawService(configProvider = configProvider)
@@ -46,11 +47,12 @@ public class DefaultLinkPreviewRenderer(
 
     override fun withConfig(config: MainDynamicConfig): LinkPreviewRenderer = DefaultLinkPreviewRenderer(
         configProvider = { config }, drawService = runtimeDrawService.withConfig(config), nowEpochSeconds = nowEpochSeconds,
+        storedPublisherResolver = storedPublisherResolver,
     )
 
     override suspend fun render(preview: LinkPreview): MediaRef {
         val incomingPublisher = preview.publisher
-        val storedPublisher = incomingPublisher?.let { PublisherRepository.findByKey(it.key) }
+        val storedPublisher = incomingPublisher?.key?.let(storedPublisherResolver)
         val publisher = resolvePreviewPublisher(preview, incomingPublisher, storedPublisher)
         val update = buildLinkPreviewSourceUpdate(
             preview = preview,

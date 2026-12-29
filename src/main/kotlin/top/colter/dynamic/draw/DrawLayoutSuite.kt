@@ -1,6 +1,8 @@
 ﻿package top.colter.dynamic.draw
 
+import kotlinx.serialization.Serializable
 import org.jetbrains.skia.Image
+import top.colter.dynamic.DrawSettings
 import top.colter.dynamic.DRAW_BASE_WIDTH
 import top.colter.dynamic.DRAW_SCALE_MAX
 import top.colter.dynamic.DRAW_SCALE_MIN
@@ -26,6 +28,26 @@ public interface DrawLayoutSuite {
         get() = id
 
     fun render(scene: DrawScene, config: DrawConfig): Image
+}
+
+@Serializable
+public enum class DrawLayoutSource { TEMPORARY, PUBLISHER, PLATFORM, GLOBAL }
+
+@Serializable
+public data class ResolvedDrawLayout(val layout: String, val source: DrawLayoutSource)
+
+internal fun DrawSettings.resolveDrawLayout(
+    platformId: String,
+    publisherLayout: String? = null,
+    temporaryLayout: String? = null,
+): ResolvedDrawLayout {
+    fun available(id: String?) = id?.trim()?.takeIf(DrawLayoutRegistry::hasSuite)
+    available(temporaryLayout)?.let { return ResolvedDrawLayout(it, DrawLayoutSource.TEMPORARY) }
+    available(publisherLayout)?.let { return ResolvedDrawLayout(it, DrawLayoutSource.PUBLISHER) }
+    val platform = platformId.trim()
+    val overrideLayout = platformLayouts.entries.firstOrNull { it.key.trim().equals(platform, ignoreCase = true) }
+    available(overrideLayout?.value)?.let { return ResolvedDrawLayout(it, DrawLayoutSource.PLATFORM) }
+    return ResolvedDrawLayout(available(layout) ?: DefaultDrawLayoutSuite.id, DrawLayoutSource.GLOBAL)
 }
 
 public object DrawLayoutRegistry {

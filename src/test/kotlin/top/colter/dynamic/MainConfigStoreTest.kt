@@ -2,6 +2,7 @@ package top.colter.dynamic
 
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.readText
+import top.colter.dynamic.draw.resolveDrawLayout
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -78,6 +79,54 @@ class MainConfigStoreTest {
         val loaded = MainConfigStore(service).loadOrCreate { "token" }
         assertEquals("", loaded.templates.linkParsing.dynamic)
         assertEquals("{draw}", loaded.templates.video)
+    }
+
+    @Test
+    fun drawPlatformLayoutsRoundTripAndValidateEntries() {
+        val configService = YamlConfigService(createTempDirectory("dynamic-bot-draw-platform-layouts"))
+        val store = MainConfigStore(configService)
+        val initial = store.loadOrCreate { "token" }
+
+        val updated = initial.copy(
+            draw = initial.draw.copy(
+                layout = "default",
+                platformLayouts = mapOf("Bilibili" to "folio", "heibox" to "starletter"),
+            ),
+        )
+        store.save(updated)
+        val reloaded = configService.reload<MainDynamicConfig>(MainDynamicConfig.CONFIG_ID)
+        assertEquals("folio", reloaded.draw.resolveDrawLayout("bilibili").layout)
+        assertEquals("folio", reloaded.draw.resolveDrawLayout("BILIBILI").layout)
+        assertEquals("starletter", reloaded.draw.resolveDrawLayout("heibox").layout)
+        assertEquals("default", reloaded.draw.resolveDrawLayout("unknown").layout)
+
+        assertFailsWith<IllegalArgumentException> {
+            store.save(
+                updated.copy(
+                    draw = updated.draw.copy(
+                        platformLayouts = mapOf("bilibili" to "folio", "BILIBILI" to "relay"),
+                    ),
+                ),
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            store.save(
+                updated.copy(
+                    draw = updated.draw.copy(
+                        platformLayouts = mapOf("bilibili" to "unknown-layout"),
+                    ),
+                ),
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            store.save(
+                updated.copy(
+                    draw = updated.draw.copy(
+                        platformLayouts = mapOf("   " to "folio"),
+                    ),
+                ),
+            )
+        }
     }
 
     @Test
